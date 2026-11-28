@@ -144,6 +144,29 @@ def _pedestrian_surface_layers(renderer):
     return result
 
 
+def _bridge_surface_layers(layer):
+    """symbol layer поверхности мостов и туннелей.
+
+    У ``highway main bridge`` поверхность белая, у ``highway main tunnel``
+    поверх цвета дороги лежит белая полупрозрачная плёнка (оба symbol
+    layer идут с ``pass > 0``).  Маска режет только обводку, иначе под
+    значком остаётся невыкрашенный клин.
+    """
+    if (layer.findtext("layername") or "") not in (
+            "highway main bridge", "highway main tunnel"):
+        return set()
+    result = set()
+    renderer = layer.find("renderer-v2")
+    if renderer is None:
+        return result
+    for symbol_layer in renderer.iter("layer"):
+        if symbol_layer.get("class") != "SimpleLine":
+            continue
+        if int(symbol_layer.get("pass") or 0) > 0 and symbol_layer.get("id"):
+            result.add(symbol_layer.get("id"))
+    return result
+
+
 def _icon_masks():
     """Файлы масок значков и их размер в шаблоне.
 
@@ -2694,6 +2717,8 @@ class IconMaskReferencesTest(unittest.TestCase):
             borders -= _integrity_layers(renderer)
             # Поверхность пешеходных дорог тоже остаётся целой.
             borders -= _pedestrian_surface_layers(renderer)
+            # Белая поверхность мостов и плёнка туннелей не режется.
+            borders -= _bridge_surface_layers(layer)
             self.assertLessEqual(
                 borders, masked,
                 f"{name}: маска должна резать все границы слоя")
@@ -2724,6 +2749,30 @@ class IconMaskReferencesTest(unittest.TestCase):
                 )
                 found += 1
         self.assertGreater(found, 0, "поверхность пешеходных дорог не найдена")
+
+    def test_bridge_surface_is_not_masked(self):
+        """Белая поверхность моста и плёнка туннеля под значком остаются.
+
+        У ``highway main bridge`` дорога на мосту рисуется белой
+        поверхностью, у ``highway main tunnel`` поверх цвета дороги лежит
+        белая полупрозрачная плёнка.  Если их резать, под значком
+        остаётся невыкрашенный клин или пятно другого цвета.
+        """
+        option = _find_option(self.masks[0][1], "mask_symbollayers")
+        parts = (option.get("value") or "").split(";")
+        masked = {
+            (parts[index], parts[index + 1])
+            for index in range(0, len(parts) - 1, 2)
+        }
+        found = 0
+        for layer_id, layer in self.layers.items():
+            for symbol_layer_id in _bridge_surface_layers(layer):
+                self.assertNotIn(
+                    (layer_id, symbol_layer_id), masked,
+                    layer.findtext("layername"),
+                )
+                found += 1
+        self.assertGreater(found, 0, "поверхность мостов и туннелей не найдена")
 
     def test_road_surface_is_not_masked(self):
         """Поверхность дороги под значком не вырезается.

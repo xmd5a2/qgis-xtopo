@@ -51,9 +51,11 @@ python3 tools/update_icon_masks.py --output /tmp/automap.qgz
 `IconMaskReferencesTest` в `tests/test_template_styles.py`.
 
 Инструмент не добавляет в цели поверхность дорог: symbol layer с
-data-defined выражением по `highway_integrity` и серую поверхность
-пешеходных дорог (все слои правила `pedestrian`, кроме обводки). Иначе
-под значком разрывается полоса дороги.
+data-defined выражением по `highway_integrity`, серую поверхность
+пешеходных дорог (все слои правила `pedestrian`, кроме обводки), белую
+поверхность мостов и белую плёнку туннелей (`highway main bridge`,
+`highway main tunnel` — все `SimpleLine` с `pass > 0`). Иначе под значком
+разрывается полоса дороги или остаётся невыкрашенный клин.
 
 Маска значка — белая копия рисунка, увеличенная равномерным полем. Файл
 `resources/icons/*_m.svg` хранит основу (сам рисунок значка) в `<defs>`

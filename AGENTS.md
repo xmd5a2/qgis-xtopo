@@ -267,6 +267,13 @@ QT_QPA_PLATFORM=offscreen python3 tools/check_pbf_coverage.py       # сверк
   `highway main bridge`, `highway main layer >=1`/`<=-1`,
   `highway main tunnel`). Проверка —
   `IconMaskReferencesTest.test_pedestrian_surface_is_not_masked`.
+- **Маска не режет поверхность мостов и туннелей.** У `highway main bridge`
+  дорога на мосту рисуется белой поверхностью, у `highway main tunnel`
+  поверх цвета дороги лежит белая полупрозрачная плёнка. Маска режет
+  только обводку и штриховку туннеля: если резать поверхность, под
+  значком остаётся невыкрашенный клин или пятно другого цвета. Исключение
+  задаёт `bridge_surface_layers` в `tools/update_icon_masks.py`. Проверка —
+  `IconMaskReferencesTest.test_bridge_surface_is_not_masked`.
 - **Маска значка: равномерное поле 0,1667 мм.** Маска значка —
   белая копия рисунка, увеличенная полем: **0,1667 мм от контура с
   обеих сторон** (было 0,25 мм, уменьшили в 1,5 раза). Поле считается
@@ -284,10 +291,11 @@ QT_QPA_PLATFORM=offscreen python3 tools/check_pbf_coverage.py       # сверк
   - суб-символ `MaskMarker`: `SvgMarker` того же размера, что значок,
     `SimpleMarker` (кружки) — на 0,5 мм больше; поле даёт сама
     расширенная геометрия `_m.svg`;
-  - список целей один общий для всех 172 `MaskMarker` (52 слоя, 1190
+  - список целей один общий для всех 388 `MaskMarker` (52 слоя, 1117
     пар), его пересобирает `tools/update_icon_masks.py`;
   - поверхность, красящаяся по `highway_integrity`, маской не режется
-    (исключение общее для всех слоёв).
+    (исключение общее для всех слоёв); поверхности пешеходных дорог,
+    мостов и туннелей тоже остаются целыми.
   Проверки: `IconMaskGeometryTest` (наличие основы, равномерность и
   величина отступа, размер суб-символа) и `IconMaskReferencesTest`
   (список целей, поверхность дороги). Подробности —

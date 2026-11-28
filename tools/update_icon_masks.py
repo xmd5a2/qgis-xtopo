@@ -17,6 +17,12 @@ QGIS предупреждает, если разные источники мас
 символ состоит из тёмной обводки и серой поверхности, и маска должна
 резать только обводку — иначе серая полоса под значком разрывается.
 
+У слоёв ``highway main bridge`` и ``highway main tunnel`` не режется
+поверхность дороги: у моста она белая, у туннеля поверх цвета дороги
+лежит белая полупрозрачная плёнка.  Маска должна резать только обводку
+(``pass=0``) и штриховку туннеля, иначе под значком остаётся
+невыкрашенный клин.
+
 Скрипт читает цели из существующих масок (устаревшие и точечные слои
 отбрасываются), при необходимости добавляет отсутствующие линейные
 symbol layer id и записывает одинаковый список во все MaskMarker. Проект
@@ -57,6 +63,10 @@ INTEGRITY_FIELD = "highway_integrity"
 # Правила, рисующие пешеходные дороги.  Их символ двухслойный: обводка и
 # поверхность.
 PEDESTRIAN_FILTERS = ("highway = 'pedestrian'", "highway='pedestrian'")
+
+# Слои мостов и туннелей: поверхность рисуется белым (у туннеля — белой
+# полупрозрачной плёнкой поверх цвета дороги) и маской не режется.
+BRIDGE_LAYERS = ("highway main bridge", "highway main tunnel")
 
 
 def pedestrian_surface_layers(layer):
@@ -146,6 +156,30 @@ def renderer_layers(layer):
     return list(renderer.iter("layer"))
 
 
+def bridge_surface_layers(layer):
+    """Поверхность мостов и туннелей: маска режет только обводку.
+
+    У ``highway main bridge`` дорога на мосту рисуется белой поверхностью,
+    у ``highway main tunnel`` поверх цвета дороги лежит белая
+    полупрозрачная плёнка.  Оба слоя в цели масок не попадают: иначе под
+    значком остаётся невыкрашенный клин.  Обводка (symbol layer с
+    ``pass=0``) и штриховка туннеля остаются в целях.
+    """
+    if (layer.findtext("layername") or "") not in BRIDGE_LAYERS:
+        return set()
+    result = set()
+    for symbol_layer in renderer_layers(layer):
+        if symbol_layer.get("class") != "SimpleLine":
+            continue
+        try:
+            passing = int(symbol_layer.get("pass") or 0)
+        except ValueError:
+            continue
+        if passing > 0 and symbol_layer.get("id"):
+            result.add(symbol_layer.get("id"))
+    return result
+
+
 def mask_option(symbol_layer):
     for option in symbol_layer.findall("./Option/Option"):
         if option.get("name") == "mask_symbollayers":
@@ -230,15 +264,16 @@ def update(root, dry_run=False):
         }
         integrity = integrity_symbol_layers(layer)
         pedestrian = pedestrian_surface_layers(layer)
+        bridge = bridge_surface_layers(layer)
         borders = {
             symbol_layer.get("id")
             for symbol_layer in renderer_layers(layer)
             if symbol_layer.get("id")
             and symbol_layer.get("class") in LINE_CLASSES
-        } - integrity
+        } - integrity - bridge
         ids[layer_id] = sorted(
             ((existing.get(layer_id, set()) & renderer) | borders)
-            - integrity - pedestrian
+            - integrity - pedestrian - bridge
         )
     parts = []
     for layer in targets:
