@@ -88,8 +88,10 @@
 
 ## Алгоритм
 
-Движок: `docs/poi-name-cleaning/clean_names.py` (прототип, согласованная
-версия правил).
+Движок: `core/poi_name_rules.py` — чистые правила без QGIS, поэтому их
+можно прогонять по собранным именам.  Обёртка
+`docs/poi-name-cleaning/clean_names.py` запускает тот же движок на
+`names_*.json` и пишет статистику с примерами; своих словарей у неё нет.
 
 1. **Нормализация.** Пробелы схлопываются.
 2. **Деление на части.** Имя режется по запятым, `;`, переводу строки и
@@ -326,11 +328,12 @@ Office of Tourism                          -> без изменений
 
 ## Реализация
 
-1. **Модуль** `core/poi_names.py` — движок прототипа
-   `docs/poi-name-cleaning/clean_names.py`: словари, `clean_name(value,
-   kind)`, `water_state(value)`, обработка файла слоя (sqlite3 для
-   атрибутов, OGR для удаления объектов, отмена).  Словари нужно менять
-   одновременно в прототипе и в модуле.
+1. **Правила** — `core/poi_name_rules.py`: словари, `clean_name(value,
+   kind)`, `water_state(value)`, без QGIS.  **Работа со слоями** —
+   `core/poi_names.py`: чтение SQLite, `name_original*`, удаление
+   объектов через OGR, отмена.  Прототип
+   `docs/poi-name-cleaning/clean_names.py` — обёртка над правилами для
+   прогона по собранным именам, словари у него свои не хранятся.
 2. **Точка вызова** — `core/pipeline.py`, после шага «Имена речных
    полигонов»: `poi_names.enabled(config)`, `poi_names.apply(vector_dir,
    cancel=...)`, `gdal_log.LOG.install()`, отчёт в журнал и
@@ -358,7 +361,7 @@ Office of Tourism                          -> без изменений
 
 ```
 docs/poi-name-cleaning/
-  clean_names.py     — прототип движка (согласованные правила)
+  clean_names.py     — обёртка: прогон правил по names_*.json
   collect_names.py   — сбор имён из OSM по тайлам
   names_*.json       — собранные имена: 14 файлов, 18 568 значений
   examples.txt       — примеры «было → стало» по всем типам объектов
