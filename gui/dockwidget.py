@@ -68,6 +68,9 @@ EXTRACT_MODES = tuple(key for key, _title in EXTRACT_PROVIDERS)
 # Режимы, где данные берутся из готовых файлов выгрузок.
 FILE_MODES = ("geofabrik",) + EXTRACT_MODES
 
+# Версия умолчаний источника OSM: до 2 умолчанием была вырезка SliceOSM.
+SOURCE_DEFAULTS_VERSION = 2
+
 # Режимы, которыми пользуются редко: Overpass и локальные файлы.
 # Их оставляют на виду, но приглушают цветом, чтобы список читался.
 RARE_SOURCE_MODES = ("overpass", "pbf", "local", "ssh")
@@ -788,7 +791,7 @@ class XtopoDockWidget(QDockWidget):
         self._slice_estimate_timer.timeout.connect(self._start_slice_estimate)
         self._servers_checked = False
         self._mode_values = {}
-        self._active_mode = "slice"
+        self._active_mode = "geofabrik"
         self._own_project_open = False
         self._own_marker = False
         self._hidden_panels = []
@@ -1181,8 +1184,8 @@ class XtopoDockWidget(QDockWidget):
         source_group = QGroupBox("Источник OSM")
         source_form = QFormLayout(source_group)
         self.source_mode = QComboBox()
-        self.source_mode.addItem("Вырезка по охвату (SliceOSM)", "slice")
         self.source_mode.addItem("Карты с Geofabrik", "geofabrik")
+        self.source_mode.addItem("Вырезка по охвату (SliceOSM)", "slice")
         for key, title in EXTRACT_PROVIDERS:
             self.source_mode.addItem(title, key)
         self.source_mode.addItem("Публичный Overpass API", "overpass")
@@ -3705,9 +3708,19 @@ class XtopoDockWidget(QDockWidget):
             # URL нет среди стандартных серверов: это пункт «Свой URL…».
             server_index = self.overpass_server.findData("")
         self.overpass_server.setCurrentIndex(max(0, server_index))
-        saved_mode = str(
-            self.settings.value("source_mode", "slice") or "slice"
-        )
+        saved_mode = str(self.settings.value("source_mode", "") or "")
+        if not self.settings.value("source_defaults_version"):
+            # До версии 2 умолчанием была вырезка SliceOSM.  Сохранённый
+            # «slice» у старой установки — это чаще всего умолчание, а не
+            # выбор пользователя: один раз меняем его на Geofabrik.
+            if saved_mode in ("", "slice"):
+                saved_mode = "geofabrik"
+            self.settings.setValue(
+                "source_defaults_version", SOURCE_DEFAULTS_VERSION
+            )
+            self.settings.sync()
+        if not saved_mode:
+            saved_mode = "geofabrik"
         if saved_mode == "extracts":
             # Старые настройки хранили хост отдельно от режима.
             saved_mode = str(

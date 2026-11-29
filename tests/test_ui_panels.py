@@ -384,10 +384,63 @@ class SourceModeTest(unittest.TestCase):
         self.addCleanup(dock.deleteLater)
         return dock
 
-    def test_slice_comes_first_and_geofabrik_second(self):
+    def test_geofabrik_comes_first_and_slice_second(self):
         dock = self._dock()
-        self.assertEqual(dock.source_mode.itemData(0), "slice")
-        self.assertEqual(dock.source_mode.itemData(1), "geofabrik")
+        self.assertEqual(dock.source_mode.itemData(0), "geofabrik")
+        self.assertEqual(dock.source_mode.itemData(1), "slice")
+
+    def test_old_slice_default_is_migrated_to_geofabrik(self):
+        """Сохранённое прежнее умолчание SliceOSM меняется один раз."""
+        from qgis.PyQt.QtCore import QSettings
+
+        settings = QSettings("qgis-xtopo", "qgis-xtopo")
+        saved_mode = settings.value("source_mode")
+        saved_version = settings.value("source_defaults_version")
+        try:
+            settings.setValue("source_mode", "slice")
+            settings.remove("source_defaults_version")
+            settings.sync()
+            dock = self._dock()
+            self.assertEqual(dock.source_mode.currentData(), "geofabrik")
+            self.assertEqual(settings.value("source_mode"), "geofabrik")
+        finally:
+            if saved_mode is None:
+                settings.remove("source_mode")
+            else:
+                settings.setValue("source_mode", saved_mode)
+            if saved_version is None:
+                settings.remove("source_defaults_version")
+            else:
+                settings.setValue(
+                    "source_defaults_version", saved_version
+                )
+            settings.sync()
+
+    def test_saved_source_mode_wins_after_migration(self):
+        """После миграции явно выбранный SliceOSM сохраняется."""
+        from qgis.PyQt.QtCore import QSettings
+
+        settings = QSettings("qgis-xtopo", "qgis-xtopo")
+        saved_mode = settings.value("source_mode")
+        saved_version = settings.value("source_defaults_version")
+        try:
+            settings.setValue("source_defaults_version", 2)
+            settings.setValue("source_mode", "slice")
+            settings.sync()
+            dock = self._dock()
+            self.assertEqual(dock.source_mode.currentData(), "slice")
+        finally:
+            if saved_mode is None:
+                settings.remove("source_mode")
+            else:
+                settings.setValue("source_mode", saved_mode)
+            if saved_version is None:
+                settings.remove("source_defaults_version")
+            else:
+                settings.setValue(
+                    "source_defaults_version", saved_version
+                )
+            settings.sync()
 
     def test_source_mode_is_saved_on_selection(self):
         """Режим сохраняется сразу: QGIS может не вызвать closeEvent."""

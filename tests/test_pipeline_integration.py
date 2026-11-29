@@ -260,11 +260,11 @@ class PipelineIntegrationTest(unittest.TestCase):
             "https://overpass.private.coffee/api/interpreter",
         )
         self.assertEqual(dock.source_mode.count(), 9)
-        self.assertEqual(dock.source_mode.itemData(0), "slice")
+        self.assertEqual(dock.source_mode.itemData(0), "geofabrik")
         self.assertEqual(
-            dock.source_mode.itemText(0), "Вырезка по охвату (SliceOSM)"
+            dock.source_mode.itemText(0), "Карты с Geofabrik"
         )
-        self.assertEqual(dock.source_mode.itemData(1), "geofabrik")
+        self.assertEqual(dock.source_mode.itemData(1), "slice")
         dock.source_mode.setCurrentIndex(dock.source_mode.findData("geofabrik"))
         self.assertEqual(dock.source_label.text(), "")
         self.assertFalse(dock.source_label.isVisibleTo(dock))

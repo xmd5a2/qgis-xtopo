@@ -790,8 +790,9 @@ class GeofabrikSourcesTest(unittest.TestCase):
 
 class GeofabrikConfigTest(unittest.TestCase):
     def test_default_mode(self):
-        # По умолчанию — вырезка по охвату: данные свежее минуты.
-        self.assertEqual(Config().source_mode, "slice")
+        # По умолчанию — готовые выгрузки Geofabrik: их не надо
+        # собирать на стороне сервиса.
+        self.assertEqual(Config().source_mode, "geofabrik")
 
     def test_validate_geofabrik(self):
         Config(
