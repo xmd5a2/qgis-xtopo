@@ -46,7 +46,7 @@
   маленькое место для одной палатки  ->  (пусто)
   Camp  ->  (пусто)
   место для трех палаток  ->  (пусто)
-  place for tents on grass  ->  on grass
+  place for tents on grass  ->  grass
   Место под 5+ палаток  ->  5+ палаток
   Panorama  ->  (пусто)
   View point campsite  ->  (пусто)
@@ -67,7 +67,7 @@
   Yedigöze Orman Parkı Piknik Alanı  ->  Yedigöze Orman Parkı
   Alleben Göleti Piknik Alanı  ->  Alleben Göleti
   Akyar Piknik Alanı  ->  Akyar
-  Göldağ Aile Çay Bahçesi ve Piknik Alanı  ->  Göldağ Aile Çay Bahçesi ve
+  Göldağ Aile Çay Bahçesi ve Piknik Alanı  ->  Göldağ Aile Çay Bahçesi
   Saklıgöl Piknik Alanı  ->  Saklıgöl
   Honaz Pınarbaşı Göz Piknik Alanı  ->  Honaz Pınarbaşı Göz
   Selendi Kınık Piknik Alanı  ->  Selendi Kınık
@@ -78,7 +78,7 @@
   Ayngebire Piknik Alanı  ->  Ayngebire
   Batı Raman Piknik Alanı  ->  Batı Raman
   Kıra Dağı Piknik Alanı  ->  Kıra Dağı
-  Göl Aile Çay Bahçesi ve Piknik Alanı  ->  Göl Aile Çay Bahçesi ve
+  Göl Aile Çay Bahçesi ve Piknik Alanı  ->  Göl Aile Çay Bahçesi
   Cingözler Piknik Alanı  ->  Cingözler
   Kaz Dağı Milli Parkı Sütüven Hasanboğuldu Piknik Alanı  ->  Kaz Dağı Milli Parkı Sütüven Hasanboğuldu
 
@@ -89,12 +89,12 @@
   Marker 290  ->  (пусто)
   Çakıt  Vadisi Şelale  ->  Çakıt Vadisi Şelale
   Tourist information  ->  (пусто)
-  Konya Tourist Information Office  ->  Konya Office
+  Konya Tourist Information Office  ->  Konya Information Office
   Church is closed!  ->  (пусто)
   Tourism Information  ->  (пусто)
   Akyazı Turizm Bilgi Noktası  ->  Akyazı Turizm
   Yalova Tourist Information  ->  Yalova
-  Tourist information office  ->  office
+  Tourist information office  ->  information office
   Tourist information centre  ->  information centre
   Turizm Bilgi Noktası  ->  (пусто)
   Tourist İnformation  ->  (пусто)
@@ -185,7 +185,7 @@
   No water  ->  (пусто)
   1. Eşekçioğlu Çeşmesi  ->  Eşekçioğlu Çeşmesi
   2. Eşekçioğlu Çeşmesi  ->  Eşekçioğlu Çeşmesi
-  Water tap in cemetery  ->  in cemetery
+  Water tap in cemetery  ->  cemetery
   Drinking water Selime  ->  Selime
   Water  ->  (пусто)
   water tap  ->  (пусто)

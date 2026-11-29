@@ -54,6 +54,12 @@
   `любви`, а `Поляна бардов` — в `бардов` (проверено на прототипе: обрезка
   общих слов по краям даёт именно такой результат, поэтому от неё
   отказались);
+* удаление мусорного оборота не должно оставлять осиротевшую связку:
+  `Курган и обзорная площадка` → `Курган и` — мусор, и `Девушка с
+  питьевой водой` → `Девушка с`.  Связка убирается только там, где её
+  осиротил удалённый оборот, и только с края части; связки внутри текста
+  (`The city of Gedabek`, `Над водопадом`, `Wild camping (no shepherd camp
+  close by)`) не трогаются — это не мусор, а сам текст имени;
 * имя точки обзора, построенное как описание вида, — это не имя точки:
   `Смотровая площадка с видом на вулкан`, `View of Tahtali`,
   `Kabak Valley viewpoint` описывают вид, а не называют точку.  Объект вида
@@ -84,6 +90,10 @@
    `на горе`, `place for tents`, `wild camping`, `camping spot`,
    `piknik alanı`, `kamp alanı`, `seyir terası`, `manzara noktası`,
    `tourist information`, `bilgi noktası`, `small waterfall` и другие.
+   Если оборот стоял в начале или в конце части, рядом с ним убирается
+   осиротевшая связка (`Курган и обзорная площадка` → `Курган`,
+   `Девушка с питьевой водой` → `Девушка`, `Göl Aile Çay Bahçesi ve
+   Piknik Alanı` → `Göl Aile Çay Bahçesi`).
 5. **Количество мест для палаток.** Если в части есть «N палаток» /
    «N tents» / «N мест», остаётся только это число (`Ровное место под 10
    палаток` → `10 палаток`).  Числа берутся в том числе словами и
@@ -108,10 +118,13 @@
   `Смотровая площадка Кадлеби` → *(пусто)*; правило действует и на
   `View Point / Kiosk`, `Erbil Square View Point`, `Yalıkavak Manzara
   Noktası`;
-* `information center` и `информационный центр` сохраняются: это важная
-  информация о типе объекта, а `Tourist Information` без слова `center` —
-  мусор; поэтому слово `tourist`/`туристический` вырезается отдельно, а
-  `information center` остаётся;
+* `information center`, `information office` и `информационный центр`
+  сохраняются: это важная информация о типе объекта, а `Tourist
+  Information` без слова `center` — мусор; поэтому слово `tourist`
+  вырезается отдельно, а `information center` остаётся.  Слово `office`
+  (`Tourist Information Office` → `Information Office`, `Konya Tourist
+  Information Office` → `Konya Information Office`) работает так же, как
+  `center`;
 * `No camping`, `no swimming`, `Camping is forbidden`,
   `sign: camping strictly forbidden` сохраняются: запрет кемпинга для
   туриста — полезная информация; слова отрицания не считаются общими;
@@ -180,8 +193,14 @@ Camp 2 / Лагерь 3 / Seven Springs        -> без изменений
 Водопад любви / Три сестры                -> без изменений
 I. Gogebashvili Street                   -> без изменений
 Çeşme / 1. Eşekçioğlu Çeşmesi            -> без изменений
+Danzi Camping / Verizana Restaurant & Camping -> без изменений
+Unfortunately, it's dirty.               -> без изменений
 Dunga's Small Waterfall                  -> Dunga's
 Kargılı Dere Piknik Alanı                -> Kargılı Dere
+Курган и обзорная площадка               -> Курган
+Девушка с питьевой водой                 -> Девушка
+Göl Aile Çay Bahçesi ve Piknik Alanı     -> Göl Aile Çay Bahçesi
+Место под палатки в тени                  -> тени
 ```
 
 **Сохраняется полезная информация**
@@ -197,8 +216,11 @@ cold sulfur spring                        -> без изменений
 rangers post                              -> без изменений
 The bad way                               -> без изменений
 No camping, no swimming, don't litter ...  -> без изменений
+Wild camping (no shepherd camp close by)  -> (no shepherd camp close by)
 Tourism information center                -> information center
 Туристический информационный центр: ...   -> информационный центр: ...
+Konya Tourist Information Office          -> Konya Information Office
+Office of Tourism                          -> без изменений
 ```
 
 ## `name_original`
@@ -213,8 +235,8 @@ Tourism information center                -> information center
   `name_original:ru`, `name:en` → `name_original:en` и так далее, для всех
   языков, которые есть в слое (до 15 вариантов).
 * Поле заполняется **только если значение изменилось**.  Если было
-  `Смотровая площадка на горе Тюнектепе` и стало `Тюнектепе`, то
-  `name_original = "Смотровая площадка на горе Тюнектепе"`.
+  `Место под палатки в тени` и стало `тени`, то
+  `name_original = "Место под палатки в тени"`.
 * Если имя убрано целиком: `name` = `NULL` (подписи нет), а
   `name_original` содержит исходное имя — видно, что было и что убрали.
 * Незатронутые объекты: `name_original` = `NULL`.
@@ -269,7 +291,7 @@ python3 clean_names.py     # статистика и examples.json
 
 ## История итераций
 
-Прототип правил переписывался 14 раз; в репозитории оставлена только
+Прототип правил переписывался 15 раз; в репозитории оставлена только
 согласованная версия, промежуточные черновики не сохраняются.
 
 | Итерация | Что менялось | Результат |
@@ -281,10 +303,13 @@ python3 clean_names.py     # статистика и examples.json
 | 11–12 | список «содержательных оборотов», `information center`, `sulfur`, `mineral` | отсечены ложные срабатывания на полезной информации |
 | 13 | номера рядом со словом-типом — имя; числа мест | `Camp 2`, `Лагерь 3`, `1-2 палатки` обрабатываются верно |
 | 14 | имя точки обзора, описывающее вид, — не имя | `Смотровая площадка с видом на вулкан`, `View of Tahtali`, `Kabak Valley viewpoint` стали пустыми |
+| 15 | удаление мусора не оставляет осиротевшую связку; `information office` | `Курган и обзорная площадка` → `Курган`, `Konya Tourist Information Office` → `Konya Information Office` |
 
 Отдельно зафиксированы правки, которые пришли из проверки на реальных
 данных: `Camp 2` и `Лагерь 3` — имена лагерей; `I. Gogebashvili Street` —
 имя; `rangers post` — полезная информация; `No camping, ...` — полезная
 информация; `The bad way` — опасность; `Поляна бардов` — имя;
 `Mineral water spring` — важно «mineral»; `Tourism information center` —
-важно «information center»; `cold sulfur spring` — важно «sulfur».
+важно «information center»; `cold sulfur spring` — важно «sulfur»;
+`Danzi Camping`, `Office of Tourism`, `Unfortunately, it's dirty.` — связки
+и служебные слова здесь часть имени, их не режем.

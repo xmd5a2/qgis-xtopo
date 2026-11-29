@@ -38,6 +38,7 @@ the a an of in on at to for with and or but is are was were be it this
 that there here from by as not no can could would should you we they i
 my our their near without about after before between over under above
 during all some any yes do does did have has had will may might
+ve
 """.split())
 
 # Оценки и качества: не называют места.
@@ -200,8 +201,8 @@ JUNK_PHRASES = {
         r"туристическ\w*\s+(?=информационн\w*\s+центр)",
         r"туристическ\w*\s+информаци\w*",
         r"информационн\w*\s+щит\w*", r"информационн\w*\s+табличк\w*",
-        r"touris\w*\s+information\b(?!\s+cent)",
-        r"touris\w*\s+(?=informations?\s+cent)",
+        r"touris\w*\s+information\b(?!\s+(?:cent|office|ofis|büro))",
+        r"touris\w*\s+(?=informations?\s+(?:cent|office|ofis|büro))",
         r"bilgi\s+noktası", r"bilgi\s+paneli",
     ],
     "waterfall": [
@@ -235,7 +236,10 @@ JUNK_PHRASES = {
 # Обороты, которые несут полезную информацию и остаются всегда.
 KEEP_PHRASES = [
     r"information\s+cent(?:er|re)",
+    r"informations?\s+cent(?:er|re)",
+    r"information\s+(?:office|ofis|büro|офис)",
     r"информационн\w*\s+центр\w*",
+    r"информационн\w*\s+офис\w*",
     r"rangers?\s+post", r"guard\s+post",
     r"рейнджер\w*\s+пост\w*", r"охранн\w*\s+пост\w*",
     r"no\s+camping", r"no\s+swimming", r"no\s+fire",
@@ -250,6 +254,15 @@ KEEP_PHRASES = [
 NEGATION = set("""
 no not none never nothing without don't dont cannot can't
 нет не ни никогда без запрещён запрещен prohibit prohibited forbidden
+""".split())
+
+# Слова-связки: убираются с края части, если они осиротели после
+# удаления мусорного оборота.
+CONNECTORS = set("""
+на с и в к у от до для под над при по со а но о об из за перед между через
+около возле рядом после про
+the a an on in at to for with near by from of and or but into onto over under
+ve ile
 """.split())
 
 # Слова-числа: не дают имени, но входят в количество мест.
@@ -308,36 +321,46 @@ def _is_generic_word(word, kind):
     return lowered in TYPE_WORDS.get(kind, ())
 
 
-def _is_edge_noise(word, kind):
-    """Слова, которые убираются с края части."""
-    lowered = word.lower()
-    if lowered in NEGATION:
-        return False
-    if lowered in FILLER or lowered in QUALITY or lowered in ACTION:
-        return True
-    return lowered in TYPE_WORDS.get(kind, ())
+def _drop_connectors(text, edge):
+    """Убирает связки с края текста: ``edge`` — ``"left"`` или ``"right"``.
 
-
-def _trim_edges(text, kind):
-    """Убирает служебные слова по краям части."""
+    Связки убираются только там, где они осиротели после удаления
+    мусорного оборота: ``Девушка с питьевой водой`` → ``Девушка``.
+    """
     words = text.split()
     while words:
-        word = words[0].strip(".,;:!?()")
-        if not word:
+        word = (words[0] if edge == "left" else words[-1]).strip(".,;:!?()\"'")
+        if not word or word.lower() not in CONNECTORS:
+            break
+        if edge == "left":
             words.pop(0)
-            continue
-        if not _is_edge_noise(word, kind):
-            break
-        words.pop(0)
-    while words:
-        word = words[-1].strip(".,;:!?()")
-        if not word:
+        else:
             words.pop()
-            continue
-        if not _is_edge_noise(word, kind):
-            break
-        words.pop()
     return " ".join(words)
+
+
+def _sub_junk(text, phrase):
+    """Убирает мусорный оборот.
+
+    Если оборот стоял в начале или в конце части, рядом с ним могла
+    остаться осиротевшая связка (``… и обзорная площадка`` → ``… и``);
+    она убирается вместе с оборотом.
+    """
+    edges = set()
+
+    def replace(match):
+        start, end = match.span()
+        if not match.string[:start].strip():
+            edges.add("left")
+        if not match.string[end:].strip():
+            edges.add("right")
+        return " "
+
+    result = re.sub(phrase, replace, text, flags=re.IGNORECASE)
+    for edge in ("left", "right"):
+        if edge in edges:
+            result = _drop_connectors(result, edge)
+    return result
 
 
 def _split_sentences(clause):
@@ -423,13 +446,17 @@ def _clean_segment(text, kind):
         return ", ".join(capacity)
     cleaned = text
     for phrase in JUNK_PHRASES.get(kind, ()):
-        cleaned = re.sub(phrase, " ", cleaned, flags=re.IGNORECASE)
+        cleaned = _sub_junk(cleaned, phrase)
     cleaned = " ".join(cleaned.split()).strip(" ,;:-–—/")
     if not cleaned:
         return ""
     if _is_numbered_name(cleaned, kind):
         return cleaned
-    if not _has_content(cleaned, kind) and not _has_keep_phrase(cleaned):
+    if _has_keep_phrase(cleaned):
+        # Оборот с полезной информацией («information center», «no camping»)
+        # не обрезаем: иначе потеряем сам оборот.
+        return cleaned
+    if not _has_content(cleaned, kind):
         return ""
     return cleaned
 
