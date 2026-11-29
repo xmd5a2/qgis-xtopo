@@ -7354,14 +7354,18 @@ class PoiNameTest(unittest.TestCase):
             self._layer(directory, "camp_site", [
                 {"name": "10 tents"},
                 {"name": "5+ палаток"},
+                {"name": "1-2 палатки"},
             ])
             stats = poi_names.apply(directory)
-            self.assertEqual(stats["capacity"], 1)
+            self.assertEqual(stats["capacity"], 3)
             rows = self._rows(directory, "camp_site")
             self.assertEqual(rows[0]["capacity:tents"], "10")
             self.assertEqual(rows[0]["name"], "10 палаток")
-            # Диапазон и «5+» числом не считаются: тег не пишется.
-            self.assertIsNone(rows[1]["capacity:tents"])
+            # Из диапазона и «+» берётся нижняя граница — гарантированное
+            # число мест.
+            self.assertEqual(rows[1]["capacity:tents"], "5")
+            self.assertEqual(rows[2]["capacity:tents"], "1")
+            self.assertEqual(rows[2]["name"], "1-2 палатки")
 
     def test_capacity_tag_wins_over_name(self):
         fields = (

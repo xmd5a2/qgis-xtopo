@@ -728,22 +728,27 @@ def _ru_capacity(number, unit):
 
 
 CAPACITY_LABEL_RE = re.compile(
-    r"^(\d+)\s+(палатк\w*|палаток|мест\w*)$", re.IGNORECASE
+    r"^(\d+)(?:\s*(?:[-–—]|или)\s*\d+)?\s*\+?\s+"
+    r"(палатк\w*|палаток|мест\w*)$",
+    re.IGNORECASE,
 )
 
 
 def capacity_label(text):
     """Готовое имя-количество: «10 палаток» → ``(10, "палатка")``.
 
-    ``None`` — это не чистое количество: диапазон («1-2 палатки») и
-    «5+ палаток» для тега ``capacity:tents`` не годятся, число должно быть
-    однозначным.
+    Из диапазона берётся нижняя граница: «1-2 палатки» → ``(1, ...)``,
+    «5+ палаток» → ``(5, ...)``: это гарантированное число мест, а
+    верхняя граница — только обещание.
     """
     match = CAPACITY_LABEL_RE.match(text.strip())
     if not match:
         return None
+    count = int(match.group(1))
+    if count <= 0:
+        return None
     unit = "место" if match.group(2).lower().startswith("мест") else "палатка"
-    return int(match.group(1)), unit
+    return count, unit
 
 
 def capacity_name(count, unit):
