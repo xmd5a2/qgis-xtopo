@@ -111,6 +111,11 @@
    "3 палатки"
   ],
   [
+   "many tents",
+   1,
+   "5+ палаток"
+  ],
+  [
    "Wild camping (no shepherd camp close by)",
    2,
    "(no shepherd camp close by)"
@@ -288,7 +293,7 @@
   [
    "Много места",
    1,
-   ""
+   "5+ мест"
   ],
   [
    "Ровное место около реки",
@@ -298,7 +303,7 @@
   [
    "Много места в лесу",
    1,
-   ""
+   "5+ мест"
   ],
   [
    "Стоянка 3400",
@@ -528,7 +533,7 @@
   [
    "Место под много палаток",
    1,
-   ""
+   "5+ палаток"
   ],
   [
    "кемпинг",
@@ -776,6 +781,11 @@
    ""
   ],
   [
+   "Много места + костровище",
+   1,
+   "5+ мест"
+  ],
+  [
    "Кострище и стол",
    1,
    ""
@@ -877,6 +887,11 @@
   ],
   [
    "Flat area to camp",
+   1,
+   ""
+  ],
+  [
+   "Not bad place for camping",
    1,
    ""
   ],
@@ -1234,21 +1249,6 @@
    "Стоянка",
    1,
    ""
-  ],
-  [
-   "Место для палатки",
-   4,
-   ""
-  ],
-  [
-   "Платный кемпинг",
-   1,
-   ""
-  ],
-  [
-   "кемпинг",
-   1,
-   ""
   ]
  ],
  "cauc_drinking_water": [
@@ -1538,6 +1538,11 @@
    "Tourism information center",
    2,
    "information center"
+  ],
+  [
+   "Trees around",
+   1,
+   ""
   ],
   [
    "Khvara  ყვარა  Квара",
@@ -2145,6 +2150,16 @@
   ],
   [
    "springs",
+   1,
+   ""
+  ],
+  [
+   "Drinkable water from pipe",
+   1,
+   ""
+  ],
+  [
+   "Drinkable water",
    1,
    ""
   ],
@@ -2891,6 +2906,11 @@
    ""
   ],
   [
+   "Вокруг лес",
+   1,
+   ""
+  ],
+  [
    "Вид на жд мост",
    1,
    ""
@@ -3476,6 +3496,11 @@
    ""
   ],
   [
+   "Водопроводная, Алек",
+   1,
+   "Алек"
+  ],
+  [
    "Вид на Туапсе",
    1,
    ""
@@ -3837,16 +3862,6 @@
   ],
   [
    "вид с утеса",
-   1,
-   ""
-  ],
-  [
-   "Вид на излучину",
-   1,
-   ""
-  ],
-  [
-   "Прекрасный вид",
    1,
    ""
   ]
@@ -4276,6 +4291,11 @@
   ],
   [
    "Место под 5+ палаток",
+   1,
+   "5+ палаток"
+  ],
+  [
+   "поля с ровными балконами под кучу палаток",
    1,
    "5+ палаток"
   ],
@@ -4870,6 +4890,11 @@
    ""
   ],
   [
+   "many tents",
+   1,
+   "5+ палаток"
+  ],
+  [
    "Place for tent (no water)",
    1,
    ""
@@ -4951,6 +4976,11 @@
   ],
   [
    "Plenty of spots between the road and the river",
+   1,
+   "5+ мест"
+  ],
+  [
+   "Hammock spot",
    1,
    ""
   ],
@@ -5200,6 +5230,11 @@
    ""
   ],
   [
+   "Many places for tents, but don't leave belongings alone.",
+   1,
+   "5+ мест, but don't leave belongings alone."
+  ],
+  [
    "Public Picnic and Free Camping Ground",
    1,
    "Public Picnic and Ground"
@@ -5217,7 +5252,7 @@
   [
    "Very popular camping spot, lots of tents",
    1,
-   "Very popular, lots of tents"
+   "Very popular, 5+ палаток"
   ],
   [
    "City Forest",
@@ -5228,6 +5263,11 @@
    "Nice wild place for camping",
    1,
    ""
+  ],
+  [
+   "A lot of places for camping, but hot.",
+   1,
+   "5+ мест, but hot."
   ],
   [
    "Camping spot with balloons view",
@@ -5243,6 +5283,11 @@
    "Noisy place for a wild camping. Music starts at 4 am. Not recommended",
    1,
    "Noisy place for a . Music starts at 4 am. Not recommended"
+  ],
+  [
+   "Place for many tents around stones walls",
+   1,
+   "5+ палаток"
   ],
   [
    "place for tents in top of the mountain",
@@ -5387,36 +5432,6 @@
   [
    "Wild camp",
    5,
-   ""
-  ],
-  [
-   "Wild campspot, close to the river",
-   1,
-   "close to the river"
-  ],
-  [
-   "Exists some hidden place for tent",
-   1,
-   "Exists some hidden"
-  ],
-  [
-   "Nice camping spot next to little creek",
-   1,
-   "Nice next to little creek"
-  ],
-  [
-   "Good for wild camping",
-   1,
-   ""
-  ],
-  [
-   "Camp place",
-   1,
-   ""
-  ],
-  [
-   "Paid Camping",
-   1,
    ""
   ]
  ],
@@ -5602,9 +5617,19 @@
    ""
   ],
   [
+   "Water drinkable",
+   1,
+   ""
+  ],
+  [
+   "Camp water spring",
+   1,
+   ""
+  ],
+  [
    "Drinking water (outside culture (religious) place)",
    1,
-   "(outside culture (religious) place)"
+   ""
   ],
   [
    "Spring water",
@@ -5672,6 +5697,16 @@
    ""
   ],
   [
+   "Water and camp",
+   1,
+   ""
+  ],
+  [
+   "Drinkable Water",
+   1,
+   ""
+  ],
+  [
    "drinking_water",
    1,
    ""
@@ -5725,6 +5760,26 @@
    "Osouri  Spring",
    1,
    "Osouri Spring"
+  ],
+  [
+   "acqua potabile",
+   1,
+   ""
+  ],
+  [
+   "Acqua campeggio gratuita fonte",
+   1,
+   ""
+  ],
+  [
+   "Acqua potabile (nel luogo di cultura)",
+   1,
+   ""
+  ],
+  [
+   "Acqua potabile",
+   1,
+   ""
   ],
   [
    "Несколько вилл, возле каждой есть кран с водой, в некоторых есть вода",
@@ -5992,6 +6047,11 @@
    "Tourist Informations Center",
    1,
    "Informations Center"
+  ],
+  [
+   "Trees around",
+   1,
+   ""
   ],
   [
    "Tourist-Information",
@@ -6530,10 +6590,15 @@
   [
    "Real spring, not cistern. Good water",
    1,
-   "Real spring, not cistern."
+   ""
   ],
   [
    "no water 12.24",
+   1,
+   ""
+  ],
+  [
+   "питьевой кран",
    1,
    ""
   ],
@@ -6558,8 +6623,18 @@
    ""
   ],
   [
+   "Bad water",
+   1,
+   ""
+  ],
+  [
    "well",
    3,
+   ""
+  ],
+  [
+   "Water oasis (spring)",
+   1,
    ""
   ],
   [
@@ -6599,6 +6674,11 @@
   ],
   [
    "Fountain",
+   1,
+   ""
+  ],
+  [
+   "Natural spring (drinkable)",
    1,
    ""
   ],
@@ -6653,6 +6733,16 @@
    "Water spring along the road"
   ],
   [
+   "Cistern",
+   1,
+   ""
+  ],
+  [
+   "tap",
+   1,
+   ""
+  ],
+  [
    "Water",
    3,
    ""
@@ -6685,6 +6775,11 @@
   [
    "Well",
    2,
+   ""
+  ],
+  [
+   "Water tap",
+   1,
    ""
   ],
   [
@@ -6793,9 +6888,14 @@
    ""
   ],
   [
+   "Цистерна, даже 2 недалеко",
+   1,
+   ""
+  ],
+  [
    "Питьевой фонтан (краны)",
    1,
-   "(краны)"
+   ""
   ],
   [
    "Питьевой фонтан (кран) охлажденная",

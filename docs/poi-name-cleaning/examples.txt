@@ -140,7 +140,7 @@
 
 ## Родник (spring)
   17.11.26 вода есть  ->  (пусто)
-  Real spring, not cistern. Good water  ->  Real spring, not cistern.
+  Real spring, not cistern. Good water  ->  (пусто)
   no water 12.24  ->  (пусто)
   spring  ->  (пусто)
   small stream 01/25  ->  (пусто)

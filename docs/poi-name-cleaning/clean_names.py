@@ -27,7 +27,7 @@ bir iki üç dört beş altı yedi sekiz dokuz on
 FILLER = set("""
 в во на с со по и а но у от до для под над при без около возле рядом
 после перед между через из к о об не нет ни да есть был была было были
-будет можно нельзя нужно надо тут здесь там это этот эта эти тот та те
+будет можно нельзя нужно надо тут здесь там это этот эта эти тот та те вокруг
 так такое как какой какая какие где куда откуда когда если потому очень
 более менее самый самая самое лично пожалуйста спасибо привет его её их
 мой наш ваш свой своих них ней нему также то же бы ещё еще уже только
@@ -38,6 +38,7 @@ the a an of in on at to for with and or but is are was were be it this
 that there here from by as not no can could would should you we they i
 my our their near without about after before between over under above
 during all some any yes do does did have has had will may might
+outside around nel di
 ve
 """.split())
 
@@ -48,12 +49,13 @@ QUALITY = set("""
 хороший хорошая хорошее хорошие отличный отличная лучший лучшая прекрасный
 прекрасная великолепный великолепная невероятный невероятная замечательный
 потрясающий потрясающая шикарный классный приятный тихий тихая тихое
-уединённый уединенная удобный удобная ровный ровная ровное неровный
+уединённый уединенная удобный удобная удобно ровный ровная ровное неровный
 неровная небольшой небольшая чистый чистая чистое грязный грязная
 бесплатный бесплатная платный платная дикий дикая дикое старый старая
 старые новый новая новые летний летняя зимний зимняя весенний осенний
 зимой летом весной осенью всегда иногда временный временная свободный
 свободная примерно рядом около возле здесь там наверху внизу далеко близко
+недалеко
 высоко низко много мало несколько сколько весь вся все всё
 природный природная лесной лесная речной речная горный горная морской
 морская античный античная старинный старинная древний древняя
@@ -61,8 +63,10 @@ QUALITY = set("""
 западный дальний ближний средний
 одиноким одинокого одинокой одиноком
 nice good beautiful great best wonderful lovely amazing fantastic superb
+real
 perfect small big large little tiny huge quiet secluded convenient flat
 clean dirty free paid wild little plenty natural antique possible
+bad
 """.split())
 
 # Обычные глаголы и обстоятельства: описывают действие, а не место.
@@ -103,6 +107,9 @@ GEO_WORDS = set("""
 колодец колодца колодцу фонтан фонтана фонтану фонтанчик
 питьевой питьевая питьевых питьевым вода воду
 тень тени тенью тенёк теньке галька гальке крыша крыши крышей
+цистерна цистерны цистерне цистерной цистерн
+водопроводный водопроводная водопроводные водопровод
+автомат автомата автомате
 трава траве земля земли земле землю землёй землею песок песке
 дом доме дома
 river stream creek spring source well fountain waterfall falls view views
@@ -114,6 +121,8 @@ bridge forest city town village road trail hill rocks ruins church
 monastery castle tower sun sunset sunrise coast countryside harbour harbor
 bay nature landscape point
 grass pines pine trees tree shade platform top
+hammock hammocks oasis cistern cisterns camp camps
+culture religious luogo cultura campeggio gratuita potabile fonte acqua
 """.split())
 
 # Слова-типы объекта: значимы только в своём типе. Турецкие слова-типы
@@ -142,9 +151,11 @@ camping camp campsite campground tent tents tenting spot
     "spring": set("""
 родник родника роднику источник источника источнику колодец колодца
 колодцу spring springs source well pipe tube access point spot
+кран крана краны tap taps drinkable
 """.split()),
     "drinking_water": set("""
 фонтан фонтана фонтану кран крана краны fountain tap taps pipe tube
+автомат автомата spring springs source fonte drinkable
 """.split()),
     "peak": set("""
 площадка обзорная смотровая
@@ -319,6 +330,54 @@ CAPACITY_RE = re.compile(
     re.IGNORECASE,
 )
 
+# «Куча палаток» — это «5+ палаток»: число не названо, но мест много.
+CAPACITY_MANY_RE = re.compile(
+    rf"\b(?P<many>куч\w*|много|множество|a\s+lot\s+of|lots\s+of|many|"
+    rf"plenty\s+of)\s+(?P<many_unit>{TENT_WORD})\b",
+    re.IGNORECASE,
+)
+CAPACITY_MANY = 5
+
+# Сведения о воде в описании родника/питьевой воды.  «Вода есть» — подпись
+# снимается, значок остаётся; «воды нет / сухой / плохая» — объект убирается
+# вместе с подписью: источник, из которого нельзя набрать воды, на карте
+# только мешает.
+WATER_NOT_DRY_RE = re.compile(r"не\s+пересыха\w*", re.IGNORECASE)
+WATER_ABSENT_RE = re.compile(
+    r"нет\s+(?:воды|вод)\b|воды\s+нет\b|без\s+воды\b|\bсух(?:ой|ая|ое|ие|о)?\b"
+    r"|пересох\w*|пересыха\w*|высох\w*|не\s+теч\w*|не\s+работа\w*|недейств\w*"
+    r"|плоха\w*\s+вод\w*|вод\w*\s+плоха\w*|грязн\w*\s+вод\w*|не\s*питьев\w*"
+    r"|no\s+water\b|\bdry\b|\bdried\b|\bempty\b|bad\s+water\b"
+    r"|\bnot\s+drinkable\b",
+    re.IGNORECASE,
+)
+WATER_PRESENT_RE = re.compile(
+    r"вода\s+есть|есть\s+вода|вод\w*\s+есть|течёт|течет|работает"
+    r"|чист\w*\s+вод\w*|питьев\w*\s+вод\w*|хорош\w*\s+вод\w*"
+    r"|drinkable|good\s+water|water\s+(?:is\s+)?(?:there|available|flowing)",
+    re.IGNORECASE,
+)
+WATER_KINDS = ("spring", "drinking_water")
+
+
+def water_state(value):
+    """Сведения о воде из описания: «absent», «present» или пусто.
+
+    «absent» — воды нет, источник сухой или вода плохая: объект не нужен.
+    «present» — вода есть: подпись не нужна, значок остаётся.
+    """
+    text = " ".join(str(value).split())
+    if not text:
+        return ""
+    if WATER_NOT_DRY_RE.search(text):
+        return "present"
+    if WATER_ABSENT_RE.search(text):
+        return "absent"
+    if WATER_PRESENT_RE.search(text):
+        return "present"
+    return ""
+
+
 # Числа словами: все становятся цифрами («one tent» → «1 палатка»).
 # Артикли «ein/eine/un/une» не входят: «ein Zeltplatz» — это не «1 палатка».
 WORD_NUMBERS = {
@@ -349,7 +408,7 @@ NUMBERED_TYPE_WORDS = {
     "information": "информация info",
     "waterfall": "водопад waterfall",
     "spring": "родник источник spring springs source",
-    "drinking_water": "фонтан кран fountain tap",
+    "drinking_water": "фонтан кран fountain tap spring springs source родник источник",
     "peak": "площадка",
 }
 
@@ -564,6 +623,11 @@ def _clean_segment(text, kind):
     if not text:
         return ""
     capacity = []
+    for match in CAPACITY_MANY_RE.finditer(text):
+        unit = match.group("many_unit")
+        item = f"{CAPACITY_MANY}+ {_plural_ru(CAPACITY_MANY, CAPACITY_FORMS[_unit_noun(unit)])}"
+        if item.lower() not in [x.lower() for x in capacity]:
+            capacity.append(item)
     for match in CAPACITY_RE.finditer(text):
         number = match.group("num") or match.group("word_num")
         unit = match.group("unit") or match.group("word_unit")
@@ -623,6 +687,7 @@ KINDS = {
 
 def main():
     total = cleared = shortened = 0
+    water = collections.Counter()
     per_layer = collections.Counter()
     examples = collections.defaultdict(list)
     for path in sorted(glob.glob("names_*.json")):
@@ -638,6 +703,8 @@ def main():
             for name, count in bucket.items():
                 total += count
                 result = clean_name(name, kind)
+                if kind in WATER_KINDS:
+                    water[water_state(name)] += count
                 if not result:
                     cleared += count
                     per_layer[layer] += count
@@ -649,6 +716,7 @@ def main():
           f"({cleared * 100 // max(total, 1)}%), укорочено {shortened}")
     for layer, count in per_layer.most_common():
         print(f"  {layer}: {count}")
+    print(f"вода: есть {water['present']}, нет/сухо/плохая {water['absent']}")
     with open("examples.json", "w", encoding="utf-8") as handle:
         json.dump(examples, handle, ensure_ascii=False, indent=1)
 
