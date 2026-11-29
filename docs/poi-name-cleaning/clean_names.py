@@ -18,7 +18,9 @@ import collections
 
 # Числа сами по себе имя не дают («Три сестры» держится на «сестры»).
 NUMBERS = set("""
-один одна одно два две три четыре пять шесть семь восемь девять десять
+один одна одно одного одной два две двух три трёх трех четыре четырёх
+четырех пять пяти шесть шести семь семи восемь восьми девять девяти
+десять десяти
 one two three four five six seven eight nine ten
 bir iki üç dört beş altı yedi sekiz dokuz on
 """.split())
@@ -39,6 +41,7 @@ that there here from by as not no can could would should you we they i
 my our their near without about after before between over under above
 during all some any yes do does did have has had will may might
 outside around nel di
+pour dans avec sur du des le la les au aux et ou en
 ve
 """.split())
 
@@ -64,6 +67,7 @@ QUALITY = set("""
 одиноким одинокого одинокой одиноком
 nice good beautiful great best wonderful lovely amazing fantastic superb
 real
+parfait parfaite parfaits sauvage sauvages serbest schön schöne
 perfect small big large little tiny huge quiet secluded convenient flat
 clean dirty free paid wild little plenty natural antique possible
 bad
@@ -122,6 +126,7 @@ monastery castle tower sun sunset sunrise coast countryside harbour harbor
 bay nature landscape point
 grass pines pine trees tree shade platform top
 hammock hammocks oasis cistern cisterns camp camps
+lieu lieux endroit endroits bivouac bivouacs aire aires platz
 culture religious luogo cultura campeggio gratuita potabile fonte acqua
 """.split())
 
@@ -136,6 +141,7 @@ TYPE_WORDS = {
 кемпинг кемпинга кемпы лагерь лагеря лагерю лагере палаточный палаточная
 палаточных палатка палатки палаток палатку стоянка зона отдыха поляна
 camping camp campsite campground tent tents tenting spot
+bivouac bivouacs kamp zeltplatz zeltplätze campingplatz
 """.split()),
     "picnic_site": set("""
 пикник пикника пикнику пикничный пикничная столик столы стол беседка
@@ -318,8 +324,10 @@ TIME_WORDS = set("""
 
 # Слова-числа: не дают имени, но входят в количество мест.
 NUMBER_WORDS_RE = (
-    r"одна|одну|один|одного|две|двух|три|четыре|пять|шесть|семь|восемь|"
-    r"девять|десять|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"одна|одну|один|одного|одной|две|двух|три|трёх|трех|четыре|четырёх|"
+    r"четырех|пять|пяти|шесть|шести|семь|семи|восемь|восьми|девять|"
+    r"девяти|десять|десяти|"
+    r"one|two|three|four|five|six|seven|eight|nine|ten|"
     r"zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|eins|"
     r"deux|trois|quatre|cinq|sept|huit|neuf|dix|"
     r"bir|iki|üç|dört|beş|altı|yedi|sekiz|dokuz|on"
@@ -394,9 +402,12 @@ def water_state(value):
 # Числа словами: все становятся цифрами («one tent» → «1 палатка»).
 # Артикли «ein/eine/un/une» не входят: «ein Zeltplatz» — это не «1 палатка».
 WORD_NUMBERS = {
-    "одна": 1, "одну": 1, "один": 1, "одного": 1, "две": 2, "двух": 2,
-    "три": 3, "четыре": 4, "пять": 5, "шесть": 6, "семь": 7, "восемь": 8,
-    "девять": 9, "десять": 10,
+    "одна": 1, "одну": 1, "один": 1, "одного": 1, "одной": 1,
+    "две": 2, "двух": 2, "три": 3, "трёх": 3, "трех": 3,
+    "четыре": 4, "четырёх": 4, "четырех": 4,
+    "пять": 5, "пяти": 5, "шесть": 6, "шести": 6, "семь": 7, "семи": 7,
+    "восемь": 8, "восьми": 8, "девять": 9, "девяти": 9,
+    "десять": 10, "десяти": 10,
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
     "seven": 7, "eight": 8, "nine": 9, "ten": 10,
     "eins": 1, "zwei": 2, "drei": 3, "vier": 4,
@@ -499,7 +510,15 @@ def _split_sentences(clause):
     """Делит часть на предложения, не разрывая сокращения и инициалы."""
     result = []
     start = 0
+    depth = 0
+    scanned = 0
     for match in SENT_BOUNDARY_RE.finditer(clause):
+        chunk = clause[scanned:match.start()]
+        depth += chunk.count("(") - chunk.count(")")
+        scanned = match.start()
+        if depth > 0:
+            # Точка внутри скобок: «View (inc. Caucasus chain)».
+            continue
         head = clause[start:match.start()]
         tail = TRAILING_ABBREV_RE.search(head)
         if tail and (
@@ -512,10 +531,30 @@ def _split_sentences(clause):
     return result
 
 
+def _split_outside(text, pattern):
+    """``re.split`` с разделителями, но не внутри скобок."""
+    pieces = []
+    depth = 0
+    last = 0
+    scanned = 0
+    for match in pattern.finditer(text):
+        chunk = text[scanned:match.start()]
+        depth += chunk.count("(") - chunk.count(")")
+        scanned = match.start()
+        if depth > 0:
+            continue
+        pieces.append(text[last:match.start()])
+        pieces.append(match.group(0))
+        last = match.end()
+        scanned = match.end()
+    pieces.append(text[last:])
+    return pieces
+
+
 def _segments(text):
     """Части имени с разделителем перед каждой частью."""
     raw = []
-    chunks = re.split(r"([,;]\s+|\n)", text)
+    chunks = _split_outside(text, re.compile(r"[,;]\s+|\n"))
     for index in range(0, len(chunks), 2):
         chunk = chunks[index]
         separator = chunks[index + 1] if index + 1 < len(chunks) else ""
@@ -549,9 +588,22 @@ def _is_numbered_name(text, kind):
     return bool(re.search(pattern, text, re.IGNORECASE))
 
 
-def _has_content(text, kind):
-    """Есть ли в части слово, не относящееся к общим словам."""
-    for word in _words(text):
+def _has_content(text, kind, whole=False):
+    """Есть ли в части слово, не относящееся к общим словам.
+
+    ``whole`` — часть не обрезана: одиночное имя целиком («Девяти») может
+    быть собственным, а одиночный остаток после снятия мусора («Два
+    водопада» → «Два») — нет.
+    """
+    words = _words(text)
+    for position, word in enumerate(words):
+        if ((position or (whole and len(words) == 1))
+                and word != word.lower() and not word.isupper()
+                and word.lower() in NUMBERS):
+            # «Пик Четырёх», «Родник Четырёх», «Девяти» — имя, а не
+            # количество: заглавная буква делает слово-число собственным.
+            # Заглавная в начале фразы («Два водопада») — просто начало.
+            return True
         if not _is_generic_word(word, kind):
             return True
     return False
@@ -587,6 +639,28 @@ def _is_position_phrase(text):
         if len(clean) > 1 and clean[0].isupper() and not clean.isupper():
             return False
     return True
+
+
+def _is_orphan_landmark(text, cleaned):
+    """«кран с водой при мечети» → «мечети»: ориентир без объекта.
+
+    Описание положения режется целиком, только когда фраза короткая.
+    Если мусорный оборот («кран с водой») убран раньше, от «при мечети»
+    остаётся голый ориентир; такая подпись тоже не нужна.  Собственное
+    имя после предлога («У Лёмы») остаётся.
+    """
+    words = cleaned.split()
+    if not 1 <= len(words) <= 2:
+        return False
+    for word in words:
+        clean = word.strip(".,;:!?()«»\"'")
+        if not clean or clean[0].isupper():
+            return False
+    pattern = r"\b(?:%s)\s+%s\b" % (
+        "|".join(POSITION_PREPOSITIONS),
+        r"\s+".join(re.escape(word.lower()) for word in words),
+    )
+    return re.search(pattern, text.lower()) is not None
 
 
 def _plural_ru(count, forms):
@@ -654,6 +728,22 @@ def _clean_segment(text, kind):
     for phrase in JUNK_PHRASES.get(kind, ()):
         cleaned = _sub_junk(cleaned, phrase)
     cleaned = " ".join(cleaned.split()).strip(" ,;:-–—/")
+    # Скобки после снятия мусора: пустые убираются, непарная (от срезанной
+    # половины оборота) — тоже, парные остаются частью имени.
+    cleaned = re.sub(r"\(\s*\)", " ", cleaned)
+    cleaned = " ".join(cleaned.split())
+    while cleaned.count("(") > cleaned.count(")") and "(" in cleaned:
+        index = cleaned.index("(")
+        cleaned = cleaned[:index] + cleaned[index + 1:]
+    while cleaned.count(")") > cleaned.count("(") and ")" in cleaned:
+        index = cleaned.rindex(")")
+        cleaned = cleaned[:index] + cleaned[index + 1:]
+    cleaned = cleaned.strip(" ,;:-–—/")
+    if (cleaned.startswith("(") and cleaned.endswith(")")
+            and not text.startswith("(")):
+        # Скобка стала внешней после снятия оборота: «Место под палатку
+        # (LTE, рядом вода)» → «LTE, рядом вода».
+        cleaned = cleaned[1:-1].strip(" ,;:-–—/")
     if not cleaned:
         return ""
     if _is_numbered_name(cleaned, kind):
@@ -664,7 +754,9 @@ def _clean_segment(text, kind):
         return cleaned
     if kind in POSITION_PHRASE_KINDS and _is_position_phrase(cleaned):
         return ""
-    if not _has_content(cleaned, kind):
+    if not _has_content(cleaned, kind, whole=cleaned == text):
+        return ""
+    if kind in POSITION_PHRASE_KINDS and _is_orphan_landmark(text, cleaned):
         return ""
     return cleaned
 

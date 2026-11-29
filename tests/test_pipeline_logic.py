@@ -20,8 +20,8 @@ from qgis_xtopo.core.project import (
     begin_staging, commit_staging, discard_staging,
 )
 from qgis_xtopo.core import (
-    field_subset, highway_integrity, oneway, riverbank_names, road_packing,
-    stream_drying,
+    field_subset, highway_integrity, oneway, poi_names, riverbank_names,
+    road_packing, stream_drying,
 )
 from qgis_xtopo.core.query_recipes import RECIPES, recipe_for
 from qgis_xtopo.core.resources import query_names, read_query
@@ -7207,6 +7207,125 @@ class RiverbankNameTest(unittest.TestCase):
                 riverbank_names.apply(directory),
                 {"checked": 0, "cleared": 0},
             )
+
+
+class PoiNameTest(unittest.TestCase):
+    """Названия туристических объектов: описание снимается, имя остаётся."""
+
+    FIELDS = (
+        ("name", ogr.OFTString),
+        ("name:ru", ogr.OFTString),
+        ("name:en", ogr.OFTString),
+    )
+
+    @staticmethod
+    def _layer(directory, name, rows):
+        path = Path(directory) / f"{name}.sqlite"
+        dataset = ogr.GetDriverByName("SQLite").CreateDataSource(str(path))
+        srs = osr.SpatialReference()
+        srs.ImportFromEPSG(4326)
+        layer = dataset.CreateLayer(name, srs, ogr.wkbPoint)
+        for field_name, field_type in PoiNameTest.FIELDS:
+            layer.CreateField(ogr.FieldDefn(field_name, field_type))
+        for row in rows:
+            feature = ogr.Feature(layer.GetLayerDefn())
+            for field_name, _field_type in PoiNameTest.FIELDS:
+                value = row.get(field_name)
+                if value is not None:
+                    feature.SetField(field_name, value)
+            point = ogr.Geometry(ogr.wkbPoint)
+            point.AddPoint_2D(0.001, 0.001)
+            feature.SetGeometry(point)
+            layer.CreateFeature(feature)
+        dataset = None
+
+    @staticmethod
+    def _rows(directory, name):
+        dataset = ogr.Open(str(Path(directory) / f"{name}.sqlite"))
+        layer = dataset.GetLayer(0)
+        fields = [layer.GetLayerDefn().GetFieldDefn(index).GetName()
+                  for index in range(layer.GetLayerDefn().GetFieldCount())]
+        rows = [
+            {field: feature.GetField(field) for field in fields}
+            for feature in layer
+        ]
+        dataset = None
+        return rows
+
+    def test_description_cleared_and_original_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "spring", [
+                {"name": "Родник"},
+                {"name": "Çeşme"},
+                {"name:ru": "вода есть 01.04.2026"},
+            ])
+            stats = poi_names.apply(directory)
+            self.assertEqual(stats["cleared"], 2)
+            self.assertEqual(stats["changed"], 2)
+            rows = self._rows(directory, "spring")
+            self.assertIsNone(rows[0]["name"])
+            self.assertEqual(rows[0]["name_original"], "Родник")
+            self.assertEqual(rows[1]["name"], "Çeşme")
+            self.assertIsNone(rows[1]["name_original"])
+            self.assertIsNone(rows[2]["name:ru"])
+            self.assertEqual(rows[2]["name_original:ru"], "вода есть 01.04.2026")
+
+    def test_water_absent_removes_feature(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "spring", [
+                {"name": "No water, broken"},
+                {"name": "Чистая вода"},
+            ])
+            stats = poi_names.apply(directory)
+            self.assertEqual(stats["water_absent"], 1)
+            rows = self._rows(directory, "spring")
+            self.assertEqual(len(rows), 1)
+            self.assertIsNone(rows[0]["name"])
+
+    def test_capacity_written_in_russian(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "camp_site", [
+                {"name": "10 tents"},
+                {"name": "поля с ровными балконами под кучу палаток"},
+                {"name:en": "Place for one tent with view on a bay"},
+            ])
+            poi_names.apply(directory)
+            rows = self._rows(directory, "camp_site")
+            values = [row["name"] or row["name:en"] for row in rows]
+            self.assertEqual(
+                values, ["10 палаток", "5+ палаток", "1 палатка"],
+            )
+            self.assertEqual(rows[0]["name_original"], "10 tents")
+
+    def test_skip_when_no_name_field(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "spring.sqlite"
+            dataset = ogr.GetDriverByName("SQLite").CreateDataSource(str(path))
+            srs = osr.SpatialReference()
+            srs.ImportFromEPSG(4326)
+            layer = dataset.CreateLayer("spring", srs, ogr.wkbPoint)
+            layer.CreateField(ogr.FieldDefn("natural", ogr.OFTString))
+            dataset = None
+            self.assertEqual(poi_names.apply(directory)["changed"], 0)
+
+    def test_second_run_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "camp_site", [
+                {"name": "Смотровая площадка на горе"},
+                {"name": "Danzi Camping"},
+            ])
+            poi_names.apply(directory)
+            again = poi_names.apply(directory)
+            self.assertEqual(again["changed"], 0)
+
+    def test_enabled_by_requested_layers(self):
+        def config(*queries):
+            return SimpleNamespace(array_queries=list(queries))
+
+        self.assertTrue(poi_names.enabled(config("camp_site")))
+        self.assertTrue(poi_names.enabled(config("spring")))
+        self.assertFalse(poi_names.enabled(config("highway_main")))
+        self.assertFalse(poi_names.enabled(config()))
 
 
 class AreaFieldTest(unittest.TestCase):

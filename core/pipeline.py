@@ -10,7 +10,8 @@ from . import (
     area_field, bridge_icons, cemetery_icons, coastline, dem_sources,
     disk_space, field_subset, gdal_log, highway_integrity, i18n, icon_angles,
     label_cache, oneway, osm_convert, osmium_tool, peak_filter, poi_icons,
-    polygon_overlaps, project, riverbank_names, road_packing, sources,
+    poi_names, polygon_overlaps, project, riverbank_names, road_packing,
+    sources,
     spatialite, station_icons, stream_drying, terrain, underwater,
 )
 from .bbox import parse_bbox
@@ -204,6 +205,8 @@ def progress_stages(config):
     stages.append(("Обработка слоёв", 45))
     if riverbank_names.enabled(config):
         stages.append(("Имена речных полигонов", 1))
+    if poi_names.enabled(config):
+        stages.append(("Очистка названий POI", 1))
     # Порядок стадий совпадает с ходом run_project: сначала догоняется
     # рельеф, потом береговая линия, пики и очистка.
     if config.generate_terrain:
@@ -4223,6 +4226,31 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
                 gdal_log.LOG.restore()
             timings.add_stage(
                 "имена речных полигонов", time.monotonic() - started,
+            )
+        if poi_names.enabled(config):
+            report("Очистка названий POI")
+            started = time.monotonic()
+            gdal_log.LOG.install()
+            try:
+                stats = poi_names.apply(config.vector_dir, cancel=cancel)
+                if stats.get("changed") or stats.get("water_absent"):
+                    report(i18n.trf(
+                        "Очистка названий: изменено {}, убрано целиком {},"
+                        " источников без воды удалено {}",
+                        stats.get("changed", 0), stats.get("cleared", 0),
+                        stats.get("water_absent", 0),
+                    ))
+            except InterruptedError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - карта не должна страдать
+                report(i18n.trf(
+                    "WARNING: очистка названий: {}; шаг пропущен",
+                    exc,
+                ))
+            finally:
+                gdal_log.LOG.restore()
+            timings.add_stage(
+                "очистка названий POI", time.monotonic() - started,
             )
         if "coastline" in config.array_queries:
             report("Обработка береговой линии")
