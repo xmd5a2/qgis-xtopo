@@ -20,6 +20,7 @@
 | `dem_compare_server.py` + `dem_compare.html` | сравнение наборов DEM между собой |
 | `compare_osmand_style.py` | сравнение объектов стиля OsmAnd Topo с запросами и слоями плагина |
 | `poi_names_report.py` | прогон правил очистки имён POI по корпусу: статистика, сверка `examples.txt` и `examples12.json` с движком |
+| `collect_poi_names.py` | сбор корпуса имён POI по тайлам в каталог вне репозитория (по умолчанию `/mnt/samsung512/poi-name-cleaning`) |
 
 ## Одноразовые правки шаблона
 

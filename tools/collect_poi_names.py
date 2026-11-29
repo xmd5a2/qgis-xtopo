@@ -6,12 +6,19 @@
 в прямоугольнике и сохраняет их в JSON: ``{поле: {значение: сколько раз}}``.
 
 Источник данных — сервер OSM API, адрес задаётся переменной окружения
-``OSM_API_URL``.  Тайлы по 0.5°, четыре потока.  Примеры:
+``OSM_API_URL``.  Тайлы по 0.5°, четыре потока.  Имена файлов — те, что
+ожидает `tools/poi_names_report.py`.  Корпус — данные, поэтому его держат
+вне репозитория (на этой машине ``/mnt/samsung512/poi-name-cleaning``).
+Примеры:
 
-    OSM_API_URL=... python3 collect_names.py 'node["tourism"="viewpoint"]' \\
-        names_tr_viewpoint.json 35.7 25.6 42.2 44.9
-    OSM_API_URL=... python3 collect_names.py 'node["natural"="spring"]' \\
-        names_cauc_spring.json 38.4 37.8 45.6 48.6
+    OSM_API_URL=... python3 tools/collect_poi_names.py \\
+        'node["tourism"="viewpoint"]' \\
+        /mnt/samsung512/poi-name-cleaning/names_tr_viewpoint.json \\
+        35.7 25.6 42.2 44.9
+    OSM_API_URL=... python3 tools/collect_poi_names.py \\
+        'node["natural"="spring"]' \\
+        /mnt/samsung512/poi-name-cleaning/names_cauc_spring.json \\
+        38.4 37.8 45.6 48.6
 """
 import gzip
 import json
