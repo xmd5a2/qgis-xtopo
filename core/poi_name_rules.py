@@ -33,7 +33,7 @@ FILLER = set("""
 более менее самый самая самое лично пожалуйста спасибо привет его её их
 мой наш ваш свой своих них ней нему также то же бы ещё еще уже только
 совсем ничего что чтобы или даже вроде я ты вы мы он она оно они
-turizm turismo turistik tourist tourism ücretsiz bedava
+turizm turismo turistik turist tourist tourism ücretsiz bedava
 градус градусов degree degrees
 the a an of in on at to for with and or but is are was were be it this
 that there here from by as not no can could would should you we they i
@@ -48,7 +48,10 @@ ve
 QUALITY = set("""
 маленький маленькая маленькое маленькие большой большая большое большие
 огромный огромная огромное крошечный красивый красивая красивое красивые
-хороший хорошая хорошее хорошие отличный отличная лучший лучшая прекрасный
+хороший хорошая хорошее хорошие отличный отличная отличное отличные
+отличного отличную отличным заброшенный заброшенная заброшенное
+заброшенные заброшенного заброшенную заброшенным abandoned
+лучший лучшая прекрасный
 прекрасная великолепный великолепная невероятный невероятная замечательный
 потрясающий потрясающая шикарный классный приятный тихий тихая тихое
 уединённый уединенная удобный удобная удобно ровный ровная ровное неровный
@@ -77,7 +80,8 @@ ACTION = set("""
 слышно видно набрать налить взять оставить ставить поставить разбить
 разложить пить купаться мыться умываться переночевать ночевать спать
 сидеть стоять лежать дышать подойти зайти выйти спуститься подняться
-пройти доехать добраться открыт закрыт свободно занято запрещено
+пройти доехать добраться построить построили построено построен
+открыт закрыт свободно занято запрещено
 запрещена запрещены разрешено разрешена штраф ночевка ночёвка
 внимание осторожно заметка примечание справка
 strictly forbidden sign allowed make fire fires open closed here there
@@ -114,7 +118,9 @@ GEO_WORDS = set("""
 водопроводный водопроводная водопроводные водопровод
 автомат автомата автомате
 трава траве земля земли земле землю землёй землею песок песке
-дом доме дома
+дом доме дома деревня деревни деревне деревню деревней
+улица улицы улице улицу улицей вход входа входу входом
+кафе кафешка покрытие покрытия покрытием
 river stream creek spring source well fountain waterfall falls view views
 viewpoint observation panorama place places spot spots area areas
 water drinking potable sign board marker panel
@@ -139,6 +145,7 @@ TYPE_WORDS = {
     "camp_site": set("""
 кемпинг кемпинга кемпы лагерь лагеря лагерю лагере палаточный палаточная
 палаточных палатка палатки палаток палатку стоянка зона отдыха поляна
+площадка площадки площадку площадке площадкой площадок
 camping camp campsite campground tent tents tenting spot
 bivouac bivouacs kamp zeltplatz zeltplätze campingplatz
 """.split()),
@@ -215,6 +222,11 @@ JUNK_PHRASES = {
         r"place\s+for\s+(?:a\s+|an\s+|one\s+|two\s+|three\s+|\d+\s+)?tents?",
         r"camping\s+spots?", r"wild\s+camp(ing)?", r"free\s+camp(ing)?",
         r"(?:с\s+)?(?:небол\w*|маленьк\w*|лёгк\w*|легк\w*)\s+уклон\w*",
+        r"под\s+(?:\S+\s+){0,2}деревь\w*",
+        r"under\s+(?:\S+\s+){0,2}trees?\b",
+        r"мест\w*\s+очень\s+много",
+        r"(?:there(?:'|’)?s\s+)?plenty\s+of\s+space",
+        r"wooden\s+floor", r"деревянн\w*\s+покрыти\w*",
         r"kamp\s+alan(?:ı|ları|lar|ı)?\b",
     ],
     "picnic_site": [
@@ -246,6 +258,8 @@ JUNK_PHRASES = {
         r"кран\w*\s+с\s+водой", r"автомат\w*\s+холодной\s+вод\w*",
         r"water\s+fountains?", r"drinking\s+water", r"free\s+taps?",
         r"drinking\s+fountains?", r"water\s+taps?", r"water\s+sources?",
+        r"на\s+улице", r"у\s+входа(?:\s+в\s+\S+)?",
+        r"outside\s+of\s+\S+",
     ],
     "peak": [
         r"смотров\w*\s+площадк\w*", r"обзорн\w*\s+площадк\w*",
@@ -274,6 +288,15 @@ KEEP_PHRASES = [
     r"кемпинг\w*\s+(?:разреш|запрещ)",
     r"ночёвк\w*\s+запрещ", r"ночевк\w*\s+запрещ",
 ]
+
+# Сезонность — полезная характеристика кемпинга: «вне сезона» остаётся
+# единственной подписью, остальное описание («когда кафе закрыто»,
+# «under the trees») снимается.
+SEASON_RE = re.compile(
+    r"вне\s+сезона|не\s+в\s+сезон|"
+    r"(?:at\s+|only\s+)?off[\s-]?season|out\s+of\s+season",
+    re.IGNORECASE,
+)
 
 # Слова, которые нельзя отбрасывать: они меняют смысл.
 NEGATION = set("""
@@ -704,6 +727,31 @@ def _ru_capacity(number, unit):
     return f"{text} {_plural_ru(count, CAPACITY_FORMS[_unit_noun(unit)])}"
 
 
+CAPACITY_LABEL_RE = re.compile(
+    r"^(\d+)\s+(палатк\w*|палаток|мест\w*)$", re.IGNORECASE
+)
+
+
+def capacity_label(text):
+    """Готовое имя-количество: «10 палаток» → ``(10, "палатка")``.
+
+    ``None`` — это не чистое количество: диапазон («1-2 палатки») и
+    «5+ палаток» для тега ``capacity:tents`` не годятся, число должно быть
+    однозначным.
+    """
+    match = CAPACITY_LABEL_RE.match(text.strip())
+    if not match:
+        return None
+    unit = "место" if match.group(2).lower().startswith("мест") else "палатка"
+    return int(match.group(1)), unit
+
+
+def capacity_name(count, unit):
+    """Подпись количества с согласованием: ``(5, "место")`` → «5 мест»."""
+    return _ru_capacity(str(count), "мест" if unit == "место" else "палаток")
+
+
+
 def _clean_segment(text, kind):
     """Чистит одну часть имени; пустая строка — часть не нужна."""
     text = text.strip()
@@ -768,6 +816,14 @@ def clean_name(value, kind):
     if kind in VIEW_DESCRIPTOR_KINDS and VIEW_DESCRIPTOR_RE.search(text):
         # Имя описывает вид, а не называет точку: подписи у точки нет.
         return ""
+    if kind == "camp_site":
+        season = SEASON_RE.search(text)
+        if season:
+            # Сезонность кемпинга — единственное, что в таком имени стоит
+            # показывать; у остальных типов отрицание важнее («вне сезона
+            # нет воды» — про воду).
+            cyrillic = re.search(r"[а-яё]", season.group(0), re.IGNORECASE)
+            return "вне сезона" if cyrillic else "off season"
     kept = []
     for piece, separator in _segments(text):
         cleaned = _clean_segment(piece, kind)

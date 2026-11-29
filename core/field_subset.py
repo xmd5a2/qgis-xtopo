@@ -109,7 +109,7 @@ COMMON_FIELDS = frozenset({
     "man_made", "power", "boundary", "admin_level", "intermittent", "layer",
     "service", "oneway", "junction", "surface", "smoothness", "tracktype",
     "bridge", "tunnel", "length", "width", "ele", "height", "population",
-    "capital", "ref",
+    "capital", "ref", "capacity", "capacity:tents",
 })
 
 

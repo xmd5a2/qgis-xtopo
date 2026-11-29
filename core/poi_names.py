@@ -8,19 +8,23 @@
 написано «воды нет / сухой / плохая», удаляет из слоя целиком.
 
 Сами правила и словари — в ``core/poi_name_rules.py`` (без QGIS), здесь
-только работа со слоями: чтение SQLite, запись ``name_original*`` и
-удаление источников без воды.  Описание правил, словарей, статистики и
+только работа со слоями: чтение SQLite, запись ``name_original*``,
+количество мест под палатки в ``capacity:tents`` и удаление источников
+без воды.  Описание правил, словарей, статистики и
 примеров — ``docs/poi-name-cleaning.md``.
 """
 
 import collections
+import re
 import sqlite3
 from pathlib import Path
 
 from osgeo import ogr
 
 from . import gdal_log, sqlite_fields
-from .poi_name_rules import WATER_KINDS, clean_name, water_state
+from .poi_name_rules import (
+    WATER_KINDS, capacity_label, capacity_name, clean_name, water_state,
+)
 
 # Слои подготовки и тип объекта для словарей.  Значок и подпись берутся
 # из одного файла, поэтому полигоны и центроиды чистятся вместе.
@@ -54,6 +58,11 @@ NAME_FIELDS = frozenset({
     "short_name",
 })
 ORIGINAL = "name_original"
+# Количество мест под палатки — данные, а не только подпись.  Тег с
+# уточнением (``capacity:tents``) главнее общего (``capacity``), а оба
+# главнее числу, вытащенному из имени.
+CAPACITY_TENTS = "capacity:tents"
+CAPACITY = "capacity"
 
 
 def enabled(config):
@@ -68,8 +77,16 @@ def _is_name_field(name):
 
 
 def _original_field(name):
-    """``name`` → ``name_original``, ``name:ru`` → ``name_original:ru``."""
-    return ORIGINAL + name[4:]
+    """``name`` → ``name_original``, ``name:ru`` → ``name_original:ru``.
+
+    Прочие подписи (``official_name``, ``alt_name``) получают суффикс:
+    ``official_name`` → ``name_original:official_name``.
+    """
+    if name == "name":
+        return ORIGINAL
+    if name.startswith("name:"):
+        return ORIGINAL + name[4:]
+    return f"{ORIGINAL}:{name}"
 
 
 def _text(value):
@@ -78,8 +95,21 @@ def _text(value):
     return str(value)
 
 
+def _ensure_column(connection, table, columns, name):
+    """Добавляет текстовое поле, если его нет; возвращает имя в таблице."""
+    if name.lower() in columns:
+        return columns[name.lower()]
+    try:
+        connection.execute(f'ALTER TABLE {table} ADD COLUMN "{name}" TEXT')
+    except sqlite3.DatabaseError:
+        # Поле с другим регистром уже есть: пишем в него.
+        pass
+    columns[name.lower()] = name
+    return name
+
+
 def _clean_layer(path, kind, stats, cancel=None):
-    """Чистит один файл слоя: имена, ``name_original`` и удаление без воды."""
+    """Чистит один файл слоя: имена, ``name_original``, количество мест."""
     connection = sqlite_fields.connect(path)
     try:
         table = sqlite_fields.table_name(connection, path)
@@ -95,18 +125,15 @@ def _clean_layer(path, kind, stats, cancel=None):
             return
         table = f'"{table}"'
         for _key, value in names:
-            original = _original_field(value)
-            if original.lower() in columns:
-                continue
-            try:
-                connection.execute(
-                    f'ALTER TABLE {table} ADD COLUMN "{original}" TEXT'
+            _ensure_column(connection, table, columns, _original_field(value))
+        capacity_fields = []
+        if kind == "camp_site":
+            for field in (CAPACITY_TENTS, CAPACITY):
+                capacity_fields.append(
+                    _ensure_column(connection, table, columns, field)
                 )
-            except sqlite3.DatabaseError:
-                # Поле с другим регистром уже есть: пишем в него.
-                pass
-            columns[original.lower()] = original
-        reads = ", ".join(f'"{value}"' for _key, value in names)
+        read_fields = [value for _key, value in names] + capacity_fields
+        reads = ", ".join(f'"{name}"' for name in read_fields)
         rows = connection.execute(
             f'SELECT rowid, {reads} FROM {table}'
         ).fetchall()
@@ -115,15 +142,53 @@ def _clean_layer(path, kind, stats, cancel=None):
         for position, row in enumerate(rows):
             if cancel is not None and position % 2000 == 0 and cancel.is_set():
                 raise InterruptedError("POI names cancelled")
-            row_id, values = row[0], row[1:]
-            changed = []
-            for (field, name), value in zip(names, values):
+            row_id = row[0]
+            values = row[1:1 + len(names)]
+            capacity_values = row[1 + len(names):]
+            results = []
+            for value in values:
                 if value is None or not str(value).strip():
-                    continue
-                result = clean_name(value, kind)
-                if result == str(value):
-                    continue
-                changed.append((name, result, value))
+                    results.append(None)
+                else:
+                    results.append(clean_name(value, kind))
+            capacity_update = None
+            if kind == "camp_site":
+                # Значение из тега главнее имени; если тегов нет — берём
+                # число из имени.  В тег пишется однозначное число.
+                tag_capacity = None
+                for value in capacity_values:
+                    digits = re.search(r"\d+", _text(value))
+                    if digits:
+                        tag_capacity = int(digits.group(0))
+                        break
+                label = None
+                for (field, name), value, result in zip(names, values, results):
+                    text = result if result is not None else _text(value)
+                    found = capacity_label(text)
+                    if found:
+                        label = (name, found, value)
+                        break
+                if tag_capacity is None and label is not None:
+                    tag_capacity = label[1][0]
+                if (tag_capacity is not None and label is not None
+                        and tag_capacity != label[1][0]):
+                    # Подпись-количество приводим к значению тега.
+                    name, (number, unit), value = label
+                    text = capacity_name(tag_capacity, unit)
+                    for index, (field, field_name) in enumerate(names):
+                        if field_name == name:
+                            results[index] = text
+                            break
+                if (tag_capacity is not None
+                        and _text(capacity_values[0]).strip()
+                        != str(tag_capacity)):
+                    capacity_update = str(tag_capacity)
+                    stats["capacity"] += 1
+            changed = [
+                (name, result, value)
+                for (field, name), value, result in zip(names, values, results)
+                if result is not None and result != str(value)
+            ]
             if not changed:
                 stats["same"] += 1
             else:
@@ -141,7 +206,7 @@ def _clean_layer(path, kind, stats, cancel=None):
                     continue
                 if "present" in states:
                     stats["water_present"] += 1
-            if changed:
+            if changed or capacity_update is not None:
                 assignments = []
                 arguments = []
                 for name, result, value in changed:
@@ -149,6 +214,9 @@ def _clean_layer(path, kind, stats, cancel=None):
                     arguments.append(result or None)
                     assignments.append(f'"{_original_field(name)}" = ?')
                     arguments.append(value)
+                if capacity_update is not None:
+                    assignments.append(f'"{CAPACITY_TENTS}" = ?')
+                    arguments.append(capacity_update)
                 arguments.append(row_id)
                 updates.append(
                     (f'UPDATE {table} SET ' + ", ".join(assignments)
@@ -192,13 +260,14 @@ def apply(vector_dir, cancel=None):
 
     Возвращает счётчики: ``changed`` — сколько объектов изменено,
     ``cleared`` — у скольких имя убрано целиком, ``shortened`` — у
-    скольких осталось часть имени, ``water_absent`` — сколько объектов
-    удалено как источники без воды.
+    скольких осталось часть имени, ``capacity`` — у скольких записано
+    ``capacity:tents``, ``water_absent`` — сколько объектов удалено как
+    источники без воды.
     """
     ogr.UseExceptions()
     stats = collections.Counter({
         "layers": 0, "changed": 0, "cleared": 0, "shortened": 0,
-        "same": 0, "water_present": 0, "water_absent": 0,
+        "same": 0, "capacity": 0, "water_present": 0, "water_absent": 0,
     })
     for stem, kind in sorted(LAYERS.items()):
         path = Path(vector_dir) / f"{stem}.sqlite"
