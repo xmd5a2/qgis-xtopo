@@ -1,0 +1,479 @@
+#!/usr/bin/env python3
+"""Прототип очистки названий туристических объектов.
+
+Рабочая версия правил, согласованная с пользователем; описание принципа,
+словарей и примеров — в `docs/poi-name-cleaning.md`.  Это прототип: в
+рабочем коде движок переедет в `core/` отдельным модулем, словари — туда же.
+
+Запуск на собранных данных (файлы `names_*.json` рядом):
+
+    python3 clean_names.py
+
+печатает статистику и пишет `examples.json` с примерами «было → стало».
+"""
+import json
+import glob
+import re
+import collections
+
+# Числа сами по себе имя не дают («Три сестры» держится на «сестры»).
+NUMBERS = set("""
+один одна одно два две три четыре пять шесть семь восемь девять десять
+one two three four five six seven eight nine ten
+bir iki üç dört beş altı yedi sekiz dokuz on
+""".split())
+
+# Служебные слова: связки, местоимения, частицы.
+FILLER = set("""
+в во на с со по и а но у от до для под над при без около возле рядом
+после перед между через из к о об не нет ни да есть был была было были
+будет можно нельзя нужно надо тут здесь там это этот эта эти тот та те
+так такое как какой какая какие где куда откуда когда если потому очень
+более менее самый самая самое лично пожалуйста спасибо привет его её их
+мой наш ваш свой своих них ней нему также то же бы ещё еще уже только
+совсем ничего что чтобы или даже вроде я ты вы мы он она оно они
+turizm turismo turistik tourist tourism ücretsiz bedava
+градус градусов degree degrees
+the a an of in on at to for with and or but is are was were be it this
+that there here from by as not no can could would should you we they i
+my our their near without about after before between over under above
+during all some any yes do does did have has had will may might
+""".split())
+
+# Оценки и качества: не называют места.
+QUALITY = set("""
+маленький маленькая маленькое маленькие большой большая большое большие
+огромный огромная огромное крошечный красивый красивая красивое красивые
+хороший хорошая хорошее хорошие отличный отличная лучший лучшая прекрасный
+прекрасная великолепный великолепная невероятный невероятная замечательный
+потрясающий потрясающая шикарный классный приятный тихий тихая тихое
+уединённый уединенная удобный удобная ровный ровная ровное неровный
+неровная небольшой небольшая чистый чистая чистое грязный грязная
+бесплатный бесплатная платный платная дикий дикая дикое старый старая
+старые новый новая новые летний летняя зимний зимняя весенний осенний
+зимой летом весной осенью всегда иногда временный временная свободный
+свободная примерно рядом около возле здесь там наверху внизу далеко близко
+высоко низко много мало несколько сколько весь вся все всё
+природный природная лесной лесная речной речная горный горная морской
+морская античный античная старинный старинная древний древняя
+нижний нижняя верхний верхняя южный южная северный северная восточный
+западный дальний ближний средний
+nice good beautiful great best wonderful lovely amazing fantastic superb
+perfect small big large little tiny huge quiet secluded convenient flat
+clean dirty free paid wild little plenty natural antique possible
+""".split())
+
+# Обычные глаголы и обстоятельства: описывают действие, а не место.
+ACTION = set("""
+слышно видно набрать налить взять оставить ставить поставить разбить
+разложить пить купаться мыться умываться переночевать ночевать спать
+сидеть стоять лежать дышать подойти зайти выйти спуститься подняться
+пройти доехать добраться открыт закрыт свободно занято запрещено
+запрещена запрещены разрешено разрешена штраф ночевка ночёвка
+внимание осторожно заметка примечание справка
+strictly forbidden sign allowed make fire fires open closed here there
+now today attention warning note notice
+""".split())
+
+# Общие слова о местах и объектах (с падежными формами).
+GEO_WORDS = set("""
+река реку рекой рекой реки речке речка речку ручей ручья ручью ручке
+водопад водопада водопаду водопады
+вода воды воде водой водоём водоема озеро озера озеру озере
+море моря морю морем гора горы гору горе горой
+холм холма холму холме скала скалы скале скалу утёс утес утеса утесу
+каньон каньона пляж пляжа пляже долина долины долине перевал перевала
+лес леса лесу чаща ущелье ущелья мост моста мосту мосты
+башня крепость замок маяк место места площадь площади
+берег коса мыс бухта залив пролив протока исток истока ключ ключи ключа
+стол стола столу столы столик беседка беседки навес навеса
+кострище костёр мангал дуб сосна берёза дерево дерева деревья
+природа панорама панорамы вид вида виду видом виды обзор смотр
+зона zone пещера пещеры пещер cave caves
+склон спуск подъём подъем овраг балка ложбина перекат порог
+водосброс канал труба остановка станция парковка вершина вершину вершины
+пик пика пиком хребет гряда просвет лужа тропа тропы тропе тропинка
+дорога дороги дороге поляна поляны поляне луг луга лугу
+источник источника источнику родник родника роднику
+колодец колодца колодцу фонтан фонтана фонтану фонтанчик
+питьевой питьевая питьевых питьевым вода воду
+river stream creek spring source well fountain waterfall falls view views
+viewpoint observation panorama place places spot spots area areas
+water drinking potable sign board marker panel
+tourist picnicking picnick campsite campground tent tents camping
+sea ocean beach mountain mountains valley lake gorge canyon cliff cliffs
+bridge forest city town village road trail hill rocks ruins church
+monastery castle tower sun sunset sunrise coast countryside harbour harbor
+bay nature landscape point
+""".split())
+
+# Слова-типы объекта: значимы только в своём типе. Турецкие слова-типы
+# сюда не входят: «Çeşme» — имя родника, «Piknik Alanı» режется фразой.
+TYPE_WORDS = {
+    "viewpoint": set("""
+площадка площадки площадке смотровая обзорная видовая панорамная точка
+точки точке обзор viewpoint teras
+""".split()),
+    "camp_site": set("""
+кемпинг кемпинга кемпы лагерь лагеря лагерю лагере палаточный палаточная
+палаточных палатка палатки палаток палатку стоянка зона отдыха поляна
+camping camp campsite campground tent tents tenting spot
+""".split()),
+    "picnic_site": set("""
+пикник пикника пикнику пикничный пикничная столик столы стол беседка
+навес мангал кострище picnic picnicking tables
+""".split()),
+    "information": set("""
+информация информационный информационная центр information center centre
+щит табличка указатель info guidepost map
+""".split()),
+    "waterfall": set("""
+водопад водопада водопады водосброс шум waterfall falls
+""".split()),
+    "spring": set("""
+родник родника роднику источник источника источнику колодец колодца
+колодцу spring springs source well pipe tube access point spot
+""".split()),
+    "drinking_water": set("""
+фонтан фонтана фонтану кран крана краны fountain tap taps pipe tube
+""".split()),
+    "peak": set("""
+площадка обзорная смотровая
+""".split()),
+}
+
+# Обороты-мусор: вырезаются из имени целиком.
+JUNK_PHRASES = {
+    "viewpoint": [
+        r"смотров\w*\s+площадк\w*", r"обзорн\w*\s+площадк\w*",
+        r"видов\w*\s+площадк\w*", r"панорамн\w*\s+площадк\w*",
+        r"наблюдательн\w*\s+площадк\w*", r"смотров\w*\s+точк\w*",
+        r"точк\w*\s+обзор\w*", r"смотровка",
+        r"красив\w*\s+вид\w*", r"хорош\w*\s+вид\w*", r"отличн\w*\s+вид\w*",
+        r"лучш\w*\s+вид\w*", r"прекрасн\w*\s+вид\w*", r"великолепн\w*\s+вид\w*",
+        r"замечательн\w*\s+вид\w*", r"шикарн\w*\s+вид\w*", r"потрясающ\w*\s+вид\w*",
+        r"невероятно\s+красив\w*\s+вид\w*", r"панорамн\w*\s+вид\w*",
+        r"с\s+вид\w*\s+на\b",
+        r"вид\w*\s+на\b", r"вид\w*\s+с\b", r"вид\w*\s+из\b",
+        r"на\s+гор\w+", r"на\s+вершин\w+",
+        r"view\s*point", r"observation\s+point", r"scenic\s+views?",
+        r"panorama\s+point", r"view\s+on\b", r"view\s+of\b", r"nice\s+views?",
+        r"good\s+views?", r"beautiful\s+views?", r"sea\s+views?",
+        r"sunset\s+views?",
+        r"manzara\s+noktası", r"bakış\s+noktası", r"seyir\s+terası",
+    ],
+    "camp_site": [
+        r"мест\w*\s+для\s+(?:одной\s+|одну\s+|двух\s+|трех\s+)?палат\w*",
+        r"мест\w*\s+под\s+палат\w*",
+        r"мест\w*\s+для\s+кемпинг\w*", r"мест\w*\s+для\s+ночевк\w*",
+        r"мест\w*\s+для\s+ночёвк\w*", r"мест\w*\s+для\s+отдых\w*",
+        r"мест\w*\s+для\s+пикник\w*",
+        r"палаточн\w*\s+лагер\w*", r"палаточн\w*\s+городок\w*",
+        r"place\s+for\s+(?:a\s+|an\s+|one\s+|two\s+|three\s+|\d+\s+)?tents?",
+        r"camping\s+spots?", r"wild\s+camp(ing)?", r"free\s+camp(ing)?",
+        r"kamp\s+alan(?:ı|ları|lar|ı)?\b",
+    ],
+    "picnic_site": [
+        r"мест\w*\s+для\s+пикник\w*", r"пикников\w*\s+зон\w*",
+        r"picnic\s+(area|site|spot|ground)s?",
+        r"piknik\s+alan(?:ı|ları|lar|ı)?\b", r"mesire\s+yeri",
+    ],
+    "information": [
+        r"туристическ\w*\s+(?=информационн\w*\s+центр)",
+        r"туристическ\w*\s+информаци\w*",
+        r"информационн\w*\s+щит\w*", r"информационн\w*\s+табличк\w*",
+        r"touris\w*\s+information\b(?!\s+cent)",
+        r"touris\w*\s+(?=informations?\s+cent)",
+        r"bilgi\s+noktası", r"bilgi\s+paneli",
+    ],
+    "waterfall": [
+        r"маленьк\w*\s+водопад\w*", r"небольш\w*\s+водопад\w*",
+        r"маленьк\w*\s+горн\w*\s+водопад\w*",
+        r"small\s+waterfall", r"mini\s+waterfall", r"little\s+waterfall",
+    ],
+    "spring": [
+        r"питьев\w*\s+фонтан\w*", r"питьев\w*\s+вод\w*",
+        r"кран\w*\s+с\s+водой", r"автомат\w*\s+холодной\s+вод\w*",
+        r"water\s+fountain", r"drinking\s+water", r"free\s+taps?",
+        r"small\s+clean\s+spring",
+    ],
+    "drinking_water": [
+        r"питьев\w*\s+фонтан\w*", r"питьев\w*\s+вод\w*",
+        r"кран\w*\s+с\s+водой", r"автомат\w*\s+холодной\s+вод\w*",
+        r"water\s+fountains?", r"drinking\s+water", r"free\s+taps?",
+        r"drinking\s+fountains?", r"water\s+taps?", r"water\s+sources?",
+    ],
+    "peak": [
+        r"смотров\w*\s+площадк\w*", r"обзорн\w*\s+площадк\w*",
+        r"смотров\w*\s+точк\w*", r"точк\w*\s+обзор\w*",
+        r"красив\w*\s+вид\w*", r"хорош\w*\s+вид\w*", r"отличн\w*\s+вид\w*",
+        r"прекрасн\w*\s+вид\w*", r"великолепн\w*\s+вид\w*",
+        r"вид\w*\s+на\b", r"вид\w*\s+с\b", r"вид\w*\s+из\b",
+        r"на\s+гор\w+", r"на\s+вершин\w+",
+        r"view\s*point", r"view\s+on\b", r"view\s+of\b",
+    ],
+}
+
+# Обороты, которые несут полезную информацию и остаются всегда.
+KEEP_PHRASES = [
+    r"information\s+cent(?:er|re)",
+    r"информационн\w*\s+центр\w*",
+    r"rangers?\s+post", r"guard\s+post",
+    r"рейнджер\w*\s+пост\w*", r"охранн\w*\s+пост\w*",
+    r"no\s+camping", r"no\s+swimming", r"no\s+fire",
+    r"camping\s+(?:is\s+|are\s+)?(?:allowed|forbidden|prohibited|not\s+allowed|strictly\s+forbidden)",
+    r"strictly\s+forbidden",
+    r"camping\s+is\s+forbidden",
+    r"кемпинг\w*\s+(?:разреш|запрещ)",
+    r"ночёвк\w*\s+запрещ", r"ночевк\w*\s+запрещ",
+]
+
+# Слова, которые нельзя отбрасывать: они меняют смысл.
+NEGATION = set("""
+no not none never nothing without don't dont cannot can't
+нет не ни никогда без запрещён запрещен prohibit prohibited forbidden
+""".split())
+
+# Слова-числа: не дают имени, но входят в количество мест.
+NUMBER_WORDS_RE = (
+    r"одна|одну|один|одного|две|двух|три|четыре|пять|шесть|семь|восемь|"
+    r"девять|десять|one|two|three|four|five|six|seven|eight|nine|ten"
+)
+TENT_WORD = (
+    r"мест\w*\s+для\s+палаток|мест\w*\s+под\s+палаток|мест\w*\s+для\s+лагеря|"
+    r"палаточн\w*\s+мест|палаток|палатки|палатку|палатка|мест\w*|"
+    r"pitches|places|tents|spots|tent|pitch|spot|place"
+)
+CAPACITY_RE = re.compile(
+    rf"\d+\+?(?:\s*(?:[-–—]|or|или|\+)\s*\d+\+?)?\s*(?:{TENT_WORD})"
+    rf"|(?:\d+|{NUMBER_WORDS_RE})\s+(?:{TENT_WORD})",
+    re.IGNORECASE,
+)
+
+# Слова, после которых номер означает имя объекта («Camp 2», «Лагерь 3»).
+NUMBERED_TYPE_WORDS = {
+    "viewpoint": "площадка viewpoint",
+    "camp_site": "кемпинг лагерь лагеря camp campsite campground tent",
+    "picnic_site": "пикник picnic",
+    "information": "информация info",
+    "waterfall": "водопад waterfall",
+    "spring": "родник источник spring springs source",
+    "drinking_water": "фонтан кран fountain tap",
+    "peak": "площадка",
+}
+
+ABBREV = set("""
+st st. mr mr. mrs mrs. ms ms. dr dr. prof prof. sr sr. jr jr.
+ltd ltd. inc inc. co co. corp corp.
+ул ул. им им. обл обл. пос пос. пр пр. д д. стр стр. рис рис.
+n no
+""".split())
+
+TOKEN_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
+DIGIT_RE = re.compile(r"\d")
+SENT_BOUNDARY_RE = re.compile(r"(?<=[.!?])[ \t]+(?=[A-ZЁA-Z])")
+TRAILING_ABBREV_RE = re.compile(r"(?:^|\s)([^\W\d_]{1,12})\.[ \t]*$", re.UNICODE)
+
+
+def _words(text):
+    return TOKEN_RE.findall(text)
+
+
+def _is_generic_word(word, kind):
+    lowered = word.lower()
+    if lowered in FILLER or lowered in QUALITY or lowered in ACTION:
+        return True
+    if lowered in NUMBERS:
+        return True
+    if lowered in GEO_WORDS:
+        return True
+    return lowered in TYPE_WORDS.get(kind, ())
+
+
+def _is_edge_noise(word, kind):
+    """Слова, которые убираются с края части."""
+    lowered = word.lower()
+    if lowered in NEGATION:
+        return False
+    if lowered in FILLER or lowered in QUALITY or lowered in ACTION:
+        return True
+    return lowered in TYPE_WORDS.get(kind, ())
+
+
+def _trim_edges(text, kind):
+    """Убирает служебные слова по краям части."""
+    words = text.split()
+    while words:
+        word = words[0].strip(".,;:!?()")
+        if not word:
+            words.pop(0)
+            continue
+        if not _is_edge_noise(word, kind):
+            break
+        words.pop(0)
+    while words:
+        word = words[-1].strip(".,;:!?()")
+        if not word:
+            words.pop()
+            continue
+        if not _is_edge_noise(word, kind):
+            break
+        words.pop()
+    return " ".join(words)
+
+
+def _split_sentences(clause):
+    """Делит часть на предложения, не разрывая сокращения и инициалы."""
+    result = []
+    start = 0
+    for match in SENT_BOUNDARY_RE.finditer(clause):
+        head = clause[start:match.start()]
+        tail = TRAILING_ABBREV_RE.search(head)
+        if tail and (
+            tail.group(1).lower() in ABBREV or len(tail.group(1)) == 1
+        ):
+            continue
+        result.append((head, clause[match.start():match.end()]))
+        start = match.end()
+    result.append((clause[start:], ""))
+    return result
+
+
+def _segments(text):
+    """Части имени с разделителем перед каждой частью."""
+    raw = []
+    chunks = re.split(r"([,;]\s+|\n)", text)
+    for index in range(0, len(chunks), 2):
+        chunk = chunks[index]
+        separator = chunks[index + 1] if index + 1 < len(chunks) else ""
+        pieces = _split_sentences(chunk)
+        for position, (piece, piece_sep) in enumerate(pieces):
+            last = position == len(pieces) - 1
+            raw.append((piece, separator if last else piece_sep))
+    segments = []
+    previous = ""
+    for piece, sep_after in raw:
+        segments.append((piece, previous))
+        previous = sep_after
+    return segments
+
+
+def _is_numbered_name(text, kind):
+    """«Camp 2», «Лагерь 3», «Seven Springs» — имя объекта, а не описание."""
+    if not DIGIT_RE.search(text) and not re.search(
+        r"\b(?:" + NUMBER_WORDS_RE + r")\b", text, re.IGNORECASE
+    ):
+        return False
+    numbered = NUMBERED_TYPE_WORDS.get(kind, "")
+    if not numbered:
+        return False
+    types = numbered.replace(" ", "|")
+    pattern = (
+        r"(?:\b(?:" + types + r")\b[\s\-–]*\d"
+        r"|\d[\s\-–]*\b(?:" + types + r")\b"
+        r"|\b(?:" + NUMBER_WORDS_RE + r")\s+\b(?:" + types + r")\b)"
+    )
+    return bool(re.search(pattern, text, re.IGNORECASE))
+
+
+def _has_content(text, kind):
+    """Есть ли в части слово, не относящееся к общим словам."""
+    for word in _words(text):
+        if not _is_generic_word(word, kind):
+            return True
+    return False
+
+
+def _has_keep_phrase(text):
+    for phrase in KEEP_PHRASES:
+        if re.search(phrase, text, re.IGNORECASE):
+            return True
+    return False
+
+
+def _clean_segment(text, kind):
+    """Чистит одну часть имени; пустая строка — часть не нужна."""
+    text = text.strip()
+    if not text:
+        return ""
+    capacity = []
+    for match in CAPACITY_RE.finditer(text):
+        item = match.group(0).strip()
+        if item.lower() not in [x.lower() for x in capacity]:
+            capacity.append(item)
+    if capacity:
+        return ", ".join(capacity)
+    cleaned = text
+    for phrase in JUNK_PHRASES.get(kind, ()):
+        cleaned = re.sub(phrase, " ", cleaned, flags=re.IGNORECASE)
+    cleaned = " ".join(cleaned.split()).strip(" ,;:-–—/")
+    if not cleaned:
+        return ""
+    if _is_numbered_name(cleaned, kind):
+        return cleaned
+    if not _has_content(cleaned, kind) and not _has_keep_phrase(cleaned):
+        return ""
+    return cleaned
+
+
+def clean_name(value, kind):
+    """Чистит имя; пустая строка — имя нужно убрать."""
+    text = " ".join(str(value).split())
+    if not text:
+        return ""
+    kept = []
+    for piece, separator in _segments(text):
+        cleaned = _clean_segment(piece, kind)
+        if not cleaned:
+            continue
+        if kept:
+            kept.append(separator if separator.strip() else " ")
+        kept.append(cleaned)
+    return "".join(kept).strip(" ,;")
+
+
+KINDS = {
+    "viewpoint": "viewpoint",
+    "camp_site": "camp_site",
+    "picnic_site": "picnic_site",
+    "information": "information",
+    "waterfall": "waterfall",
+    "spring": "spring",
+    "drinking_water": "drinking_water",
+}
+
+
+def main():
+    total = cleared = shortened = 0
+    per_layer = collections.Counter()
+    examples = collections.defaultdict(list)
+    for path in sorted(glob.glob("names_*.json")):
+        layer = path[len("names_"):-len(".json")]
+        kind = None
+        for key, value in KINDS.items():
+            if layer.endswith(key):
+                kind = value
+        if kind is None:
+            continue
+        data = json.load(open(path))
+        for field, bucket in data.items():
+            for name, count in bucket.items():
+                total += count
+                result = clean_name(name, kind)
+                if not result:
+                    cleared += count
+                    per_layer[layer] += count
+                elif result != name:
+                    shortened += count
+                if result != name and len(examples[layer]) < 250:
+                    examples[layer].append((name, count, result))
+    print(f"имён {total}, убрано целиком {cleared} "
+          f"({cleared * 100 // max(total, 1)}%), укорочено {shortened}")
+    for layer, count in per_layer.most_common():
+        print(f"  {layer}: {count}")
+    with open("examples.json", "w", encoding="utf-8") as handle:
+        json.dump(examples, handle, ensure_ascii=False, indent=1)
+
+
+if __name__ == "__main__":
+    main()

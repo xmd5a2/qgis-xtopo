@@ -1,0 +1,196 @@
+## Смотровая площадка (viewpoint)
+  View Point / Kiosk  ->  Kiosk
+  View of Tahtali  ->  Tahtali
+  Sea view  ->  (пусто)
+  Вид на Тахталы и трассу  ->  Тахталы и трассу
+  Вид на долину с выступа скалы  ->  долину с выступа скалы
+  Kabak Valley viewpoint  ->  Kabak Valley
+  Muğla Belediyesi Seyir Terası  ->  Muğla Belediyesi
+  View  ->  (пусто)
+  Seyir Terası  ->  (пусто)
+  Alanya Seyir Terası  ->  Alanya
+  обзорная площадка  ->  (пусто)
+  Seyir Terasi  ->  (пусто)
+  смотровая, спуск к морю  ->  (пусто)
+  Milahort  4.2 Km  ->  Milahort 4.2 Km
+  Yalıkavak Manzara Noktası  ->  Yalıkavak
+  view on turgutreis harbour  ->  turgutreis harbour
+  countryside and sea view  ->  (пусто)
+  View on Ortakent Beach  ->  Ortakent Beach
+  view on beach  ->  (пусто)
+  Sunset  ->  (пусто)
+  Sunset View  ->  (пусто)
+  طريق  اربيل  ->  طريق اربيل
+  شوینی گەشت و گوزار  ٪  ->  شوینی گەشت و گوزار ٪
+  Erbil Square View Point  ->  Erbil Square
+  119  ->  (пусто)
+  1  ->  (пусто)
+
+## Кемпинг (camp_site)
+  Free Camping  ->  (пусто)
+  Free Camping Plaka  ->  Plaka
+  Tents place  ->  (пусто)
+  Karafil Kamp Alanı  ->  Karafil
+  Camp, good place for tent and Hamak  ->  good and Hamak
+  Place for one tent with view on a bay  ->  one tent
+  Place for 2 tents, possible to make fire  ->  2 tents
+  Ровное место под две палатки  ->  две палатки
+  Nice view  ->  (пусто)
+  Есть место под палатку  ->  (пусто)
+  ровное место под несколько палаток  ->  (пусто)
+  Место под палатку, рядом колодец  ->  (пусто)
+  Место под палатку с видом на море, но утром могут пасти коз  ->  но утром могут пасти коз
+  Otağ Kamp Alanı  ->  Otağ
+  Место под палатку (LTE, рядом вода)  ->  (LTE
+  Поляна  ->  (пусто)
+  маленькое место для одной палатки  ->  (пусто)
+  Camp  ->  (пусто)
+  место для трех палаток  ->  (пусто)
+  place for tents on grass  ->  on grass
+  Место под 5+ палаток  ->  5+ палаток
+  Panorama  ->  (пусто)
+  View point campsite  ->  (пусто)
+  ücretsiz kamp alanı  ->  (пусто)
+  Place for 1 tent with nice view  ->  1 tent
+  Кемпинг  ->  (пусто)
+
+## Пикник (picnic_site)
+  Kargılı Dere Piknik Alanı  ->  Kargılı Dere
+  Papaz Koyu Piknik Alanı  ->  Papaz Koyu
+  Azman Deresi Piknik Alanı  ->  Azman Deresi
+  Picnic  ->  (пусто)
+  Piknik Alanı  ->  (пусто)
+  Karaağaç Piknik Alanı  ->  Karaağaç
+  Picnic area  ->  (пусто)
+  Sataydın piknik alanı  ->  Sataydın
+  Emirler Orman Parkı Piknik Alanı  ->  Emirler Orman Parkı
+  Yedigöze Orman Parkı Piknik Alanı  ->  Yedigöze Orman Parkı
+  Alleben Göleti Piknik Alanı  ->  Alleben Göleti
+  Akyar Piknik Alanı  ->  Akyar
+  Göldağ Aile Çay Bahçesi ve Piknik Alanı  ->  Göldağ Aile Çay Bahçesi ve
+  Saklıgöl Piknik Alanı  ->  Saklıgöl
+  Honaz Pınarbaşı Göz Piknik Alanı  ->  Honaz Pınarbaşı Göz
+  Selendi Kınık Piknik Alanı  ->  Selendi Kınık
+  Hüseyinoğulları Piknik Alanı  ->  Hüseyinoğulları
+  Baraj Piknik Alanı  ->  Baraj
+  Dört Mevsim Piknik Alanı  ->  Dört Mevsim
+  Batman Barajı Site Parkı Piknik Alanı  ->  Batman Barajı Site Parkı
+  Ayngebire Piknik Alanı  ->  Ayngebire
+  Batı Raman Piknik Alanı  ->  Batı Raman
+  Kıra Dağı Piknik Alanı  ->  Kıra Dağı
+  Göl Aile Çay Bahçesi ve Piknik Alanı  ->  Göl Aile Çay Bahçesi ve
+  Cingözler Piknik Alanı  ->  Cingözler
+  Kaz Dağı Milli Parkı Sütüven Hasanboğuldu Piknik Alanı  ->  Kaz Dağı Milli Parkı Sütüven Hasanboğuldu
+
+## Информация (information)
+  KASTRO, MONASTERY  ->  KASTRO
+  Tourist Information  ->  (пусто)
+  Church 1  ->  (пусто)
+  Marker 290  ->  (пусто)
+  Çakıt  Vadisi Şelale  ->  Çakıt Vadisi Şelale
+  Tourist information  ->  (пусто)
+  Konya Tourist Information Office  ->  Konya Office
+  Church is closed!  ->  (пусто)
+  Tourism Information  ->  (пусто)
+  Akyazı Turizm Bilgi Noktası  ->  Akyazı Turizm
+  Yalova Tourist Information  ->  Yalova
+  Tourist information office  ->  office
+  Tourist information centre  ->  information centre
+  Turizm Bilgi Noktası  ->  (пусто)
+  Tourist İnformation  ->  (пусто)
+  2. AVLU 2nd COURTYARD  ->  AVLU 2nd COURTYARD
+  ;Lisansüstü Eğitim Enstitüsü  ->  Lisansüstü Eğitim Enstitüsü
+  ასფალტის გზის  დასასრული  ->  ასფალტის გზის დასასრული
+  Cave. Abs altitude 1498 m  ->  Abs altitude 1498 m
+  Waterfall  ->  (пусто)
+  მდ.თხორინა   r.Tkhorina р.Тхорина  ->  მდ.თხორინა r.Tkhorina р.Тхорина
+  ჩერპალკას (დედაბერას) არხი Cherpalkas Chanel  Канал Черпалка  ->  ჩერპალკას (დედაბერას) არხი Cherpalkas Chanel Канал Черпалка
+  858,87  ->  (пусто)
+  Beach  ->  (пусто)
+  it's forbidden to put tent, make fire, stay in forest at night by the laws  ->  it's forbidden to put tent, stay in forest at night by the laws
+  beach  ->  (пусто)
+
+## Водопад (waterfall)
+  Small waterfall  ->  (пусто)
+  Waterfall  ->  (пусто)
+  Aragats small waterfall  ->  Aragats
+  Dunga's Small Waterfall  ->  Dunga's
+  ცხემვანის  პატარა ჩანჩქერი მდ.რუშავზე(გომი)  ->  ცხემვანის პატარა ჩანჩქერი მდ.რუშავზე(გომი)
+  waterfall  ->  (пусто)
+  Маленький ручей. Его слышно. Можно набрать воды  ->  (пусто)
+  Маленький водопад  ->  (пусто)
+  Небольшой горный водопад  ->  (пусто)
+  Водопад  ->  (пусто)
+  водопад  ->  (пусто)
+  Водопад большой  ->  (пусто)
+  Небольшой водопад  ->  (пусто)
+  Kanimaran  waterfall  ->  Kanimaran waterfall
+  Mini waterfall  ->  (пусто)
+  Small waterfall Aragats  ->  Aragats
+  Waterfall (big)  ->  (пусто)
+  Makhuntseti  Small Waterfall  ->  Makhuntseti
+  Rgay  camp  ->  Rgay camp
+  Навес  ->  (пусто)
+  Верхний  ->  (пусто)
+  каньон  ->  (пусто)
+  Большой  ->  (пусто)
+  Средний  ->  (пусто)
+  Водопад и стол  ->  (пусто)
+  2  ->  (пусто)
+
+## Родник (spring)
+  17.11.26 вода есть  ->  (пусто)
+  Real spring, not cistern. Good water  ->  Real spring, not cistern.
+  no water 12.24  ->  (пусто)
+  spring  ->  (пусто)
+  small stream 01/25  ->  (пусто)
+  Родник  ->  (пусто)
+  вода есть 01.04.2026  ->  (пусто)
+  well  ->  (пусто)
+  No water 20240926  ->  (пусто)
+  No water  ->  (пусто)
+  River  ->  (пусто)
+  No water, broken  ->  broken
+  Water fountain  ->  (пусто)
+  питьевая вода  ->  (пусто)
+  معمل الكولا   ->  معمل الكولا
+  Fountain  ->  (пусто)
+  Stream  ->  (пусто)
+  Source  ->  (пусто)
+  Water  ->  (пусто)
+  waterfall  ->  (пусто)
+  Spring  ->  (пусто)
+  ОНС Хасково, Борьба с Ерозията , 1971  ->  ОНС Хасково, Борьба с Ерозията
+  Small stream  ->  (пусто)
+  ჯეშტერის  საცივი  ->  ჯეშტერის საცივი
+  Springs  ->  (пусто)
+  Water spring along the road, good water  ->  Water spring along the road
+
+## Питьевая вода (drinking_water)
+  Water tap  ->  (пусто)
+  Fountain  ->  (пусто)
+  28.04.26 воды нет  ->  (пусто)
+  Spring  ->  (пусто)
+  Water taps  ->  (пусто)
+  Drinking water  ->  (пусто)
+  Water point  ->  (пусто)
+  Water fountain  ->  (пусто)
+  Water source  ->  (пусто)
+  21.08.1972  ->  (пусто)
+  Water tap, lots of water  ->  lots of water
+  No water 20251124  ->  (пусто)
+  No water, broken  ->  broken
+  Родник  ->  (пусто)
+  Питьевая вода  ->  (пусто)
+  No water  ->  (пусто)
+  1. Eşekçioğlu Çeşmesi  ->  Eşekçioğlu Çeşmesi
+  2. Eşekçioğlu Çeşmesi  ->  Eşekçioğlu Çeşmesi
+  Water tap in cemetery  ->  in cemetery
+  Drinking water Selime  ->  Selime
+  Water  ->  (пусто)
+  water tap  ->  (пусто)
+  Drinking Water  ->  (пусто)
+  Drinking fountain  ->  (пусто)
+  Drinking Water / Water Tap  ->  (пусто)
+  Merhum Hacı İmdat Yıldız ve Eşi Hacı Sebahat Yıldız Hayratı  2020  ->  Merhum Hacı İmdat Yıldız ve Eşi Hacı Sebahat Yıldız Hayratı 2020
+
