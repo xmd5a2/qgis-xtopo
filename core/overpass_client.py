@@ -7,6 +7,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import partfiles
+
 
 class OverpassError(RuntimeError):
     pass
@@ -71,6 +73,50 @@ def _has_elements(data):
     return False
 
 
+def _is_empty_answer(path):
+    """Пустой ли ответ: в нём нет ни одного объекта.
+
+    Пустой ответ Overpass — валидный документ, и для слоя, где ничего
+    нет, это законный результат.  Но ответ, пришедший из-за сбоя
+    сервера, выглядит так же, поэтому такой файл не должен лежать в
+    кэше навсегда.
+    """
+    try:
+        size = Path(path).stat().st_size
+    except OSError:
+        return False
+    if size > 65536:
+        # Большой ответ объектов почти наверняка содержит.
+        return False
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return False
+    return not _has_elements(data)
+
+
+def _empty_marker(path):
+    """Файл-метка пустого ответа."""
+    return Path(f"{path}.empty")
+
+
+def _mark_empty(path, when=None):
+    marker = _empty_marker(path)
+    marker.write_text(
+        str(when if when is not None else time.time()), encoding="utf-8"
+    )
+
+
+def _empty_is_fresh(path, ttl):
+    """Свежая ли метка пустого ответа."""
+    marker = _empty_marker(path)
+    try:
+        stamp = float(marker.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    return (time.time() - stamp) < ttl
+
+
 class OverpassClient:
     # Проверка сервера: запрос в Берлине.  Региональные зеркала на запрос
     # вне своей страны отвечают пустым, но валидным документом: такой сервер
@@ -78,6 +124,9 @@ class OverpassClient:
     TEST_QUERY = (
         "[out:json][timeout:25];node(52.51,13.38,52.53,13.42);out 1;"
     )
+    # Сколько живёт в кэше пустой ответ: он может означать и «объектов
+    # нет», и сбой сервера.
+    EMPTY_TTL = 6 * 3600
 
     def __init__(self, endpoints, timeout=180, retries=1, user_agent=None):
         self.endpoints = [endpoint for endpoint in endpoints if endpoint]
@@ -85,10 +134,23 @@ class OverpassClient:
         self.retries = retries
         self.user_agent = user_agent or "QGIS-xtopo/0.4 (+https://github.com/xmd5a2/qgis-xtopo)"
 
-    def check(self, endpoint, cancel=None):
+    def check(self, endpoint, cancel=None, bbox=None):
+        """Проверить сервер запросом.
+
+        Проверка идёт по рабочему охвату, если он задан: региональное
+        зеркало отвечает пустым документом на запрос вне своей страны,
+        и по Берлину такое зеркало прошло бы проверку.
+        """
         if cancel is not None and cancel.is_set():
             raise InterruptedError("Overpass check cancelled")
-        payload = urllib.parse.urlencode({"data": self.TEST_QUERY}).encode("utf-8")
+        query = self.TEST_QUERY
+        if bbox is not None:
+            area = bbox.as_overpass() if hasattr(bbox, "as_overpass") else ""
+            if area:
+                query = (
+                    f"[out:json][timeout:25];node({area});out 1;"
+                )
+        payload = urllib.parse.urlencode({"data": query}).encode("utf-8")
         request = urllib.request.Request(
             endpoint,
             data=payload,
@@ -136,10 +198,28 @@ class OverpassClient:
         """
         destination = Path(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
+        # Блокировка на файле: два экземпляра QGIS с общим каталогом
+        # не должны писать в один и тот же ответ Overpass.
+        with partfiles.part_lock(destination):
+            return self._fetch_raw(
+                query_name, full_query, destination, cancel=cancel,
+                progress=progress, use_cache=use_cache,
+            )
+
+    def _fetch_raw(self, query_name, full_query, destination, cancel=None,
+                   progress=None, use_cache=True):
+        destination = Path(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
         if use_cache and valid_osm(destination):
-            if progress:
-                progress(f"{query_name}: cached")
-            return destination
+            # Пустой ответ не лежит в кэше навсегда: сервер мог отдать
+            # его из-за сбоя, и повторная подготовка перезапросит его.
+            if not _is_empty_answer(destination) or _empty_is_fresh(
+                destination, self.EMPTY_TTL
+            ):
+                if progress:
+                    progress(f"{query_name}: cached")
+                return destination
+            _empty_marker(destination).unlink(missing_ok=True)
         if not self.endpoints:
             raise OverpassError("No Overpass endpoints configured")
 
@@ -171,6 +251,10 @@ class OverpassClient:
                                 handle.write(chunk)
                     if valid_osm(temporary):
                         os.replace(temporary, destination)
+                        if _is_empty_answer(destination):
+                            _mark_empty(destination)
+                        else:
+                            _empty_marker(destination).unlink(missing_ok=True)
                         if progress:
                             progress(f"{query_name}: downloaded")
                         return destination

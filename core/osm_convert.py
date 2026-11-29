@@ -1,4 +1,7 @@
 import json
+import os
+import sqlite3
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -44,12 +47,20 @@ def sqlite_field_name(name):
     дефис и решётку на подчёркивание (``LaunderName``).  Теги вроде
     ``name:ko-Hani`` и ``name:ko_hani`` после этого неразличимы, и
     создание таблицы падает на повторяющейся колонке.
+
+    Пробел и запятая тоже заменяются: слой вырезается командой
+    ``-select`` со списком полей через запятую, и один тег вроде
+    ``service area`` ронял весь слой целиком.  Остальные символы
+    оставляются как есть — драйвер их не меняет.
     """
     return (
         str(name).lower()
         .replace("'", "_")
         .replace("-", "_")
         .replace("#", "_")
+        .replace(" ", "_")
+        .replace(",", "_")
+        .replace('"', "_")
     )
 
 
@@ -137,9 +148,19 @@ def _is_area(tags):
 
 
 def _coords(node_ids, nodes):
+    """Координаты узлов way; None, если какого-то узла нет."""
+    getter = getattr(nodes, "get_many", None)
+    if getter is not None:
+        found = getter(node_ids)
+    else:
+        found = {
+            node_id: nodes[node_id]
+            for node_id in node_ids
+            if node_id in nodes
+        }
     result = []
     for node_id in node_ids:
-        node = nodes.get(node_id)
+        node = found.get(node_id)
         if node is None:
             return None
         result.append([node[0], node[1]])
@@ -215,7 +236,13 @@ def _ring_contains(ring, point):
     return inside
 
 
-def _relation_geometry(members, ways, nodes, tags):
+def _relation_geometry(members, ways, nodes, tags, stats=None):
+    """Геометрия отношения.
+
+    ``stats`` — счётчик отброшенных колец: кольцо, не попавшее ни в
+    один внешний контур, раньше пришивалось к первому полигону, и дырка
+    оказывалась не на месте.
+    """
     if tags.get("type") not in ("multipolygon", "boundary", "route"):
         return None
     way_members = [member for member in members if member[0] == "way"]
@@ -251,8 +278,10 @@ def _relation_geometry(members, ways, nodes, tags):
         if candidates:
             target = min(candidates, key=lambda index: abs(_ring_area(polygons[index][0])))
             polygons[target].append(inner)
-        elif polygons:
-            polygons[0].append(inner)
+        elif stats is not None:
+            # Дырка без внешнего контура: пришивать её к чужому полигону
+            # нельзя, кольцо просто теряется — но об этом сообщается.
+            stats["dropped_rings"] = stats.get("dropped_rings", 0) + 1
 
     if len(polygons) == 1:
         return {"type": "Polygon", "coordinates": polygons[0]}
@@ -281,6 +310,97 @@ def _feature(osm_type, osm_id, tags, geometry, field_names=None):
     }
 
 
+class _NodeStore:
+    """Координаты узлов: сначала в памяти, дальше во временной базе.
+
+    Выгрузка на страну — это десятки миллионов узлов, и словарь с
+    координатами в памяти занимает гигабайты: подготовка падала по
+    памяти.  Когда узлов становится много, координаты переносятся в
+    SQLite, а в памяти остаётся только горячая часть.
+    """
+
+    LIMIT = 2_000_000
+
+    def __init__(self, limit=None):
+        self._memory = {}
+        self._limit = self.LIMIT if limit is None else limit
+        self._path = None
+        self._connection = None
+
+    def put(self, node_id, lon, lat):
+        self._memory[node_id] = (lon, lat)
+        if len(self._memory) > self._limit:
+            self._spill()
+
+    def _spill(self):
+        if self._connection is None:
+            handle, path = tempfile.mkstemp(
+                prefix="xtopo-nodes-", suffix=".sqlite"
+            )
+            os.close(handle)
+            self._path = path
+            self._connection = sqlite3.connect(path)
+            self._connection.execute("PRAGMA journal_mode=OFF")
+            self._connection.execute("PRAGMA synchronous=OFF")
+            self._connection.execute(
+                "CREATE TABLE nodes ("
+                "id INTEGER PRIMARY KEY, lon REAL, lat REAL)"
+            )
+        self._connection.executemany(
+            "INSERT OR REPLACE INTO nodes (id, lon, lat) VALUES (?, ?, ?)",
+            (
+                (node_id, lon, lat)
+                for node_id, (lon, lat) in self._memory.items()
+            ),
+        )
+        self._connection.commit()
+        self._memory.clear()
+
+    def get(self, node_id):
+        value = self._memory.get(node_id)
+        if value is not None:
+            return value
+        if self._connection is None:
+            return None
+        row = self._connection.execute(
+            "SELECT lon, lat FROM nodes WHERE id = ?", (node_id,)
+        ).fetchone()
+        return None if row is None else (row[0], row[1])
+
+    def get_many(self, node_ids):
+        """Координаты сразу для списка узлов (по одному запросу на way)."""
+        found = {}
+        missing = []
+        for node_id in node_ids:
+            value = self._memory.get(node_id)
+            if value is None:
+                missing.append(node_id)
+            else:
+                found[node_id] = value
+        if missing and self._connection is not None:
+            for start in range(0, len(missing), 500):
+                chunk = missing[start:start + 500]
+                marks = ",".join("?" * len(chunk))
+                for node_id, lon, lat in self._connection.execute(
+                    "SELECT id, lon, lat FROM nodes "
+                    f"WHERE id IN ({marks})",
+                    chunk,
+                ):
+                    found[node_id] = (lon, lat)
+        return found
+
+    def close(self):
+        if self._connection is not None:
+            self._connection.close()
+            self._connection = None
+        if self._path:
+            try:
+                os.unlink(self._path)
+            except OSError:
+                pass
+            self._path = None
+
+
 def _iter_features(source, progress=None, cancel=None, field_names=None):
     """Объекты OSM по одному.
 
@@ -288,7 +408,16 @@ def _iter_features(source, progress=None, cancel=None, field_names=None):
     выгрузке список из сотен тысяч признаков занимал больше памяти,
     чем сами данные.  Порядок тот же: узлы, затем way, затем отношения.
     """
-    nodes = {}
+    nodes = _NodeStore()
+    try:
+        yield from _features(source, nodes, progress, cancel, field_names)
+    finally:
+        # Временная база координат удаляется вместе с разбором.
+        nodes.close()
+
+
+def _features(source, nodes, progress=None, cancel=None, field_names=None):
+    """Разобранные объекты OSM (узлы хранилища уже созданы)."""
     node_tags = {}
     ways = {}
     relations = []
@@ -306,7 +435,8 @@ def _iter_features(source, progress=None, cancel=None, field_names=None):
             raise InterruptedError("Conversion cancelled")
         if element.tag == "node":
             node_id = int(element.get("id"))
-            nodes[node_id] = (
+            nodes.put(
+                node_id,
                 round(float(element.get("lon")), 7),
                 round(float(element.get("lat")), 7),
             )
@@ -335,7 +465,10 @@ def _iter_features(source, progress=None, cancel=None, field_names=None):
             progress(f"Parsed {count} objects")
 
     for node_id, tags in node_tags.items():
-        lon, lat = nodes[node_id]
+        position = nodes.get(node_id)
+        if position is None:
+            continue
+        lon, lat = position
         yield _feature(
             "node", node_id, tags,
             {"type": "Point", "coordinates": [lon, lat]},
@@ -343,10 +476,31 @@ def _iter_features(source, progress=None, cancel=None, field_names=None):
         )
     node_tags.clear()
 
+    # Геометрия отношений считается заранее: она определяет, какие way
+    # уже попадут в слой вместе с отношением.  В режиме PBF драйвер GDAL
+    # так же поглощает внешние кольца в отношение, и way отдельно не
+    # выдаётся.  Без этого озеро приходило двумя одинаковыми
+    # площадями — с двойной штриховкой и двумя подписями.
+    stats = {}
+    relation_features = []
+    covered_ways = set()
+    for relation_id, members, tags in relations:
+        if not tags:
+            continue
+        geometry = _relation_geometry(members, ways, nodes, tags, stats)
+        if geometry is None:
+            continue
+        relation_features.append((relation_id, tags, geometry))
+        for kind, ref, role in members:
+            if kind == "way" and role in ("outer", ""):
+                covered_ways.add(ref)
+
     for way_id, way in ways.items():
         # Теги way отношениям не нужны — освобождаем их сразу.
         tags = way.pop("tags", None)
         if not tags:
+            continue
+        if way_id in covered_ways:
             continue
         coords = _coords(way["refs"], nodes)
         if not coords or len(coords) < 2:
@@ -357,14 +511,13 @@ def _iter_features(source, progress=None, cancel=None, field_names=None):
             geometry = {"type": "LineString", "coordinates": coords}
         yield _feature("way", way_id, tags, geometry, field_names)
 
-    for relation_id, members, tags in relations:
-        if not tags:
-            continue
-        geometry = _relation_geometry(members, ways, nodes, tags)
-        if geometry is not None:
-            yield _feature(
-                "relation", relation_id, tags, geometry, field_names
-            )
+    for relation_id, tags, geometry in relation_features:
+        yield _feature("relation", relation_id, tags, geometry, field_names)
+    if stats.get("dropped_rings") and progress is not None:
+        progress(
+            f"WARNING: не замкнутых колец отношений: "
+            f"{stats['dropped_rings']}"
+        )
 
 
 def convert_osm_to_features(source, progress=None, cancel=None, field_names=None):

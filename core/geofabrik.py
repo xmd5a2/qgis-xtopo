@@ -13,7 +13,7 @@ from pathlib import Path
 
 from qgis.core import QgsGeometry, QgsRectangle
 
-from . import disk_space, i18n, net
+from . import disk_space, i18n, net, partfiles
 from .download_speed import SlowDownload
 
 
@@ -33,6 +33,8 @@ MAX_DOWNLOADS = 4
 MAX_MAP_SIZE = 7 * 1024 * 1024 * 1024
 USER_AGENT = "QGIS-xtopo/0.5 (+https://github.com/xmd5a2/qgis-xtopo)"
 MIN_FREE_SPACE = 100 * 1024 * 1024
+# Сколько попыток скачивания одной карты.
+MAX_DOWNLOAD_ATTEMPTS = 20
 
 
 class GeofabrikError(RuntimeError):
@@ -252,13 +254,25 @@ def _parse_index(data):
 
 
 def load_index(path):
+    """Индекс Geofabrik из файла.
+
+    Повреждённый файл считается отсутствующим: иначе «Обновить» снова
+    получал бы 304 на битый файл, и вылечить кэш можно было бы только
+    удалением вручную.
+    """
     path = Path(path)
     stat = path.stat()
     key = (stat.st_mtime_ns, stat.st_size)
     cached = _index_cache.get(str(path))
     if cached is not None and cached[0] == key:
         return cached[1]
-    index = _parse_index(path.read_text(encoding="utf-8"))
+    try:
+        index = _parse_index(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - битый JSON и не-JSON
+        _index_cache.pop(str(path), None)
+        raise GeofabrikError(
+            f"Индекс Geofabrik повреждён: {exc}"
+        ) from exc
     _index_cache[str(path)] = (key, index)
     return index
 
@@ -291,15 +305,17 @@ def _write_meta(path, meta):
 def invalidate_index(config):
     """Пометить кэш индекса Geofabrik устаревшим.
 
-    Следующий вызов ``fetch_index`` скачает индекс заново (сервер может
-    ответить «не изменён» — тогда останется прежний индекс, но с новой
-    датой проверки). Используется кнопкой «Обновить» в панели.
+    Следующий вызов ``fetch_index`` скачает индекс заново: валидаторы
+    (ETag, Last-Modified) сбрасываются, иначе сервер отвечает 304, а
+    читать снова битый файл. Используется кнопкой «Обновить» в панели.
     """
     _directory, _index_path, meta_path = _cache_paths(config)
     meta = _read_meta(meta_path)
     if not meta:
         return
     meta["fetched_at"] = 0
+    meta.pop("etag", None)
+    meta.pop("last_modified", None)
     _write_meta(meta_path, meta)
 
 
@@ -330,6 +346,13 @@ def _fetch(url, headers=None, cancel=None, progress=None, label=""):
                     f"{label}: {percent}% "
                     f"({disk_space.format_decimal(received / 1048576)} МБ)"
                 )
+        if total and received != total:
+            # Файл оборвался: такой индекс не публикуется, прежний
+            # кэш остаётся в силе.
+            raise GeofabrikError(
+                f"Индекс Geofabrik скачан не полностью: "
+                f"{received} из {total} байт"
+            )
         return status, b"".join(chunks), response.headers
 
 
@@ -339,10 +362,22 @@ def fetch_index(config, progress=None, cancel=None):
     meta = _read_meta(meta_path)
     now = time.time()
     cached = index_path.exists() and index_path.stat().st_size > 0
+    index = None
+    if cached:
+        try:
+            index = load_index(index_path)
+        except GeofabrikError:
+            # Битый индекс: качаем заново, иначе «Обновить» снова
+            # получал бы 304 и читал тот же мусор.
+            cached = False
+            index = None
+            index_path.unlink(missing_ok=True)
+            meta.pop("etag", None)
+            meta.pop("last_modified", None)
 
     if cached and meta.get("fetched_at", 0) + INDEX_TTL > now:
         return IndexState(
-            load_index(index_path),
+            index,
             float(meta.get("fetched_at", now)),
             str(meta.get("last_modified", "")),
             str(meta.get("warning", "")),
@@ -380,7 +415,7 @@ def fetch_index(config, progress=None, cancel=None):
             meta["warning"] = warning
             _write_meta(meta_path, meta)
             return IndexState(
-                load_index(index_path),
+                index,
                 now,
                 str(meta.get("last_modified", "")),
                 warning,
@@ -398,7 +433,7 @@ def fetch_index(config, progress=None, cancel=None):
         if progress:
             progress("Индекс Geofabrik не изменился")
         return IndexState(
-            load_index(index_path),
+            index,
             now,
             str(meta.get("last_modified", "")),
             "",
@@ -703,7 +738,21 @@ def _write_validator(path, value):
 
 def _download_one(config, item, status, transfer, progress, cancel,
                   guard=None):
+    """Скачать одну выгрузку Geofabrik.
+
+    Загрузка занимает блокировку на файле: два экземпляра QGIS с общим
+    каталогом карт не должны дописывать один и тот же кусок.
+    """
     destination = local_path(config, item)
+    with partfiles.part_lock(destination):
+        return _download_file(
+            config, item, status, transfer, progress, cancel, guard,
+            destination,
+        )
+
+
+def _download_file(config, item, status, transfer, progress, cancel,
+                   guard, destination):
     temporary = destination.with_suffix(destination.suffix + ".part")
     meta = temporary.with_name(temporary.name + ".meta")
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -722,30 +771,81 @@ def _download_one(config, item, status, transfer, progress, cancel,
         if validator:
             headers["If-Range"] = validator
     request = urllib.request.Request(item.url, headers=headers)
-    with _urlopen(request, timeout=DOWNLOAD_TIMEOUT) as response:
-        code = getattr(response, "status", 200)
-        if code == 200 and start:
-            start = 0
-            validator = ""
-            temporary.unlink(missing_ok=True)
-            meta.unlink(missing_ok=True)
-        elif start:
-            transfer.add(start)
-        validator = _strong_validator(response.headers)
-        _write_validator(meta, validator)
-        expected = _expected_size(response.headers, code, status)
-        mode = "ab" if start else "wb"
-        with temporary.open(mode) as handle:
-            while True:
+    attempts = 0
+    stall = 0
+    while True:
+        attempts += 1
+        if attempts > MAX_DOWNLOAD_ATTEMPTS:
+            raise GeofabrikError(
+                f"Файл {item.id}: слишком много попыток загрузки"
+            )
+        try:
+            with _urlopen(request, timeout=DOWNLOAD_TIMEOUT) as response:
+                code = getattr(response, "status", 200)
+                if code == 200 and start:
+                    start = 0
+                    validator = ""
+                    temporary.unlink(missing_ok=True)
+                    meta.unlink(missing_ok=True)
+                elif start:
+                    transfer.add(start)
+                validator = _strong_validator(response.headers)
+                _write_validator(meta, validator)
+                expected = _expected_size(response.headers, code, status)
+                if expected > MAX_MAP_SIZE:
+                    raise GeofabrikError(
+                        f"Карта {item.name} слишком велика: "
+                        f"{disk_space.format_decimal(expected / 1073741824)} ГБ"
+                    )
+                mode = "ab" if start else "wb"
+                with temporary.open(mode) as handle:
+                    while True:
+                        if cancel is not None and cancel.is_set():
+                            raise InterruptedError(
+                                "Geofabrik download cancelled"
+                            )
+                        chunk = response.read(CHUNK)
+                        if not chunk:
+                            break
+                        handle.write(chunk)
+                        transfer.add(len(chunk))
+                        if guard is not None:
+                            guard.add(len(chunk))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 416:
+                # Выгрузку на сервере заменили на меньшую: докачка
+                # невозможна, начинаем файл заново.
+                start = 0
+                validator = ""
+                temporary.unlink(missing_ok=True)
+                meta.unlink(missing_ok=True)
+                request = urllib.request.Request(
+                    item.url, headers={"User-Agent": USER_AGENT}
+                )
+                stall += 1
+                if stall > 5:
+                    raise GeofabrikError(
+                        f"Файл {item.id}: сервер не отдаёт диапазон"
+                    ) from exc
+                time.sleep(2)
+                continue
+            if exc.code in (408, 429, 500, 502, 503, 504):
+                # Временный отказ сервера: повторяем позже.
+                stall += 1
+                if stall > 10:
+                    raise GeofabrikError(
+                        f"Файл {item.id}: сервер ответил {exc.code}"
+                    ) from exc
                 if cancel is not None and cancel.is_set():
                     raise InterruptedError("Geofabrik download cancelled")
-                chunk = response.read(CHUNK)
-                if not chunk:
-                    break
-                handle.write(chunk)
-                transfer.add(len(chunk))
-                if guard is not None:
-                    guard.add(len(chunk))
+                time.sleep(net.retry_after(exc.headers, attempts))
+                continue
+            raise
+        except InterruptedError:
+            raise
+        except Exception:
+            raise
+        break
     received = temporary.stat().st_size
     if expected and received != expected:
         # Файл неполный: публиковать его нельзя, иначе карта будет
@@ -808,7 +908,16 @@ def ensure_maps(config, maps, statuses=None, progress=None, percent=None,
             "Карты Geofabrik недоступны: " + ", ".join(unavailable)
         )
 
-    needed = sum(status.size for _, status in pending if status is not None and status.size)
+    # Уже скачанная часть лежит на том же диске, поэтому из требуемого
+    # места вычитается размер куска: иначе докачка большой карты
+    # отказывалась начинать при нехватке места.
+    needed = 0
+    for item, status in pending:
+        if status is None or not status.size:
+            continue
+        partial = local_path(config, item).with_suffix(".osm.pbf.part")
+        downloaded = partial.stat().st_size if partial.exists() else 0
+        needed += max(0, status.size - downloaded)
     config.geofabrik_dir.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(config.geofabrik_dir).free
     if needed and free < needed + MIN_FREE_SPACE:

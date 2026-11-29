@@ -139,10 +139,11 @@ class OsmConvertTest(unittest.TestCase):
             features = convert_osm_to_features(path)
         ids = {feature["properties"]["@id"] for feature in features}
         self.assertIn("node/1", ids)
-        self.assertIn("way/10", ids)
         self.assertIn("relation/20", ids)
-        way = next(feature for feature in features if feature["properties"]["@id"] == "way/10")
-        self.assertEqual(way["geometry"]["type"], "Polygon")
+        # Way — внешний член отношения, поэтому поглощается им: в режиме
+        # PBF драйвер GDAL поступает так же, иначе площадь приходит
+        # двумя одинаковыми полигонами.
+        self.assertNotIn("way/10", ids)
         relation = next(feature for feature in features if feature["properties"]["@id"] == "relation/20")
         self.assertIn(relation["geometry"]["type"], ("Polygon", "MultiPolygon"))
 

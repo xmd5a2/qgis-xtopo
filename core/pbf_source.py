@@ -19,8 +19,9 @@ INTERLEAVED_LAYER_ORDER = (
 )
 
 # Запас вокруг bbox при грубом фильтре GDAL (в градусах и доля от размера
-# области).  Фильтр отсекает большую часть файла ещё до построения
-# геометрий: на больших PBF это в разы быстрее полного перебора.
+# области).  Фильтр драйвера — пост-фильтр: он уменьшает число
+# построенных геометрий линий и полигонов, но блоки файла выбираются по
+# слою точек.  Основное ускорение даёт вырезка osmium.
 FILTER_MARGIN_DEGREES = 0.05
 FILTER_MARGIN_RATIO = 0.1
 
@@ -830,6 +831,7 @@ def _recover_relation_member_ways(config, index, handles, feature_files,
     # добавлять не нужно.  Неполное отношение драйвер выбрасывает целиком,
     # поэтому его члены не считаются покрытыми.
     relation_layers = {}
+    inner_layers = {}
     for members, tags in relations.values():
         properties = dict(tags)
         properties["@type"] = "relation"
@@ -842,11 +844,17 @@ def _recover_relation_member_ways(config, index, handles, feature_files,
         ):
             continue
         for kind, ref, role in members:
+            if kind != "w":
+                continue
             # Пустая роль у внешнего члена отношения — то же самое, что
             # outer: GDAL включает его в геометрию отношения.  Без этого
             # members-ways восстанавливались повторно и давали дубли.
-            if kind == "w" and role.lower() in ("", "outer"):
+            if role.lower() in ("", "outer"):
                 relation_layers.setdefault(ref, set()).update(layers)
+            elif role.lower() == "inner":
+                # Внутренний член — часть отношения: отдельным полигоном
+                # он не восстанавливается (в слоях отношения).
+                inner_layers.setdefault(ref, set()).update(layers)
 
     written = 0
     for way_id, (refs, tags) in ways.items():
@@ -865,6 +873,9 @@ def _recover_relation_member_ways(config, index, handles, feature_files,
         ):
             continue
         matched -= relation_layers.get(way_id, set())
+        # Внутренний член отношения в слои отношения не попадает: он
+        # часть геометрии отношения, а не отдельный объект.
+        matched -= inner_layers.get(way_id, set())
         matched = {
             name for name in matched if (name, properties["@id"]) not in seen
         }
@@ -1148,6 +1159,17 @@ def _filter_delivered(read_box, area):
     )
 
 
+def _is_index_error(exc):
+    """Ошибка из-за повторяющихся идентификаторов в индексе PBF.
+
+    Сообщение драйвера: «Non increasing node id. Use
+    OSM_USE_CUSTOM_INDEXING=NO».  Только такой сбой лечится повторным
+    чтением без индекса; остальные ошибки повторным чтением не лечатся.
+    """
+    text = str(exc).lower()
+    return "non increasing" in text or "custom_indexing" in text
+
+
 def _apply_spatial_filter(layers, source, bbox):
     """Включает грубый фильтр GDAL по области.
 
@@ -1163,6 +1185,11 @@ def _apply_spatial_filter(layers, source, bbox):
     пересекающие край области, приходят обрезанными.  Поэтому фильтр
     ставится на остальные слои, а ``points`` читается без него — точная
     отсечка по самому bbox делается отдельно, при разборе объектов.
+
+    Сам фильтр драйвера — пост-фильтр: блоки файла выбираются по слою
+    ``points``, поэтому большую часть файла он не отсекает.  Ускорение
+    даёт вырезка osmium, а фильтр уменьшает число построенных геометрий
+    линий и полигонов.
     """
     if Path(source).suffix.lower() != ".pbf":
         return False
@@ -1314,7 +1341,13 @@ def prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
                 _custom_indexing=True, unfiltered=unfiltered,
                 field_sets=field_sets,
             )
-        except RuntimeError:
+        except RuntimeError as exc:
+            # Откат к чтению без индекса нужен только для битого индекса
+            # PBF («Non increasing node id»).  Любая другая ошибка —
+            # обрыв файла, отказ драйвера — привела бы к повторному
+            # чтению файла целиком и искажённому сообщению.
+            if not _is_index_error(exc):
+                raise
             if progress:
                 progress(
                     "PBF: индекс GDAL не справился с повторяющимися id, "
@@ -1456,7 +1489,11 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
                     for feature, layer_name in _iter_features(dataset, cancel):
                         features_seen += 1
                         raw_geometry = feature.GetGeometryRef()
-                        if use_filter:
+                        if use_filter and layer_name != "points":
+                            # Рамка прочитанного собирается только по
+                            # отфильтрованным слоям: точки фильтра не
+                            # имеют, и с их учётом проверка «доведена ли
+                            # область» всегда считалась успешной.
                             if (raw_geometry is not None
                                     and not raw_geometry.IsEmpty()):
                                 try:

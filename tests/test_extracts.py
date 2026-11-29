@@ -235,7 +235,8 @@ class WalkTest(unittest.TestCase):
             return pages[url].encode("utf-8")
 
         with mock.patch.object(extracts, "fetch_bytes", side_effect=fetch):
-            entries = extracts.OSMFR._walk(progress=messages.append)
+            entries, failed = extracts.OSMFR._walk(progress=messages.append)
+        self.assertEqual(failed, 0)
         self.assertEqual(
             [entry["id"] for entry in entries],
             ["europe/france", "europe/france/alsace", "world"],
@@ -754,22 +755,38 @@ class StatusesTest(unittest.TestCase):
             qgis_projects_dir=self.temporary.name, project_name="test"
         )
 
-    def test_unchecked_maps_are_not_available(self):
+    def test_all_maps_are_checked(self):
+        """Проверяются все выгрузки: лимит делал регионы «недоступными»."""
         maps = [
             extracts.ExtractMap(
                 id=f"m{index}", name="M", parent="",
                 url=f"http://example.org/m{index}",
             )
-            for index in range(extracts.MAX_HEAD_CHECKS + 3)
+            for index in range(40)
         ]
         catalogue = extracts.Catalogue(maps=maps)
         with mock.patch.object(
             extracts, "head_size", return_value=(True, 10, "")
         ):
             statuses = extracts._statuses(self.config, maps, catalogue)
-        self.assertTrue(statuses[0].available)
-        self.assertFalse(statuses[-1].available)
-        self.assertIn("не проверено", statuses[-1].error)
+        self.assertTrue(all(status.available for status in statuses))
+        self.assertTrue(all(status.size == 10 for status in statuses))
+
+    def test_unavailable_map_is_reported(self):
+        """Отказ HEAD попадает в статус, а не теряется."""
+        maps = [
+            extracts.ExtractMap(
+                id="m0", name="M", parent="",
+                url="http://example.org/m0",
+            )
+        ]
+        catalogue = extracts.Catalogue(maps=maps)
+        with mock.patch.object(
+            extracts, "head_size", return_value=(False, 0, "404")
+        ):
+            statuses = extracts._statuses(self.config, maps, catalogue)
+        self.assertFalse(statuses[0].available)
+        self.assertIn("404", statuses[0].error)
 
 
 class SliceOsmTest(unittest.TestCase):

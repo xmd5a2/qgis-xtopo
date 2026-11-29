@@ -3940,7 +3940,16 @@ def save_vector(source, destination, layer_name, target_crs=None,
             if name.lower() not in ("ogc_fid", "fid", "objectid")
         ]
     if keep and len(keep) != len(names):
-        options.extend(["-select", ",".join(keep)])
+        # Список полей передаётся через запятую, поэтому имя с пробелом
+        # или запятой разорвало бы команду.  Такие имена не должны
+        # появляться (поля создаются с безопасными именами), но старый
+        # слой мог остаться от прежней версии.
+        selectable = [
+            name for name in keep
+            if not any(character in name for character in ' ,;"\'')
+        ]
+        if selectable and len(selectable) != len(names):
+            options.extend(["-select", ",".join(selectable)])
     creation_options = gdal.GetDriverByName("SQLite").GetMetadataItem("DMD_CREATIONOPTIONLIST") or ""
     if "SPATIALITE" in creation_options:
         # COMPRESS_GEOM=YES вместе с SPATIALITE=YES меняет топологию:

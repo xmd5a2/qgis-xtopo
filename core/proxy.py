@@ -34,6 +34,10 @@ class ProxyConfig:
     port: int = 1080
     login: str = ""
     password: str = ""
+    # Помнить ли пароль в настройках.  По умолчанию пароль живёт только
+    # в памяти до перезапуска QGIS: в файле настроек он лежит открытым
+    # текстом.
+    remember_password: bool = False
 
     def address(self):
         return f"{self.host}:{self.port}"
@@ -72,18 +76,31 @@ def load(store=None):
         port=_port(settings.value("proxy/port", 1080)),
         login=settings.value("proxy/login", ""),
         password=settings.value("proxy/password", ""),
+        remember_password=settings.value(
+            "proxy/remember_password", False, type=bool
+        ),
     )
 
 
 def save(config, store=None):
-    """Сохраняет конфигурацию прокси."""
+    """Сохраняет конфигурацию прокси.
+
+    Пароль пишется только если пользователь просит его запомнить: в
+    файле настроек он лежит открытым текстом.
+    """
     settings = _settings(store)
     settings.setValue("proxy/enabled", config.enabled)
     settings.setValue("proxy/type", config.ptype)
     settings.setValue("proxy/host", config.host)
     settings.setValue("proxy/port", config.port)
     settings.setValue("proxy/login", config.login)
-    settings.setValue("proxy/password", config.password)
+    settings.setValue(
+        "proxy/remember_password", bool(config.remember_password)
+    )
+    if config.remember_password:
+        settings.setValue("proxy/password", config.password)
+    else:
+        settings.remove("proxy/password")
     settings.sync()
 
 
@@ -108,7 +125,11 @@ def _socks5_connect(config, dest_host, dest_port, timeout):
         if config.login:
             methods.append(0x02)
         sock.sendall(b"\x05" + bytes([len(methods)]) + bytes(methods))
-        _version, method = _recvn(sock, 2)
+        version, method = _recvn(sock, 2)
+        if version != 0x05:
+            raise ProxyError(
+                f"SOCKS5: прокси ответил версией {version}, а не 5"
+            )
         if method == 0xFF:
             raise ProxyError("SOCKS5: прокси не принял метод авторизации")
         if method == 0x02:
@@ -135,6 +156,10 @@ def _socks5_connect(config, dest_host, dest_port, timeout):
             _recvn(sock, _recvn(sock, 1)[0])
         elif atyp == 0x04:
             _recvn(sock, 16)
+        else:
+            # Неизвестный тип адреса: дальше читать нечего, и сокет
+            # вернулся бы с непрочитанным адресом.
+            raise ProxyError(f"SOCKS5: неизвестный тип адреса {atyp}")
         _recvn(sock, 2)  # порт привязки
         return sock
     except Exception:

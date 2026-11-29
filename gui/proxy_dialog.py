@@ -26,6 +26,9 @@ class ProxyDialog(QDialog):
         self.login = QLineEdit()
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.Password)
+        self.remember_password = QCheckBox(
+            i18n.tr("Запомнить пароль в настройках")
+        )
 
         form = QFormLayout()
         form.addRow(self.enabled)
@@ -34,6 +37,7 @@ class ProxyDialog(QDialog):
         form.addRow(i18n.tr("Порт"), self.port)
         form.addRow(i18n.tr("Логин"), self.login)
         form.addRow(i18n.tr("Пароль"), self.password)
+        form.addRow(self.remember_password)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -50,7 +54,7 @@ class ProxyDialog(QDialog):
 
     def _toggle_fields(self, checked):
         for widget in (self.ptype, self.host, self.port, self.login,
-                       self.password):
+                       self.password, self.remember_password):
             widget.setEnabled(checked)
 
     def _show_config(self, config):
@@ -61,6 +65,7 @@ class ProxyDialog(QDialog):
         self.port.setValue(max(1, int(config.port or 1080)))
         self.login.setText(config.login)
         self.password.setText(config.password)
+        self.remember_password.setChecked(bool(config.remember_password))
 
     def config(self):
         return proxy.ProxyConfig(
@@ -70,6 +75,7 @@ class ProxyDialog(QDialog):
             port=self.port.value(),
             login=self.login.text().strip(),
             password=self.password.text(),
+            remember_password=self.remember_password.isChecked(),
         )
 
     def accept(self):

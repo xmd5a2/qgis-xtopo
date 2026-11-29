@@ -194,11 +194,46 @@ def reset():
     mark_online()
 
 
+def retry_after(headers, attempt=1):
+    """Пауза перед повтором запроса.
+
+    Учитывается заголовок ``Retry-After`` (секунды или дата), иначе
+    интервал растёт от попытки к попытке.
+    """
+    value = str((headers or {}).get("Retry-After") or "").strip()
+    if value:
+        try:
+            return max(1.0, min(120.0, float(value)))
+        except ValueError:
+            try:
+                from email.utils import parsedate_to_datetime
+
+                when = parsedate_to_datetime(value)
+                if when is not None:
+                    import datetime
+
+                    now = datetime.datetime.now(datetime.timezone.utc)
+                    delay = (when - now).total_seconds()
+                    return max(1.0, min(120.0, delay))
+            except Exception:  # noqa: BLE001 - дата не разобралась
+                pass
+    return float(min(30, 2 ** min(attempt, 5)))
+
+
 class GuardedOpener:
     """Обёртка opener: таймаут по умолчанию и запрет после сбоя."""
 
     def __init__(self, opener):
         self._opener = opener
+
+    @staticmethod
+    def _method(fullurl):
+        """Метод запроса: у HEAD сбой сети ничего не значит."""
+        getter = getattr(fullurl, "get_method", None)
+        try:
+            return str(getter()) if callable(getter) else "GET"
+        except Exception:  # noqa: BLE001 - метод не обязателен
+            return "GET"
 
     def open(self, fullurl, data=None,
              timeout=_GLOBAL_DEFAULT_TIMEOUT):
@@ -209,8 +244,16 @@ class GuardedOpener:
             timeout = DEFAULT_TIMEOUT
         try:
             response = self._opener.open(fullurl, data, timeout)
+        except urllib.error.HTTPError:
+            # Ответ сервера (даже 404) означает, что связь есть: запрет
+            # хоста после прежнего сбоя снимаем.
+            mark_online(host)
+            raise
         except BaseException as exc:
-            if is_network_error(exc):
+            if is_network_error(exc) and self._method(fullurl) != "HEAD":
+                # HEAD-запрос — проверка размера.  Его таймаут не должен
+                # запрещать хост: за HEAD идёт настоящая загрузка, и без
+                # неё карты объявлялись недоступными на полминуты.
                 mark_offline(exc, host)
             raise
         mark_online(host)

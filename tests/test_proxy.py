@@ -172,7 +172,7 @@ class ProxyConfigTest(unittest.TestCase):
         path = self._store()
         config = proxy.ProxyConfig(
             enabled=True, ptype="http", host="proxy.local", port=3128,
-            login="user", password="secret",
+            login="user", password="secret", remember_password=True,
         )
         proxy.save(config, store=path)
         loaded = proxy.load(store=path)
@@ -182,6 +182,19 @@ class ProxyConfigTest(unittest.TestCase):
         self.assertEqual(loaded.port, 3128)
         self.assertEqual(loaded.login, "user")
         self.assertEqual(loaded.password, "secret")
+
+    def test_password_is_not_stored_without_ask(self):
+        """Пароль не должен лежать в настройках без явного желания."""
+        path = self._store()
+        config = proxy.ProxyConfig(
+            enabled=True, ptype="http", host="proxy.local", port=3128,
+            login="user", password="secret",
+        )
+        proxy.save(config, store=path)
+        loaded = proxy.load(store=path)
+        self.assertEqual(loaded.login, "user")
+        self.assertEqual(loaded.password, "")
+        self.assertFalse(loaded.remember_password)
 
     def test_defaults_disabled(self):
         loaded = proxy.load(store=self._store())

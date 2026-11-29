@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import (
     disk_space, extracts, geofabrik, i18n, overpass_batch, osmium_tool,
-    pbf_source, slice_estimate,
+    partfiles, pbf_source, slice_estimate,
 )
 from .download_speed import (
     SLOW_DOWNLOAD_RATE, SLOW_DOWNLOAD_WINDOW, SlowDownload, SpeedGuard,
@@ -136,6 +136,17 @@ def _fetch_command(config, query_name, query_text, destination, cancel,
         raise SourceError(f"{label} is empty")
     if cancel is not None and cancel.is_set():
         raise InterruptedError("Download cancelled")
+    # Блокировка на файле: два экземпляра QGIS с общим каталогом не
+    # должны писать в один и тот же ответ.
+    with partfiles.part_lock(destination):
+        return _run_overpass(
+            config, query_name, query_text, destination, cancel, command,
+            label,
+        )
+
+
+def _run_overpass(config, query_name, query_text, destination, cancel,
+                  command, label):
     temporary = destination.with_suffix(destination.suffix + ".part")
     error_path = destination.with_name(
         f"{destination.name}.{os.getpid()}.{threading.get_ident()}.err"
@@ -567,13 +578,16 @@ def _prepare_sources_once(config, bbox, query_names, cancel=None, progress=None,
         pool.shutdown(wait=True)
 
         # Разбор объединённых ответов по слоям.
+        failed = {}
         for chunk, batch_path in downloaded:
             layers = {name: simple[name] for name in chunk}
             try:
                 split = overpass_batch.split_batch(
                     batch_path, layers, progress=progress, cancel=cancel,
                 )
-            except Exception as exc:
+            except InterruptedError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - разбор не критичен
                 if progress:
                     progress(f"WARNING: не удалось разделить ответ Overpass: {exc}")
                 split = {}
@@ -597,12 +611,25 @@ def _prepare_sources_once(config, bbox, query_names, cancel=None, progress=None,
                                 cache, name, texts[name]
                             ),
                         )
-                except Exception as exc:
+                except InterruptedError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - причина в журнал
+                    failed[name] = str(exc)
                     if progress:
                         progress(f"WARNING: {name}: {exc}")
                     continue
                 files[name] = path
                 _store_query_signature(cache, name, texts[name])
+        if failed:
+            # Слой без данных выглядел бы как пустой и ничем не
+            # отличался бы от «здесь ничего нет».  Сборка обрывается с
+            # указанием слоёв и причин.
+            raise SourceError(
+                "Слои Overpass не получены: "
+                + ", ".join(
+                    f"{name} ({reason})" for name, reason in failed.items()
+                )
+            )
         return SourceResult(files=files, download_seconds=timer.total)
 
     if config.source_mode == "local":

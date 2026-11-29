@@ -102,11 +102,23 @@ def _retry_after(exc, attempt):
         try:
             return min(MAX_RETRY_DELAY, max(0.0, float(value)))
         except (TypeError, ValueError):
-            pass
+            # Retry-After может быть датой HTTP, а не числом секунд.
+            try:
+                from email.utils import parsedate_to_datetime
+
+                when = parsedate_to_datetime(str(value))
+                if when is not None:
+                    import datetime
+
+                    now = datetime.datetime.now(datetime.timezone.utc)
+                    delay = (when - now).total_seconds()
+                    return min(MAX_RETRY_DELAY, max(0.0, delay))
+            except Exception:  # noqa: BLE001 - дата не разобралась
+                pass
     return min(MAX_RETRY_DELAY, RETRY_DELAY * (attempt + 1))
 
 
-def _fetch(query, limit, timeout):
+def _fetch(query, limit, timeout, cancel=None):
     """Ответ сервиса по строке запроса (список словарей)."""
     params = urllib.parse.urlencode(
         {
@@ -121,6 +133,8 @@ def _fetch(query, limit, timeout):
     )
     payload = b""
     for attempt in range(RETRY_LIMIT + 1):
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("Поиск места отменён")
         try:
             with _urlopen(request, timeout=timeout) as response:
                 payload = response.read()
@@ -129,9 +143,16 @@ def _fetch(query, limit, timeout):
             if exc.code == 429 and attempt < RETRY_LIMIT:
                 # Сервис просит подождать: ждём столько, сколько он
                 # назвал, и повторяем запрос.
-                time.sleep(_retry_after(exc, attempt))
+                delay = _retry_after(exc, attempt)
+                if cancel is not None:
+                    if cancel.wait(delay):
+                        raise InterruptedError("Поиск места отменён")
+                else:
+                    time.sleep(delay)
                 continue
             raise NominatimError(f"HTTP {exc.code}") from exc
+        except InterruptedError:
+            raise
         except Exception as exc:
             raise NominatimError(str(exc)) from exc
     try:
@@ -191,19 +212,24 @@ def _cached(key):
     return places
 
 
-def search(query, limit=RESULT_LIMIT, timeout=REQUEST_TIMEOUT):
+def search(query, limit=RESULT_LIMIT, timeout=REQUEST_TIMEOUT, cancel=None):
     """Места по строке запроса.
 
     Повторный запрос с тем же текстом берётся из кэша.  Одинаковые
     параллельные запросы выполняются один раз: второй ждёт результат
     первого и берёт его из кэша.  Ошибка сети поднимается как
     :class:`NominatimError`.
+
+    ``cancel`` — событие отмены: окно поиска закрывается, и запрос не
+    должен доводить дело до конца (иначе выход из QGIS ждёт его).
     """
     text = str(query or "").strip()
     if not text:
         return []
     key = (text.lower(), limit)
     while True:
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("Поиск места отменён")
         places = _cached(key)
         if places is not None:
             return list(places)
@@ -224,7 +250,7 @@ def search(query, limit=RESULT_LIMIT, timeout=REQUEST_TIMEOUT):
         # исполнителем.
     try:
         _wait_turn()
-        items = _fetch(text, limit, timeout)
+        items = _fetch(text, limit, timeout, cancel=cancel)
         found = []
         for item in items:
             if not isinstance(item, dict):
@@ -234,7 +260,12 @@ def search(query, limit=RESULT_LIMIT, timeout=REQUEST_TIMEOUT):
                 found.append(place)
         with _lock:
             if len(_cache) >= CACHE_LIMIT:
-                _cache.clear()
+                # Вытесняется самый старый ответ, а не весь кэш: иначе
+                # один запрос сбрасывал результаты предыдущих.
+                oldest = min(
+                    _cache.items(), key=lambda item: item[1][0]
+                )[0]
+                _cache.pop(oldest, None)
             _cache[key] = (time.time(), list(found))
         return found
     finally:

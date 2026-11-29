@@ -26,7 +26,7 @@ from pathlib import Path
 
 from qgis.core import QgsGeometry, QgsPointXY, QgsRectangle
 
-from . import disk_space, geofabrik, i18n
+from . import disk_space, geofabrik, i18n, net, partfiles
 from .download_speed import SlowDownload
 
 
@@ -49,8 +49,8 @@ MAX_DOWNLOAD_ATTEMPTS = 100
 GEOMETRY_WORKERS = 8
 # Сколько каталогов openstreetmap.fr запрашивать одновременно.
 WALK_WORKERS = 8
-# Сколько выгрузок проверять HEAD-запросом за раз.
-MAX_HEAD_CHECKS = 24
+# Сколько выгрузок проверять HEAD-запросом одновременно.
+HEAD_WORKERS = 8
 
 
 class ExtractError(RuntimeError):
@@ -200,7 +200,20 @@ def download_file(url, destination, progress=None, cancel=None, expected_size=0,
 
     Принятый объём сверяется с тем, что обещал сервер: оборванный файл
     не публикуется, иначе вырез считался бы готовым.
+
+    Загрузка занимает блокировку на файле: два экземпляра QGIS с общим
+    каталогом карт не пишут в один и тот же кусок.
     """
+    with partfiles.part_lock(destination):
+        return _download_file(
+            url, destination, progress=progress, cancel=cancel,
+            expected_size=expected_size, label=label, check_pbf=check_pbf,
+            guard=guard,
+        )
+
+
+def _download_file(url, destination, progress=None, cancel=None,
+                   expected_size=0, label="", check_pbf=True, guard=None):
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(destination.suffix + ".part")
@@ -334,6 +347,17 @@ def download_file(url, destination, progress=None, cancel=None, expected_size=0,
                 stall += 1
                 if stall > 20:
                     raise ExtractError(f"{url}: HTTP 416") from exc
+                continue
+            if exc.code in (408, 429, 500, 502, 503, 504):
+                # Сервер временно не даёт файл: повторяем позже, докачка
+                # продолжится с прежнего места.
+                stall += 1
+                if stall > 20:
+                    raise ExtractError(f"{url}: HTTP {exc.code}") from exc
+                delay = net.retry_after(exc.headers, attempts)
+                if cancel is not None and cancel.is_set():
+                    raise InterruptedError("Загрузка прервана")
+                time.sleep(delay)
                 continue
             raise ExtractError(f"{url}: HTTP {exc.code}") from exc
         except InterruptedError:
@@ -752,14 +776,26 @@ class OpenStreetMapFrProvider(Provider):
         meta = _read_meta(cache)
         now = time.time()
         entries = []
+        warning = ""
         if cache.exists() and meta.get("fetched_at", 0) + INDEX_TTL > now:
             entries = _read_json(cache).get("maps") or []
+            warning = str(meta.get("warning") or "")
         else:
             if progress:
                 progress("Обход каталогов openstreetmap.fr…")
-            entries = self._walk(progress=progress, cancel=cancel)
-            _write_json(cache, {"maps": entries})
-            _write_meta(cache, {"fetched_at": now, "warning": ""})
+            entries, failed = self._walk(progress=progress, cancel=cancel)
+            if failed:
+                # Каталог собран не полностью: в кэш его не кладём, иначе
+                # пропущенные регионы исчезли бы на сутки.  Прежний
+                # хороший кэш остаётся на месте.
+                warning = (
+                    f"каталоги openstreetmap.fr недоступны: {failed}"
+                )
+                if cache.exists():
+                    entries = _read_json(cache).get("maps") or []
+            else:
+                _write_json(cache, {"maps": entries})
+                _write_meta(cache, {"fetched_at": now, "warning": ""})
         maps = []
         for entry in entries:
             maps.append(
@@ -772,7 +808,7 @@ class OpenStreetMapFrProvider(Provider):
                     namespace=self.key,
                 )
             )
-        return Catalogue(maps=maps, fetched_at=now)
+        return Catalogue(maps=maps, fetched_at=now, warning=warning)
 
     def _walk(self, progress=None, cancel=None):
         """Собрать адреса выгрузок: имя файла в каталоге задаёт регион.
@@ -780,10 +816,14 @@ class OpenStreetMapFrProvider(Provider):
         Листинги каталогов запрашиваются уровнями: сначала корень, затем
         все континенты, страны и области.  Последовательный обход занимал
         около минуты, потому что каждый запрос ждал ответа сервера.
+
+        Возвращает пару (записи, число недоступных каталогов): по числу
+        отказов видно, что каталог собран не полностью.
         """
         found = {}
         level = [("", 0)]
         visited = 0
+        failed = 0
 
         def fetch(entry):
             path, _depth = entry
@@ -806,6 +846,7 @@ class OpenStreetMapFrProvider(Provider):
             for (path, depth), parsed in listings:
                 visited += 1
                 if parsed is None:
+                    failed += 1
                     continue
                 directories, files = parsed
                 for name in files:
@@ -834,7 +875,7 @@ class OpenStreetMapFrProvider(Provider):
                     "url": url,
                 }
             )
-        return entries
+        return entries, failed
 
     def geometry(self, config, item, boundaries, progress=None, cancel=None):
         key = normalize_name(item.id.split("/")[-1])
@@ -981,37 +1022,40 @@ def build_index(config, provider_key, bbox, progress=None, cancel=None):
                     item.geometry = future.result()
                 except InterruptedError:
                     raise
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - сеть не должна ломать план
                     item.geometry = None
+                    failed.append((item, exc))
 
-    # Страны (дети континентов) — самая мелкая нарезка, что есть у всех
-    # провайдеров; дальше спускаемся только внутрь подходящих стран.
-    # У movisda наоборот: корень — страны, а области вложены в них,
-    # поэтому сначала проверяются только корневые элементы.
-    level = []
-    if source.ROOTS_ARE_CONTINENTS:
-        for root in roots:
-            if root.geometry is not None:
-                # Границы уже в индексе.
-                level.append(root)
-            level.extend(children.get(root.id, []))
-    else:
-        level.extend(roots)
+    # Обход по континентам: граница континента известна или скачивается
+    # первой, и его части запрашиваются только если он задевает охват.
+    # Раньше границы всех стран мира качались до проверки пересечения —
+    # это сотни запросов и десятки мегабайт на первый план.
+    failed = []
     entries = []
-    while level:
-        if cancel is not None and cancel.is_set():
-            raise InterruptedError("Определение выгрузок прервано")
-        resolve(level)
-        following = []
-        for item in level:
-            geometry = item.geometry
-            if geometry is None:
-                continue
-            if not geometry.boundingBox().intersects(rectangle):
-                continue
-            entries.append((item, geometry))
-            following.extend(children.get(item.id, []))
-        level = following
+    for root in roots:
+        subtree = [root]
+        while subtree:
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("Определение выгрузок прервано")
+            resolve(subtree)
+            following = []
+            for item in subtree:
+                geometry = item.geometry
+                if geometry is None:
+                    # Границы нет: спускаемся к детям, они могут
+                    # понадобиться даже при неизвестной границе родителя.
+                    following.extend(children.get(item.id, []))
+                    continue
+                if not geometry.boundingBox().intersects(rectangle):
+                    continue
+                entries.append((item, geometry))
+                following.extend(children.get(item.id, []))
+            subtree = following
+    if failed:
+        catalogue.warning = (
+            (catalogue.warning + "; " if catalogue.warning else "")
+            + f"границы {len(failed)} регионов не получены"
+        )
     return geofabrik.build_index(entries), catalogue
 
 
@@ -1048,15 +1092,20 @@ def build_plan(config, provider_key, bbox, progress=None, cancel=None):
 
 
 def _statuses(config, maps, catalogue):
-    """Состояние выгрузок: размер известен из индекса или проверяется HEAD."""
+    """Состояние выгрузок: размер известен из индекса или проверяется HEAD.
+
+    Проверяются все выгрузки охвата: ограничение на число проверок
+    делало вид, что крупные регионы недоступны, хотя их просто не
+    успели проверить.
+    """
     sizes = {item.id: item.size for item in catalogue.maps if item.size}
     unknown = [item for item in maps if item.id not in sizes]
     checked = {}
     if unknown:
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=HEAD_WORKERS) as pool:
             futures = {
                 pool.submit(head_size, item.url): item
-                for item in unknown[:MAX_HEAD_CHECKS]
+                for item in unknown
             }
             for future in as_completed(futures):
                 item = futures[future]
@@ -1175,6 +1224,22 @@ def invalidate_cache(config, provider_key):
 # ---------------------------------------------------------------------------
 
 
+def _is_task_id(value):
+    """Похоже ли значение на идентификатор задания.
+
+    Сервис в очереди отвечает пустым прогрессом, а при отказе — текстом
+    без пробелов (``null``, ``{"error":...}``).  Такой ответ не является
+    идентификатором, и ожидание по нему висело до предела.
+    """
+    text = str(value or "").strip()
+    if not text or len(text) > 64:
+        return False
+    return all(
+        character.isalnum() or character in "-_"
+        for character in text
+    )
+
+
 def _duration(seconds):
     """Время словами: «40 с», «7 мин», «1 ч 20 мин»."""
     seconds = max(0, int(round(seconds)))
@@ -1246,16 +1311,34 @@ class SliceOsm:
         except Exception as exc:
             raise ExtractError(f"SliceOSM: {exc}") from exc
         uuid = body.strip().strip('"')
-        if not uuid or " " in uuid:
+        if not _is_task_id(uuid):
             raise ExtractError(f"SliceOSM: неожиданный ответ {body[:80]}")
         return uuid
 
     def status(self, uuid, cancel=None):
+        """Состояние задания.
+
+        Ответ 404 означает, что задания нет: оно упало или протухло.
+        Раньше такой ответ превращался в пустой словарь и выглядел как
+        «ещё в работе», поэтому ожидание висело до предела.
+        """
         try:
             payload = fetch_json(f"{self.API}{uuid}", cancel=cancel)
-        except ExtractError:
-            return {}
+        except ExtractError as exc:
+            if "HTTP 404" in str(exc):
+                raise ExtractError(
+                    "SliceOSM: задание не найдено — вырез не будет готов"
+                ) from exc
+            raise
         return payload if isinstance(payload, dict) else {}
+
+    def failure(self, payload):
+        """Текст ошибки задания (пусто, если задание живо)."""
+        for key in ("Error", "error", "Message", "Failure"):
+            value = payload.get(key)
+            if value:
+                return str(value)
+        return ""
 
     def is_complete(self, payload):
         value = payload.get("Complete")
@@ -1286,12 +1369,15 @@ class SliceOsm:
 
         Сервис отдаёт размер выреза только когда он готов, поэтому
         ожидание идёт по числу обработанных узлов: по нему же считается
-        оценка оставшегося времени.  Таймаут ограничивает не общее
-        время ожидания, а паузу: пока сервис продвигается, вырез
-        большой области дожидается сколько нужно.
+        оценка оставшегося времени.  Таймаут ограничивает паузу между
+        ответами: пока задание живо, ожидание продлевается — в том числе
+        когда задание ещё стоит в очереди (сервис отдаёт нулевой прогресс
+        и не меняет его, пока не начал сборку).  Общее время ожидания
+        ограничено четырьмя таймаутами.
         """
         deadline = time.monotonic() + timeout
         started = time.monotonic()
+        limit = started + timeout * 4
         step = None
         # Сервис опрашивается раз в несколько секунд, а оценка меняется
         # реже: дословно повторённые строки в журнале не нужны.
@@ -1300,12 +1386,17 @@ class SliceOsm:
             if cancel is not None and cancel.is_set():
                 raise InterruptedError("Вырез прерван")
             payload = self.status(uuid, cancel=cancel)
+            failure = self.failure(payload)
+            if failure:
+                raise ExtractError(f"SliceOSM: задание не выполнено: {failure}")
             if self.is_complete(payload):
                 return payload
             current = self._step(payload)
             if current != step:
                 step = current
-                deadline = time.monotonic() + timeout
+            # Задание живо: продлеваем ожидание и в очереди, когда
+            # прогресс не меняется.
+            deadline = time.monotonic() + timeout
             if progress:
                 text = self._progress_text(
                     payload, time.monotonic() - started,
@@ -1313,7 +1404,7 @@ class SliceOsm:
                 if text != last_text:
                     last_text = text
                     progress(text)
-            if time.monotonic() > deadline:
+            if time.monotonic() > deadline or time.monotonic() > limit:
                 raise ExtractError(
                     "SliceOSM: вырез не готов за отведённое время"
                 )
