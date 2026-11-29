@@ -54,6 +54,18 @@ class LabelAbbreviationTests(unittest.TestCase):
     def peak(self, name):
         return self._evaluate("format_peak_pass_name('%s')" % name)
 
+    def _camp(self, name, feature):
+        """Подпись кемпинга для объекта с заданными атрибутами."""
+        from qgis.core import QgsExpression, QgsExpressionContext
+
+        context = QgsExpressionContext()
+        context.setFeature(feature)
+        expression = QgsExpression(
+            "format_camp_site_capacity('%s')" % name.replace("'", "''")
+        )
+        expression.prepare(context)
+        return expression.evaluate(context)
+
     def glacier(self, name):
         """Подпись ледника: как в стиле — сначала правило для вершин."""
         return self._evaluate(
@@ -148,6 +160,25 @@ class LabelAbbreviationTests(unittest.TestCase):
         self.assertEqual(self._evaluate("format_camp_site_name('Кемпинг')"), "")
         self.assertEqual(
             self._evaluate("format_camp_site_name('Палаточный лагерь Увильды')"), ""
+        )
+
+    def test_camp_capacity_comes_from_tag(self):
+        """Число мест подписывается значением тега, а не разбором имени."""
+        from qgis.core import QgsFeature, QgsField, QgsFields
+
+        fields = QgsFields()
+        fields.append(QgsField("capacity:tents"))
+        feature = QgsFeature(fields)
+        feature.setAttribute("capacity:tents", "5")
+        self.assertEqual(
+            self._camp("Кемпинг Дружба", feature), "x5 (Кемпинг Дружба)",
+        )
+        # Без названия скобок и пробела нет.
+        self.assertEqual(self._camp("", feature), "x5")
+        # Без тега подпись не меняется.
+        self.assertEqual(
+            self._camp("Кемпинг Дружба", QgsFeature(fields)),
+            "Кемпинг Дружба",
         )
 
     def test_russian_type_is_not_added_to_foreign_name(self):

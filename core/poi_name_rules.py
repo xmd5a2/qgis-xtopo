@@ -757,60 +757,58 @@ def _ru_capacity(number, unit):
     return f"{text} {_plural_ru(count, CAPACITY_FORMS[_unit_noun(unit)])}"
 
 
-CAPACITY_LABEL_RE = re.compile(
-    r"^(\d+)(?:\s*(?:[-–—]|или)\s*\d+)?\s*\+?\s+"
-    r"(палатк\w*|палаток|мест\w*)$",
-    re.IGNORECASE,
-)
+def _capacity_number(number):
+    """Число из записи количества: «1-2» → 1, «5+» → 5, «one» → 1.
 
-
-def capacity_label(text):
-    """Готовое имя-количество: «10 палаток» → ``(10, "палатка")``.
-
-    Из диапазона берётся нижняя граница: «1-2 палатки» → ``(1, ...)``,
-    «5+ палаток» → ``(5, ...)``: это гарантированное число мест, а
-    верхняя граница — только обещание.
+    Из диапазона берётся нижняя граница: это гарантированное число
+    мест, верхняя граница — только обещание.
     """
-    match = CAPACITY_LABEL_RE.match(text.strip())
-    if not match:
-        return None
-    count = int(match.group(1))
-    if count <= 0:
-        return None
-    unit = "место" if match.group(2).lower().startswith("мест") else "палатка"
-    return count, unit
-
-
-def capacity_name(count, unit):
-    """Подпись количества с согласованием: ``(5, "место")`` → «5 мест»."""
-    return _ru_capacity(str(count), "мест" if unit == "место" else "палаток")
-
+    digits = re.search(r"\d+", str(number))
+    if digits:
+        return int(digits.group(0))
+    return WORD_NUMBERS.get(str(number).lower().strip("+- "))
 
 
 def _clean_segment(text, kind):
-    """Чистит одну часть имени; пустая строка — часть не нужна."""
+    """Чистит одну часть имени; пустая строка — часть не нужна.
+
+    Возвращает пару ``(имя, число мест)``.  Число мест — это данные, а не
+    часть имени: у кемпинга описание «10 палаток» уходит в тег
+    ``capacity:tents``, у остальных типов остаётся в имени.
+    """
     text = text.strip()
     if not text:
-        return ""
+        return "", None
     capacity = []
+    count = None
     for match in CAPACITY_FEW_RE.finditer(text):
         unit = match.group("few_unit")
         item = f"{CAPACITY_FEW} {_plural_ru(CAPACITY_FEW, CAPACITY_FORMS[_unit_noun(unit)])}"
         if item.lower() not in [x.lower() for x in capacity]:
             capacity.append(item)
+        if count is None:
+            count = CAPACITY_FEW
     for match in CAPACITY_MANY_RE.finditer(text):
         unit = match.group("many_unit")
         item = f"{CAPACITY_MANY}+ {_plural_ru(CAPACITY_MANY, CAPACITY_FORMS[_unit_noun(unit)])}"
         if item.lower() not in [x.lower() for x in capacity]:
             capacity.append(item)
+        if count is None:
+            count = CAPACITY_MANY
     for match in CAPACITY_RE.finditer(text):
         number = match.group("num") or match.group("word_num")
         unit = match.group("unit") or match.group("word_unit")
         item = _ru_capacity(number, unit)
         if item.lower() not in [x.lower() for x in capacity]:
             capacity.append(item)
+        if count is None:
+            count = _capacity_number(number)
     if capacity:
-        return ", ".join(capacity)
+        if kind == "camp_site" and count is not None:
+            # Кемпингу количество мест показывается значением тега, а не
+            # словами в имени.
+            return "", count
+        return ", ".join(capacity), count
     cleaned = text
     for phrase in JUNK_PHRASES.get(kind, ()):
         cleaned = _sub_junk(cleaned, phrase)
@@ -832,36 +830,41 @@ def _clean_segment(text, kind):
         # (LTE, рядом вода)» → «LTE, рядом вода».
         cleaned = cleaned[1:-1].strip(" ,;:-–—/")
     if not cleaned:
-        return ""
+        return "", None
     if _is_numbered_name(cleaned, kind):
-        return cleaned
+        return cleaned, None
     if _has_keep_phrase(cleaned):
         # Оборот с полезной информацией («information center», «no camping»)
         # не обрезаем: иначе потеряем сам оборот.
-        return cleaned
+        return cleaned, None
     if kind in POSITION_PHRASE_KINDS and _is_position_phrase(cleaned):
-        return ""
+        return "", None
     if not _has_content(cleaned, kind, whole=cleaned == text):
-        return ""
+        return "", None
     if kind in POSITION_PHRASE_KINDS and _is_orphan_landmark(text, cleaned):
-        return ""
-    return cleaned
+        return "", None
+    return cleaned, None
 
 
-def clean_name(value, kind):
-    """Чистит имя; пустая строка — имя нужно убрать."""
+def clean_name_and_capacity(value, kind):
+    """Чистит имя и возвращает вместе с числом мест из описания.
+
+    Возвращает пару ``(имя, число мест)``; число — ``None``, если в
+    описании мест не названо.  Количество мест у кемпинга — данные
+    (тег ``capacity:tents``), поэтому в имя оно не попадает.
+    """
     text = " ".join(str(value).split())
     if not text:
-        return ""
+        return "", None
     if kind == "peak":
         # У вершины описание площадки снимается, а имя горы остаётся:
         # «Смотровая площадка на горе Тюнектепе» → «Тюнектепе».
         peak_name = _peak_object_name(text)
         if peak_name:
-            return peak_name
+            return peak_name, None
     if kind in VIEW_DESCRIPTOR_KINDS and VIEW_DESCRIPTOR_RE.search(text):
         # Имя описывает вид, а не называет точку: подписи у точки нет.
-        return ""
+        return "", None
     if kind == "camp_site":
         season = SEASON_RE.search(text)
         if season:
@@ -869,16 +872,24 @@ def clean_name(value, kind):
             # показывать; у остальных типов отрицание важнее («вне сезона
             # нет воды» — про воду).
             cyrillic = re.search(r"[а-яё]", season.group(0), re.IGNORECASE)
-            return "вне сезона" if cyrillic else "off season"
+            return ("вне сезона" if cyrillic else "off season"), None
     kept = []
+    count = None
     for piece, separator in _segments(text):
-        cleaned = _clean_segment(piece, kind)
+        cleaned, piece_count = _clean_segment(piece, kind)
+        if count is None and piece_count is not None:
+            count = piece_count
         if not cleaned:
             continue
         if kept:
             kept.append(separator if separator.strip() else " ")
         kept.append(cleaned)
-    return "".join(kept).strip(" ,;")
+    return "".join(kept).strip(" ,;"), count
+
+
+def clean_name(value, kind):
+    """Чистит имя; пустая строка — имя нужно убрать."""
+    return clean_name_and_capacity(value, kind)[0]
 
 
 KINDS = {

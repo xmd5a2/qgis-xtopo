@@ -37,6 +37,8 @@ DATA = Path(
     os.environ.get("POI_NAMES_DIR", "/mnt/samsung512/poi-name-cleaning")
 )
 SECTION = re.compile(r"^## .*\(([a-z_]+)\)\s*$")
+# Пометка в примерах: сколько мест ушло в тег ``capacity:tents``.
+CAPACITY_NOTE = re.compile(r"\[capacity:tents=(\d+)\]")
 
 
 def load_rules():
@@ -86,6 +88,8 @@ def check_examples(rules, path, update=False):
     """Сверяет ``examples.txt`` с движком; при ``--update`` переписывает.
 
     Строка формата «``имя  ->  результат``»; ``(пусто)`` — имя удалено.
+    Число мест у кемпинга пишется пометкой ``[capacity:tents=N]``: столько
+    мест уходит в тег, в имени его не остаётся.
     """
     kind = None
     count = 0
@@ -100,8 +104,16 @@ def check_examples(rules, path, update=False):
         if kind and "  ->  " in line:
             name, result = line.split("  ->  ", 1)
             name = name.strip()
-            actual = rules.clean_name(name, kind) or "(пусто)"
-            if actual != result.strip():
+            expected = CAPACITY_NOTE.sub("", result).strip()
+            note = CAPACITY_NOTE.search(result)
+            actual_name, places = rules.clean_name_and_capacity(name, kind)
+            actual = actual_name or "(пусто)"
+            if kind == "camp_site" and places is not None:
+                actual = f"{actual} [capacity:tents={places}]"
+            if (expected != CAPACITY_NOTE.sub("", actual).strip()
+                    or (note.group(1) if note else None)
+                    != (str(places) if kind == "camp_site"
+                        and places is not None else None)):
                 changes.append((kind, name, result.strip(), actual))
             count += 1
             lines.append(f"  {name}  ->  {actual}")

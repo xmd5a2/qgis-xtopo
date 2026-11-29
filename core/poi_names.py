@@ -9,8 +9,10 @@
 
 Сами правила и словари — в ``core/poi_name_rules.py`` (без QGIS), здесь
 только работа со слоями: чтение SQLite, запись ``name_original*``,
-количество мест под палатки в ``capacity:tents`` и удаление источников
-без воды.  Описание правил, словарей, статистики и
+количество мест под палатки в ``capacity:tents`` (из числа в описании,
+если тег ещё пуст) и удаление источников без воды.  Подпись кемпинга
+собирается из тега — ``resources/expressions/format_camp_site_capacity.py``.
+Описание правил, словарей, статистики и
 примеров — ``docs/poi-name-cleaning.md``.
 """
 
@@ -23,7 +25,7 @@ from osgeo import ogr
 
 from . import gdal_log, sqlite_fields
 from .poi_name_rules import (
-    WATER_KINDS, capacity_label, capacity_name, clean_name, water_state,
+    WATER_KINDS, clean_name, clean_name_and_capacity, water_state,
 )
 
 # Слои подготовки и тип объекта для словарей.  Значок и подпись берутся
@@ -150,39 +152,27 @@ def _clean_layer(path, kind, stats, cancel=None):
             water_value = (row[1 + len(names) + 2]
                            if kind == "camp_site" else None)
             results = []
+            count = None
             for value in values:
                 if value is None or not str(value).strip():
                     results.append(None)
-                else:
-                    results.append(clean_name(value, kind))
+                    continue
+                cleaned, found = clean_name_and_capacity(value, kind)
+                results.append(cleaned)
+                if count is None and found is not None:
+                    count = found
             capacity_update = None
             if kind == "camp_site":
-                # Значение из тега главнее имени; если тегов нет — берём
-                # число из имени.  В тег пишется однозначное число.
+                # Число мест: тег важнее описания, описание — последний
+                # источник.  В тег пишется однозначное число.
                 tag_capacity = None
                 for value in capacity_values:
                     digits = re.search(r"\d+", _text(value))
                     if digits:
                         tag_capacity = int(digits.group(0))
                         break
-                label = None
-                for (field, name), value, result in zip(names, values, results):
-                    text = result if result is not None else _text(value)
-                    found = capacity_label(text)
-                    if found:
-                        label = (name, found, value)
-                        break
-                if tag_capacity is None and label is not None:
-                    tag_capacity = label[1][0]
-                if (tag_capacity is not None and label is not None
-                        and tag_capacity != label[1][0]):
-                    # Подпись-количество приводим к значению тега.
-                    name, (number, unit), value = label
-                    text = capacity_name(tag_capacity, unit)
-                    for index, (field, field_name) in enumerate(names):
-                        if field_name == name:
-                            results[index] = text
-                            break
+                if tag_capacity is None:
+                    tag_capacity = count
                 if (tag_capacity is not None
                         and _text(capacity_values[0]).strip()
                         != str(tag_capacity)):

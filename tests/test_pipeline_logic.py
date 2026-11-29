@@ -7304,7 +7304,7 @@ class PoiNameTest(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertIsNone(rows[0]["name"])
 
-    def test_capacity_written_in_russian(self):
+    def test_capacity_moved_to_tag(self):
         with tempfile.TemporaryDirectory() as directory:
             self._layer(directory, "camp_site", [
                 {"name": "10 tents"},
@@ -7313,10 +7313,13 @@ class PoiNameTest(unittest.TestCase):
             ])
             poi_names.apply(directory)
             rows = self._rows(directory, "camp_site")
-            values = [row["name"] or row["name:en"] for row in rows]
+            # Число мест — данные в теге, в имени его больше нет.
             self.assertEqual(
-                values, ["10 палаток", "5+ палаток", "1 палатка"],
+                [row["capacity:tents"] for row in rows], ["10", "5", "1"],
             )
+            self.assertIsNone(rows[0]["name"])
+            self.assertIsNone(rows[1]["name"])
+            self.assertIsNone(rows[2]["name:en"])
             self.assertEqual(rows[0]["name_original"], "10 tents")
 
     def test_skip_when_no_name_field(self):
@@ -7359,13 +7362,14 @@ class PoiNameTest(unittest.TestCase):
             stats = poi_names.apply(directory)
             self.assertEqual(stats["capacity"], 3)
             rows = self._rows(directory, "camp_site")
-            self.assertEqual(rows[0]["capacity:tents"], "10")
-            self.assertEqual(rows[0]["name"], "10 палаток")
             # Из диапазона и «+» берётся нижняя граница — гарантированное
             # число мест.
-            self.assertEqual(rows[1]["capacity:tents"], "5")
-            self.assertEqual(rows[2]["capacity:tents"], "1")
-            self.assertEqual(rows[2]["name"], "1-2 палатки")
+            self.assertEqual(
+                [row["capacity:tents"] for row in rows], ["10", "5", "1"],
+            )
+            # В имени числа нет: подпись собирается из тега.
+            for row in rows:
+                self.assertIsNone(row["name"])
 
     def test_capacity_tag_wins_over_name(self):
         fields = (
@@ -7381,10 +7385,10 @@ class PoiNameTest(unittest.TestCase):
             poi_names.apply(directory)
             rows = self._rows(directory, "camp_site")
             self.assertEqual(rows[0]["capacity:tents"], "12")
-            self.assertEqual(rows[0]["name"], "12 палаток")
+            self.assertIsNone(rows[0]["name"])
             self.assertEqual(rows[0]["name_original"], "2 палатки")
             self.assertEqual(rows[1]["capacity:tents"], "5")
-            self.assertEqual(rows[1]["name"], "5 палаток")
+            self.assertIsNone(rows[1]["name"])
 
     def test_capacity_from_tag_without_number_in_name(self):
         fields = (("capacity", ogr.OFTString),)
@@ -7419,9 +7423,11 @@ class PoiNameTest(unittest.TestCase):
             ])
             poi_names.apply(directory)
             rows = self._rows(directory, "camp_site")
-            self.assertEqual(rows[0]["name"], "2 палатки")
-            self.assertEqual(rows[0]["capacity:tents"], "2")
-            self.assertEqual(rows[1]["name"], "2 палатки")
+            self.assertEqual(
+                [row["capacity:tents"] for row in rows], ["2", "2"],
+            )
+            self.assertIsNone(rows[0]["name"])
+            self.assertIsNone(rows[1]["name"])
 
     def test_peak_keeps_mountain_name(self):
         self.assertEqual(

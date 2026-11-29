@@ -35,23 +35,23 @@
   Tents place  ->  (пусто)
   Karafil Kamp Alanı  ->  Karafil
   Camp, good place for tent and Hamak  ->  good and Hamak
-  Place for one tent with view on a bay  ->  1 палатка
-  Place for 2 tents, possible to make fire  ->  2 палатки
-  Ровное место под две палатки  ->  2 палатки
+  Place for one tent with view on a bay  ->  (пусто) [capacity:tents=1]
+  Place for 2 tents, possible to make fire  ->  (пусто) [capacity:tents=2]
+  Ровное место под две палатки  ->  (пусто) [capacity:tents=2]
   Nice view  ->  (пусто)
   Есть место под палатку  ->  (пусто)
-  ровное место под несколько палаток  ->  2 палатки
+  ровное место под несколько палаток  ->  (пусто) [capacity:tents=2]
   Место под палатку, рядом колодец  ->  (пусто)
   Место под палатку с видом на море, но утром могут пасти коз  ->  но утром могут пасти коз
   Otağ Kamp Alanı  ->  Otağ
   Место под палатку (LTE, рядом вода)  ->  LTE, рядом вода
   Поляна  ->  (пусто)
-  маленькое место для одной палатки  ->  1 палатка
+  маленькое место для одной палатки  ->  (пусто) [capacity:tents=1]
   Camp  ->  (пусто)
-  место для трех палаток  ->  3 палатки
+  место для трех палаток  ->  (пусто) [capacity:tents=3]
   place for tents on grass  ->  (пусто)
-  Место для четырёх палаток  ->  4 палатки
-  место для пяти палаток  ->  5 палаток
+  Место для четырёх палаток  ->  (пусто) [capacity:tents=4]
+  место для пяти палаток  ->  (пусто) [capacity:tents=5]
   Место под палатку в старом доме  ->  (пусто)
   Места под палатки под большой сосной  ->  (пусто)
   Camping sauvage  ->  (пусто)
@@ -64,15 +64,18 @@
   Turist Kamp  ->  (пусто)
   Вне сезона, когда кафе закрыто  ->  вне сезона
   At off season only! Under the trees  ->  off season
-  Поляна на несколько палаток с костровищем  ->  2 палатки
-  1 tent, not very good  ->  1 палатка
+  Поляна на несколько палаток с костровищем  ->  (пусто) [capacity:tents=2]
+  1 tent, not very good  ->  (пусто) [capacity:tents=1]
   The hidden place for camping  ->  (пусто)
   Можно встать на ночь есть вода.  ->  (пусто)
-  Место под 5+ палаток  ->  5+ палаток
+  Место под 5+ палаток  ->  (пусто) [capacity:tents=5]
+  10 tents  ->  (пусто) [capacity:tents=10]
+  1-2 палатки  ->  (пусто) [capacity:tents=1]
+  Место под 10 палаток у ручья  ->  (пусто) [capacity:tents=10]
   Panorama  ->  (пусто)
   View point campsite  ->  (пусто)
   ücretsiz kamp alanı  ->  (пусто)
-  Place for 1 tent with nice view  ->  1 палатка
+  Place for 1 tent with nice view  ->  (пусто) [capacity:tents=1]
   Кемпинг  ->  (пусто)
 
 ## Пикник (picnic_site)
