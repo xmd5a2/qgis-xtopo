@@ -276,6 +276,7 @@
   "Нарисовать охват": "Draw extent",
   "Нарисовать охват: левой кнопкой протяните прямоугольник, правой — перемещайте карту": "Draw extent: drag a rectangle with the left button, move the map with the right button",
   "Перетаскивайте карту мышью левой или правой кнопкой, колесом меняйте масштаб. Готовую рамку можно тянуть прямо за неё, а за угловые маркеры — менять размер. Кнопка с иконкой прямоугольника рисует новую рамку. Затем нажмите «Использовать охват».": "Drag the map with the left or right mouse button and use the wheel to zoom. Drag a finished frame directly to move it, or drag its corner handles to resize it. The rectangle button draws a new frame. Then press Use extent.",
+  "Перетаскивайте карту мышью левой или правой кнопкой, колесом меняйте масштаб. Готовую рамку можно тянуть прямо за неё, а за угловые маркеры — менять размер. Кнопка с иконкой прямоугольника рисует новую рамку. Затем нажмите «Подготовить данные» в панели плагина.": "Drag the map with the left or right mouse button and use the wheel to zoom. Drag a finished frame directly to move it, or drag its corner handles to resize it. The rectangle button draws a new frame. Then press Prepare data in the plugin panel.",
   "Поиск места": "Search for a place",
   "Подложка карты": "Map background",
   "Ошибка поиска: {}": "Search error: {}",

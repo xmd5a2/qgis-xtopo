@@ -18,7 +18,7 @@ from qgis.PyQt.QtWidgets import (
     QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QListView, QMessageBox, QPlainTextEdit,
     QProgressBar,
-    QPushButton, QSizePolicy, QStyle, QStyledItemDelegate,
+    QPushButton, QSizePolicy, QStackedWidget, QStyle, QStyledItemDelegate,
     QStyleOptionViewItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -46,6 +46,7 @@ from ..core.resources import (
 from ..core.transliteration import functions_available, patch_project_labeling
 from ..core.ui import PLUGIN_DOCK_NAME, hide_docks, show_docks
 from .extentdialog import ExtentDialog
+from .extentworkspace import ExtentWorkspace
 from .projecticons import panels_icon
 from .projectpanel import ProjectPanel
 from .proxy_dialog import ProxyDialog
@@ -795,6 +796,14 @@ class XtopoDockWidget(QDockWidget):
         self._own_project_open = False
         self._own_marker = False
         self._hidden_panels = []
+        # Рабочая область выбора охвата — страница центрального стека
+        # QGIS.  Она показывается при активации плагина и закрывается
+        # только после успешной подготовки данных.
+        self._extent_stack_widget = None
+        self._extent_workspace = None
+        self._extent_previous_page = None
+        self._extent_mode = False
+        self._extent_on_show = False
         self._running = False
         self._narrowed = False
         self._minimum_width = 0
@@ -888,6 +897,10 @@ class XtopoDockWidget(QDockWidget):
 
     def hideEvent(self, event):
         self._proxy_timer.stop()
+        if self._extent_mode:
+            # Панель плагина скрыли (в том числе через меню «Панели»):
+            # выбор охвата больше не нужен, возвращаем карту и панели.
+            self.leave_extent_mode(restore_panels=True)
         super().hideEvent(event)
 
     def shutdown_workers(self, final=True):
@@ -1685,7 +1698,18 @@ class XtopoDockWidget(QDockWidget):
             self.dem_dir.setText(path)
 
     def _bbox_from_picker(self):
-        """Открывает окно выбора охвата. True, если охват выбран."""
+        """Показать выбор охвата. True, если охват уже выбран.
+
+        В обычном QGIS используется рабочая область выбора охвата; она
+        остаётся открытой до успешной подготовки.  Модальное окно —
+        только запасной вариант, если центральный стек QGIS недоступен.
+        """
+        if self.iface is not None:
+            if self._extent_mode and self._extent_workspace is not None:
+                self._extent_workspace.canvas.setFocus()
+                return False
+            if self.enter_extent_mode():
+                return False
         dialog = ExtentDialog(
             self.bbox.text().strip(), self,
             estimate_provider=self._extent_estimate,
@@ -3253,6 +3277,19 @@ class XtopoDockWidget(QDockWidget):
             self._schedule_map_index()
         elif mode == "slice":
             self._schedule_slice_estimate()
+        if (
+            self._extent_on_show
+            and not self._own_project_open
+            and not self._extent_mode
+            and not self._running
+        ):
+            # Панель открыли через меню «Панели», а не действием плагина:
+            # выбор охвата должен появиться так же.
+            QTimer.singleShot(0, self.enter_extent_mode)
+
+    def enable_extent_mode_on_show(self, enabled=True):
+        """Разрешить автоматический показ выбора охвата при открытии."""
+        self._extent_on_show = bool(enabled)
 
     def _terrain_changed(self, enabled):
         manual = self.dem_source.currentData() == dem_sources.MANUAL_SOURCE
@@ -3929,8 +3966,11 @@ class XtopoDockWidget(QDockWidget):
     def _project_closed(self):
         self._own_marker = False
         self.project_panel.reset_atlas_state()
-        # Проект закрыт — возвращаем стандартные панели QGIS.
-        self.restore_panels()
+        # Пока открыт выбор охвата, закрытие проекта не должно закрывать
+        # его: режим завершается только успешной подготовкой или
+        # закрытием панели плагина.
+        if not self._extent_mode:
+            self.restore_panels()
         self._schedule_project_refresh()
 
     def _new_project_created(self, *_args):
@@ -3945,13 +3985,164 @@ class XtopoDockWidget(QDockWidget):
         """Прячет стандартные панели QGIS при открытии проекта."""
         return self._hide_panels()
 
-    def _hide_panels(self):
+    def _hide_panels(self, keep=None):
         """Прячет стандартные панели QGIS и запоминает их имена."""
-        hidden = hide_docks(self.iface, keep=(PLUGIN_DOCK_NAME,))
+        keep_names = (PLUGIN_DOCK_NAME,) + tuple(keep or ())
+        hidden = hide_docks(self.iface, keep=keep_names)
         if hidden:
             self._hidden_panels = sorted(set(self._hidden_panels) | set(hidden))
             self._save_settings()
         return hidden
+
+    def _main_window(self):
+        """Главное окно QGIS или None."""
+        if self.iface is None:
+            return None
+        getter = getattr(self.iface, "mainWindow", None)
+        if getter is None:
+            return None
+        try:
+            return getter()
+        except Exception:
+            return None
+
+    def _central_widget(self):
+        window = self._main_window()
+        if window is None:
+            return None
+        try:
+            return window.centralWidget()
+        except Exception:
+            return None
+
+    def _extent_stack(self):
+        """Стек центральной области QGIS или None."""
+        central = self._central_widget()
+        if central is None:
+            return None
+        if isinstance(central, QStackedWidget):
+            return central
+        try:
+            return central.findChild(QStackedWidget)
+        except Exception:
+            return None
+
+    def _ensure_extent_workspace(self):
+        """Создаёт область выбора охвата в центральном стеке QGIS."""
+        if self._extent_workspace is not None:
+            return self._extent_workspace
+        stack = self._extent_stack()
+        if stack is None:
+            return None
+        workspace = ExtentWorkspace(
+            self.bbox.text().strip(), stack, self._extent_estimate
+        )
+        translate_tree(workspace)
+        workspace.extentApplied.connect(self._extent_applied)
+        stack.addWidget(workspace)
+        self._extent_stack_widget = stack
+        self._extent_workspace = workspace
+        return workspace
+
+    def enter_extent_mode(self):
+        """Показать выбор охвата вместо карты, оставив панель плагина.
+
+        Стандартные панели QGIS скрываются, а центральная область
+        переключается на выбор охвата.  Режим живёт до успешной
+        подготовки данных, закрытия панели плагина или выгрузки плагина.
+        """
+        if self._extent_mode or self.iface is None:
+            return False
+        if not self.isVisible():
+            return False
+        stack = self._extent_stack()
+        workspace = self._ensure_extent_workspace()
+        if stack is None or workspace is None:
+            return False
+        self._extent_mode = True
+        self._extent_previous_page = stack.currentWidget()
+        self._hide_panels()
+        stack.setCurrentWidget(workspace)
+        workspace.show()
+        workspace.canvas.refresh()
+        return True
+
+    def _map_canvas_page(self):
+        """Страница стека с основной картой QGIS или None."""
+        stack = self._extent_stack_widget
+        if stack is None:
+            return None
+        getter = getattr(self.iface, "mapCanvas", None)
+        if getter is None:
+            return None
+        try:
+            canvas = getter() if callable(getter) else getter
+        except Exception:
+            return None
+        try:
+            return canvas if stack.indexOf(canvas) >= 0 else None
+        except Exception:
+            return None
+
+    def _show_main_map(self):
+        """Переключить центральную область на карту QGIS."""
+        stack = self._extent_stack_widget
+        page = self._map_canvas_page()
+        if stack is not None and page is not None:
+            stack.setCurrentWidget(page)
+            try:
+                page.refresh()
+            except Exception:
+                pass
+
+    def leave_extent_mode(self, restore_panels=True, show_map=True):
+        """Закрыть выбор охвата и вернуть карту QGIS."""
+        was_mode = self._extent_mode
+        self._extent_mode = False
+        if self._extent_workspace is not None:
+            self._extent_workspace.pause()
+        stack = self._extent_stack_widget
+        if stack is not None and was_mode:
+            target = self._extent_previous_page
+            if show_map:
+                page = self._map_canvas_page()
+                if page is not None and (
+                    self._own_project_open or target is None
+                    or stack.indexOf(target) < 0
+                ):
+                    target = page
+            if target is not None and stack.indexOf(target) >= 0:
+                stack.setCurrentWidget(target)
+        if show_map and was_mode:
+            self._show_main_map()
+        if restore_panels:
+            self.restore_panels()
+
+    def remove_extent_workspace(self):
+        """Удалить область выбора охвата при выгрузке плагина."""
+        workspace = self._extent_workspace
+        stack = self._extent_stack_widget
+        self._extent_workspace = None
+        self._extent_stack_widget = None
+        self._extent_previous_page = None
+        if workspace is not None:
+            workspace.cleanup()
+            if stack is not None:
+                try:
+                    stack.removeWidget(workspace)
+                except Exception:
+                    pass
+            workspace.setParent(None)
+            workspace.deleteLater()
+
+    def _extent_applied(self):
+        """Пользователь применил рамку — обновить поле охвата."""
+        if self._extent_workspace is None:
+            return
+        bbox = self._extent_workspace.current_bbox_text()
+        if bbox:
+            self.bbox.setText(bbox)
+            self._save_settings()
 
     def restore_panels(self):
         """Возвращает панели QGIS, скрытые плагином."""
@@ -4281,7 +4472,21 @@ class XtopoDockWidget(QDockWidget):
     def _prepare(self):
         if self.worker is not None and self.worker.isRunning():
             return
-        if not self.bbox.text().strip():
+        if self._extent_mode and self._extent_workspace is not None:
+            # Выбор охвата остаётся на экране до успешной подготовки:
+            # проверяем рамку и забираем её в конфигурацию.
+            if self._extent_workspace.has_extent():
+                if not self._extent_workspace.apply():
+                    return
+                bbox = self._extent_workspace.current_bbox_text()
+                if bbox:
+                    self.bbox.setText(bbox)
+            elif not self.bbox.text().strip():
+                # Рамки нет и охват не введён вручную — показываем
+                # подсказку и остаёмся в режиме выбора.
+                if not self._extent_workspace.apply():
+                    return
+        elif not self.bbox.text().strip():
             # Охват не задан: сначала предлагаем выбрать его на карте.
             if not self._bbox_from_picker():
                 self._set_status("Охват не выбран")
@@ -4436,6 +4641,10 @@ class XtopoDockWidget(QDockWidget):
                     "Проект подготовлен, но не открыт: сохранение "
                     "текущего проекта отменено"
                 ))
+        # Выбор охвата закрывается только после успешной подготовки:
+        # теперь показываем карту на освободившемся месте.
+        self.leave_extent_mode(restore_panels=False)
+        self._show_main_map()
         if self.source_mode.currentData() in FILE_MODES:
             self._schedule_map_index()
 
@@ -4540,6 +4749,8 @@ class XtopoDockWidget(QDockWidget):
     def closeEvent(self, event):
         # Панель может быть просто скрыта и открыта снова, поэтому
         # останавливаем потоки без постоянного запрета на их запуск.
+        if self._extent_mode:
+            self.leave_extent_mode(restore_panels=True)
         self.shutdown_workers(final=False)
         self._save_settings()
         super().closeEvent(event)

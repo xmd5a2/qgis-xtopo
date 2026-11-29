@@ -25,7 +25,7 @@ from qgis.PyQt.QtGui import (
 from qgis.PyQt.QtWidgets import (
     QApplication, QComboBox, QCompleter, QDialog, QHBoxLayout, QLabel,
     QLineEdit, QMessageBox, QPushButton, QShortcut, QSizePolicy,
-    QVBoxLayout,
+    QVBoxLayout, QWidget,
 )
 
 from ..core import i18n, nominatim
@@ -933,13 +933,22 @@ class NominatimWorker(QThread):
             self.result.emit(places)
 
 
-class ExtentDialog(QDialog):
-    def __init__(self, bbox_text="", parent=None, estimate_provider=None):
+class ExtentPanel(QWidget):
+    """Панель выбора охвата с картой-предпросмотром.
+
+    Класс не является диалогом: его используют и обычное окно выбора
+    охвата, и левая рабочая область плагина.  Модальность, заголовок и
+    геометрия окна — забота обёртки :class:`ExtentDialog`.
+    """
+
+    extentApplied = pyqtSignal()
+    cancelled = pyqtSignal()
+
+    def __init__(self, bbox_text="", parent=None, estimate_provider=None,
+                 embedded=False):
         super().__init__(parent)
         install_quit_handler()
-        self.setWindowTitle("Выбор охвата карты")
-        self._fitted_to_screen = False
-        self._fit_to_screen()
+        self._embedded = embedded
         self._bbox = None
         self._drawn_extent = None
         self._frame_labels = ("", "")
@@ -1065,13 +1074,23 @@ class ExtentDialog(QDialog):
         self.canvas.viewport().installEventFilter(self)
         layout.addWidget(self.canvas, 1)
 
-        hint = QLabel(
-            "Перетаскивайте карту мышью левой или правой кнопкой, колесом "
-            "меняйте масштаб. Готовую рамку можно тянуть прямо за неё, а за "
-            "угловые маркеры — менять размер. Кнопка с иконкой "
-            "прямоугольника рисует новую рамку. Затем нажмите "
-            "«Использовать охват»."
-        )
+        if embedded:
+            hint_text = (
+                "Перетаскивайте карту мышью левой или правой кнопкой, "
+                "колесом меняйте масштаб. Готовую рамку можно тянуть прямо "
+                "за неё, а за угловые маркеры — менять размер. Кнопка с "
+                "иконкой прямоугольника рисует новую рамку. Затем нажмите "
+                "«Подготовить данные» в панели плагина."
+            )
+        else:
+            hint_text = (
+                "Перетаскивайте карту мышью левой или правой кнопкой, "
+                "колесом меняйте масштаб. Готовую рамку можно тянуть прямо "
+                "за неё, а за угловые маркеры — менять размер. Кнопка с "
+                "иконкой прямоугольника рисует новую рамку. Затем нажмите "
+                "«Использовать охват»."
+            )
+        hint = QLabel(hint_text)
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
@@ -1090,61 +1109,28 @@ class ExtentDialog(QDialog):
         bottom.addWidget(self.estimate, 1)
         self.use_button = QPushButton("Использовать охват")
         self.use_button.setDefault(True)
-        self.use_button.clicked.connect(self.accept)
-        cancel_button = QPushButton("Отмена")
-        cancel_button.clicked.connect(self.reject)
+        self.use_button.clicked.connect(self.apply)
+        self.cancel_button = QPushButton("Отмена")
+        self.cancel_button.clicked.connect(self.cancel)
+        if embedded:
+            self.cancel_button.hide()
         bottom.addWidget(self.use_button)
-        bottom.addWidget(cancel_button)
+        bottom.addWidget(self.cancel_button)
         layout.addLayout(bottom)
 
-        # Enter применяет охват и закрывает окно: канвас забирает фокус,
-        # поэтому нужен явный shortcut.  Он живёт на канвасе, чтобы в
-        # строке поиска Enter запускал поиск, а не закрывал окно.
+        # Enter применяет охват: канвас забирает фокус, поэтому нужен
+        # явный shortcut.  Он живёт на канвасе, чтобы в строке поиска
+        # Enter запускал поиск, а не применял охват.
         for key in (Qt.Key_Return, Qt.Key_Enter):
             shortcut = QShortcut(QKeySequence(key), self.canvas)
             shortcut.setContext(Qt.WidgetShortcut)
-            shortcut.activated.connect(self.accept)
-
-        # Esc отменяет выбор и закрывает окно: карта перехватывает его
-        # для отмены рисования, поэтому shortcut задаётся явно.
-        escape = QShortcut(QKeySequence(Qt.Key_Escape), self)
-        escape.setContext(Qt.WindowShortcut)
-        escape.activated.connect(self.reject)
+            shortcut.activated.connect(self.apply)
 
         self._update_coords()
         self._update_measurement()
         self._schedule_estimate()
 
-    def keyPressEvent(self, event):
-        # Enter в строке поиска запускает поиск, а не применяет охват:
-        # строка отдаёт клавишу диалогу, иначе окно закрылось бы.
-        if QApplication.focusWidget() is self.search_input:
-            return
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
-            self.accept()
-            return
-        if event.key() == Qt.Key_Escape:
-            self.reject()
-            return
-        super().keyPressEvent(event)
-
-    def _fit_to_screen(self):
-        screen = self.screen() or QApplication.primaryScreen()
-        if screen is None:
-            self.resize(1100, 760)
-            return
-        available = screen.availableGeometry()
-        width = min(available.width(), max(760, round(available.width() * 0.94)))
-        height = min(available.height(), max(520, round(available.height() * 0.94)))
-        self.resize(width, height)
-        frame = self.frameGeometry()
-        frame.moveCenter(available.center())
-        self.move(frame.topLeft())
-
     def showEvent(self, event):
-        if not self._fitted_to_screen:
-            self._fitted_to_screen = True
-            self._fit_to_screen()
         # Фокус у карты: Enter применяет охват, а в строке поиска
         # запускает поиск.
         self.canvas.setFocus()
@@ -1570,7 +1556,12 @@ class ExtentDialog(QDialog):
         labels = getattr(self, "_frame_labels", ("", ""))
         return self._drawn_extent, labels[0], labels[1]
 
-    def accept(self):
+    def apply(self):
+        """Проверить и применить выбранную рамку.
+
+        Возвращает True, если охват принят.  Панель при этом не
+        закрывается: это делает владелец (диалог или рабочая область).
+        """
         if self._drawn_extent is None:
             # Без выбранной рамки текущий вид карты — ещё не охват.
             self._show_notice(i18n.tr("Выберите охват на карте"))
@@ -1578,10 +1569,10 @@ class ExtentDialog(QDialog):
                 self.draw_button.setChecked(True)
             self.canvas.setMapTool(self._draw_tool)
             self.canvas.setFocus()
-            return
+            return False
         if self._estimate_pending:
             self._show_notice(i18n.tr("Дождитесь оценки охвата"))
-            return
+            return False
         if self._estimate_blocked:
             self._show_notice(
                 i18n.tr(
@@ -1589,7 +1580,7 @@ class ExtentDialog(QDialog):
                     "готовые карты"
                 )
             )
-            return
+            return False
         try:
             self._bbox = self._extent_as_bbox()
         except Exception as exc:
@@ -1597,16 +1588,46 @@ class ExtentDialog(QDialog):
                 self, "QGIS-xtopo",
                 i18n.trf("Не удалось определить охват: {}", exc),
             )
-            return
-        super().accept()
+            return False
+        self.extentApplied.emit()
+        return True
 
-    def done(self, result):
+    def cancel(self):
+        """Закрыть выбор охвата без применения."""
+        self.cancelled.emit()
+
+    def selected_bbox(self):
+        """Текущая выбранная рамка или None, если рамки нет."""
+        if self._drawn_extent is None:
+            return None
+        try:
+            return self._extent_as_bbox()
+        except Exception:
+            return None
+
+    def has_extent(self):
+        """Есть ли выбранная пользователем рамка."""
+        return self._drawn_extent is not None
+
+    def current_bbox_text(self):
+        """Охват в формате поля bbox или пустая строка."""
+        bbox = self.selected_bbox()
+        return bbox.as_csv() if bbox is not None else ""
+
+    def cleanup(self):
+        """Освободить ресурсы панели перед удалением или закрытием окна."""
         self._estimate_timer.stop()
         self._stop_estimate()
         self._notice_timer.stop()
         self._draw_tool.clear()
         self._pan_tool.dispose()
-        self.canvas.stopRendering()
+        for name in ("stopRendering", "waitWhileRendering"):
+            method = getattr(self.canvas, name, None)
+            if callable(method):
+                try:
+                    method()
+                except Exception:
+                    pass
         self.canvas.setLayers([])
         # Поиск и подсказки больше не нужны: окно закрывается, а модель
         # поиска иначе остаётся висеть до конца сессии.
@@ -1621,4 +1642,106 @@ class ExtentDialog(QDialog):
                 worker.cancel()
             except RuntimeError:
                 pass
-        super().done(result)
+
+    def pause(self):
+        """Остановить рендер и поиск, не разрушая панель."""
+        self._search_timer.stop()
+        worker = self._search_worker
+        if worker is not None:
+            try:
+                worker.cancel()
+            except RuntimeError:
+                pass
+        for name in ("stopRendering", "waitWhileRendering"):
+            method = getattr(self.canvas, name, None)
+            if callable(method):
+                try:
+                    method()
+                except Exception:
+                    pass
+
+
+class ExtentDialog(QDialog):
+    """Модальное окно выбора охвата поверх :class:`ExtentPanel`.
+
+    Панель можно использовать отдельно — в левой рабочей области
+    плагина.  Здесь остаётся только поведение окна: заголовок, размеры,
+    Enter/Esc и закрытие после применения охвата.
+    """
+
+    def __init__(self, bbox_text="", parent=None, estimate_provider=None):
+        super().__init__(parent)
+        self.setWindowTitle("Выбор охвата карты")
+        self._fitted_to_screen = False
+        self._panel = ExtentPanel(
+            bbox_text, self, estimate_provider, embedded=False
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._panel)
+        self._panel.extentApplied.connect(self._accept_after_apply)
+        self._panel.cancelled.connect(self.reject)
+        # Esc отменяет выбор и закрывает окно: карта перехватывает его
+        # для отмены рисования, поэтому shortcut задаётся явно.
+        escape = QShortcut(QKeySequence(Qt.Key_Escape), self)
+        escape.setContext(Qt.WindowShortcut)
+        escape.activated.connect(self.reject)
+        self._fit_to_screen()
+
+    def __getattr__(self, name):
+        panel = self.__dict__.get("_panel")
+        if panel is not None:
+            return getattr(panel, name)
+        raise AttributeError(name)
+
+    def _accept_after_apply(self):
+        """Применить охват и закрыть окно без повторной проверки."""
+        QDialog.accept(self)
+
+    def accept(self):
+        # Проверка и применение живут в панели; окно закрывается по
+        # сигналу extentApplied.
+        self._panel.apply()
+
+    def reject(self):
+        self._panel.cleanup()
+        QDialog.reject(self)
+
+    def done(self, result):
+        self._panel.cleanup()
+        QDialog.done(self, result)
+
+    def keyPressEvent(self, event):
+        # Enter в строке поиска запускает поиск, а не применяет охват:
+        # строка отдаёт клавишу диалогу, иначе окно закрылось бы.
+        if QApplication.focusWidget() is self._panel.search_input:
+            return
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.accept()
+            return
+        if event.key() == Qt.Key_Escape:
+            self.reject()
+            return
+        super().keyPressEvent(event)
+
+    def _fit_to_screen(self):
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            self.resize(1100, 760)
+            return
+        available = screen.availableGeometry()
+        width = min(available.width(), max(760, round(available.width() * 0.94)))
+        height = min(available.height(), max(520, round(available.height() * 0.94)))
+        self.resize(width, height)
+        frame = self.frameGeometry()
+        frame.moveCenter(available.center())
+        self.move(frame.topLeft())
+
+    def showEvent(self, event):
+        if not self._fitted_to_screen:
+            self._fitted_to_screen = True
+            self._fit_to_screen()
+        # Фокус у карты: Enter применяет охват, а в строке поиска
+        # запускает поиск.
+        self._panel.canvas.setFocus()
+        super().showEvent(event)

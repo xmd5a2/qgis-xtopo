@@ -51,6 +51,7 @@ class QgisXtopoPlugin:
         self.dock = XtopoDockWidget(self.iface, self.iface.mainWindow())
         self.iface.addDockWidget(_right_dock_area(), self.dock)
         self.dock.hide()
+        self.dock.enable_extent_mode_on_show()
         # Список тайлов Sonny DTM лежит в сети: обновляем его в фоне,
         # чтобы старт плагина не ждал ответа Google Drive.
         self.dock.refresh_sonny_catalogue()
@@ -72,9 +73,10 @@ class QgisXtopoPlugin:
     def unload(self):
         i18n.remove_listener(self._language_changed)
         if self.dock is not None:
-            # Возвращаем панели QGIS, скрытые плагином.
+            # Возвращаем карту и панели QGIS, скрытые плагином.
+            self.dock.leave_extent_mode(restore_panels=True)
+            self.dock.remove_extent_workspace()
             self.dock.detach_language_listener()
-            self.dock.restore_panels()
             # Прокси плагин задаёт глобально: возвращаем настройку QGIS,
             # иначе выгруженный плагин оставит QGIS без прокси.
             self.dock.restore_proxy_settings()
@@ -91,3 +93,8 @@ class QgisXtopoPlugin:
         if self.dock is not None:
             self.dock.show()
             self.dock.raise_()
+            # При первом открытии плагина показываем выбор охвата вместо
+            # карты.  Если проект уже подготовлен или идёт подготовка,
+            # карту не прячем.
+            if not self.dock._own_project_open and not self.dock._running:
+                self.dock.enter_extent_mode()

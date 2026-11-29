@@ -177,6 +177,136 @@ class PanelVisibilityTest(unittest.TestCase):
             dock.restore_panels()
             dock.deleteLater()
 
+    def test_extent_mode_hides_map_and_restores_it(self):
+        """Выбор охвата занимает место карты, панель плагина остаётся."""
+        from qgis.PyQt.QtWidgets import (
+            QMainWindow, QStackedWidget, QToolBar, QWidget,
+        )
+
+        from qgis_xtopo.gui.dockwidget import XtopoDockWidget
+
+        window = QMainWindow()
+        window.resize(1400, 800)
+        stack = QStackedWidget(window)
+        welcome = QWidget(stack)
+        stack.addWidget(welcome)
+        toolbar = QToolBar("Файл", window)
+        toolbar.setObjectName("mFileToolBar")
+        window.addToolBar(toolbar)
+        toolbar.show()
+        layers = QToolBar("Layers", window)
+        layers.setObjectName("Layers")
+        window.addToolBar(layers)
+        layers.show()
+        window.setCentralWidget(stack)
+
+        class Canvas(QWidget):
+            def __init__(self, parent=None):
+                super().__init__(parent)
+                self.refreshed = 0
+
+            def refresh(self):
+                self.refreshed += 1
+
+        canvas = Canvas(stack)
+        stack.addWidget(canvas)
+        stack.setCurrentWidget(welcome)
+
+        class Iface:
+            def mainWindow(self):
+                return window
+
+            def mapCanvas(self):
+                return canvas
+
+        dock = XtopoDockWidget(Iface(), window)
+        window.addDockWidget(2, dock)
+        dock.show()
+        window.show()
+        self.app.processEvents()
+        try:
+            self.assertTrue(dock.enter_extent_mode())
+            self.app.processEvents()
+            workspace = dock._extent_workspace
+            self.assertIsNotNone(workspace)
+            self.assertIs(stack.currentWidget(), workspace)
+            self.assertTrue(workspace.isVisible())
+            self.assertTrue(toolbar.isHidden())
+            self.assertTrue(layers.isHidden())
+            self.assertFalse(dock.isHidden())
+            self.assertGreater(workspace.width(), 0)
+
+            dock.leave_extent_mode(restore_panels=True)
+            self.app.processEvents()
+            self.assertIs(stack.currentWidget(), canvas)
+            self.assertTrue(canvas.isVisible())
+            self.assertFalse(toolbar.isHidden())
+            self.assertFalse(layers.isHidden())
+            self.assertGreaterEqual(canvas.refreshed, 1)
+
+            # Успешная подготовка закрывает выбор охвата и оставляет карту.
+            self.assertTrue(dock.enter_extent_mode())
+            self.app.processEvents()
+            self.assertIs(stack.currentWidget(), dock._extent_workspace)
+            from types import SimpleNamespace
+            from unittest import mock
+
+            dock.worker = SimpleNamespace(
+                config=SimpleNamespace(
+                    terrain_fallback="",
+                    generate_terrain_isolines=False,
+                )
+            )
+            with mock.patch(
+                "qgis_xtopo.gui.dockwidget.open_project",
+                return_value=True,
+            ):
+                dock._finished("/tmp/probe.qgs", 1.0)
+            self.app.processEvents()
+            self.assertFalse(dock._extent_mode)
+            self.assertIs(stack.currentWidget(), canvas)
+            self.assertIsNone(dock.worker)
+        finally:
+            dock.remove_extent_workspace()
+            dock.deleteLater()
+            window.deleteLater()
+
+    def test_prepare_uses_extent_workspace(self):
+        from unittest import mock
+
+        from qgis_xtopo.gui.dockwidget import XtopoDockWidget
+
+        class Workspace:
+            def __init__(self):
+                self.applied = 0
+
+            def has_extent(self):
+                return True
+
+            def apply(self):
+                self.applied += 1
+                return True
+
+            def current_bbox_text(self):
+                return "13.4,50.6,13.5,50.7"
+
+        workspace = Workspace()
+        dock = XtopoDockWidget(None)
+        dock._extent_mode = True
+        dock._extent_workspace = workspace
+        dock._build_config = lambda: (_ for _ in ()).throw(ValueError("stop"))
+        try:
+            with mock.patch(
+                "qgis_xtopo.gui.dockwidget.QMessageBox.warning"
+            ):
+                dock._prepare()
+            self.assertEqual(workspace.applied, 1)
+            self.assertEqual(dock.bbox.text(), "13.4,50.6,13.5,50.7")
+        finally:
+            dock._extent_mode = False
+            dock._extent_workspace = None
+            dock.deleteLater()
+
     def test_plugin_starts_catalogue_refresh(self):
         """Список тайлов Sonny обновляется при старте плагина."""
         from unittest import mock
