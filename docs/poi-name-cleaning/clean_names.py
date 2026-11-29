@@ -103,7 +103,8 @@ GEO_WORDS = set("""
 колодец колодца колодцу фонтан фонтана фонтану фонтанчик
 питьевой питьевая питьевых питьевым вода воду
 тень тени тенью тенёк теньке галька гальке крыша крыши крышей
-трава траве дом доме дома
+трава траве земля земли земле землю землёй землею песок песке
+дом доме дома
 river stream creek spring source well fountain waterfall falls view views
 viewpoint observation panorama place places spot spots area areas
 water drinking potable sign board marker panel
@@ -273,6 +274,24 @@ around beside along across through behind beyond via
 ve ile
 """.split())
 
+# Предлоги положения.  Имя «предлог + ориентир» («Над водопадом»,
+# «У древа жизни», «На ручье») описывает, где стоит объект, а не называет
+# его; исключение — собственное имя после предлога («У Лёмы»,
+# «Под Укю-кошем»).  В слое информации такие имена — направления указателей
+# («На Оштен»), они остаются.
+POSITION_PREPOSITIONS = set("""
+у под над за на в во между около возле перед после через к от до из с со по при про
+""".split())
+POSITION_PHRASE_KINDS = (
+    "camp_site", "picnic_site", "viewpoint", "spring", "drinking_water",
+    "waterfall",
+)
+# Слова времени: «в засуху капель» — сведения о роднике, а не положение.
+TIME_WORDS = set("""
+засуху засуха летом зимой весной осенью августе июле июне мае апреле марте
+сентябре октябре ноябре декабре утром вечером ночью днём днем сейчас
+""".split())
+
 # Слова-числа: не дают имени, но входят в количество мест.
 NUMBER_WORDS_RE = (
     r"одна|одну|один|одного|две|двух|три|четыре|пять|шесть|семь|восемь|"
@@ -293,8 +312,10 @@ TENT_WORD = (
     r"yer"
 )
 CAPACITY_RE = re.compile(
-    rf"(?P<num>\d+\+?(?:\s*(?:[-–—]|or|или|\+)\s*\d+\+?)?)\s*(?P<unit>{TENT_WORD})\b"
-    rf"|\b(?P<word_num>{NUMBER_WORDS_RE})\b\s+(?P<word_unit>{TENT_WORD})\b",
+    rf"(?P<num>\d+\+?(?:\s*(?:[-–—]|or|или|\+)\s*\d+\+?)?)\s*"
+    rf"(?:(?!\d)\w+\s+){{0,2}}(?P<unit>{TENT_WORD})\b"
+    rf"|\b(?P<word_num>{NUMBER_WORDS_RE})\b\s+(?:(?!\d)\w+\s+){{0,2}}"
+    rf"(?P<word_unit>{TENT_WORD})\b",
     re.IGNORECASE,
 )
 
@@ -471,6 +492,30 @@ def _has_keep_phrase(text):
     return False
 
 
+def _is_position_phrase(text):
+    """«Над водопадом», «У древа жизни» — описание положения, не имя.
+
+    Правило действует только на короткую фразу (2–3 слова): длинная фраза
+    обычно несёт сведения («На мотоцикле не проехать!», «возле каждой есть
+    кран с водой»).  Имя остаётся, если после предлога стоит собственное
+    имя («У Лёмы», «Под Укю-кошем») или в фразе есть отрицание.
+    """
+    words = text.split()
+    if not 2 <= len(words) <= 3:
+        return False
+    if words[0].lower().strip(".,;:!?()") not in POSITION_PREPOSITIONS:
+        return False
+    for word in words:
+        lowered = word.lower().strip(".,;:!?()")
+        if lowered in NEGATION or lowered in TIME_WORDS:
+            return False
+    for word in words[1:]:
+        clean = word.strip(".,;:!?()«»\"'")
+        if len(clean) > 1 and clean[0].isupper() and not clean.isupper():
+            return False
+    return True
+
+
 def _plural_ru(count, forms):
     """Русская форма после числа: 1 палатка, 2 палатки, 5 палаток."""
     if count % 100 in (11, 12, 13, 14):
@@ -539,6 +584,8 @@ def _clean_segment(text, kind):
         # Оборот с полезной информацией («information center», «no camping»)
         # не обрезаем: иначе потеряем сам оборот.
         return cleaned
+    if kind in POSITION_PHRASE_KINDS and _is_position_phrase(cleaned):
+        return ""
     if not _has_content(cleaned, kind):
         return ""
     return cleaned
