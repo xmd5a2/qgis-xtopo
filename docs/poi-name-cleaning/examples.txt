@@ -1,28 +1,28 @@
 ## Смотровая площадка (viewpoint)
-  View Point / Kiosk  ->  Kiosk
-  View of Tahtali  ->  Tahtali
+  View Point / Kiosk  ->  (пусто)
+  View of Tahtali  ->  (пусто)
   Sea view  ->  (пусто)
-  Вид на Тахталы и трассу  ->  Тахталы и трассу
-  Вид на долину с выступа скалы  ->  долину с выступа скалы
-  Kabak Valley viewpoint  ->  Kabak Valley
-  Muğla Belediyesi Seyir Terası  ->  Muğla Belediyesi
+  Вид на Тахталы и трассу  ->  (пусто)
+  Вид на долину с выступа скалы  ->  (пусто)
+  Kabak Valley viewpoint  ->  (пусто)
+  Muğla Belediyesi Seyir Terası  ->  (пусто)
   View  ->  (пусто)
   Seyir Terası  ->  (пусто)
-  Alanya Seyir Terası  ->  Alanya
+  Alanya Seyir Terası  ->  (пусто)
   обзорная площадка  ->  (пусто)
   Seyir Terasi  ->  (пусто)
   смотровая, спуск к морю  ->  (пусто)
   Milahort  4.2 Km  ->  Milahort 4.2 Km
-  Yalıkavak Manzara Noktası  ->  Yalıkavak
-  view on turgutreis harbour  ->  turgutreis harbour
+  Yalıkavak Manzara Noktası  ->  (пусто)
+  view on turgutreis harbour  ->  (пусто)
   countryside and sea view  ->  (пусто)
-  View on Ortakent Beach  ->  Ortakent Beach
+  View on Ortakent Beach  ->  (пусто)
   view on beach  ->  (пусто)
   Sunset  ->  (пусто)
   Sunset View  ->  (пусто)
   طريق  اربيل  ->  طريق اربيل
   شوینی گەشت و گوزار  ٪  ->  شوینی گەشت و گوزار ٪
-  Erbil Square View Point  ->  Erbil Square
+  Erbil Square View Point  ->  (пусто)
   119  ->  (пусто)
   1  ->  (пусто)
 
@@ -153,7 +153,7 @@
   No water, broken  ->  broken
   Water fountain  ->  (пусто)
   питьевая вода  ->  (пусто)
-  معمل الكولا   ->  معمل الكولا
+  معمل الكولا  ->  معمل الكولا
   Fountain  ->  (пусто)
   Stream  ->  (пусто)
   Source  ->  (пусто)

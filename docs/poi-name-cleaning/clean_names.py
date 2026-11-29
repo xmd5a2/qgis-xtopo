@@ -142,6 +142,24 @@ camping camp campsite campground tent tents tenting spot
 """.split()),
 }
 
+# Обороты, описывающие вид из точки обзора.  Имя, построенное как описание
+# («с видом на вулкан», «view of Tahtali», «Kabak Valley viewpoint»),
+# — это не имя точки, а описание её; подпись убирается целиком, вместе с
+# объектом вида: «вулкан», «Tahtali», «Kabak Valley» — не имя точки обзора.
+VIEW_DESCRIPTOR = [
+    r"с\s+вид\w*\s+на\b", r"с\s+вид\w*\b",
+    r"вид\w*\s+на\b", r"вид\w*\s+с\b", r"вид\w*\s+из\b",
+    r"view\s+on\b", r"view\s+of\b", r"view\s+from\b", r"panorama\s+view\s+of",
+    r"view\s*point", r"observation\s+point", r"panorama\s+point",
+    r"смотров\w*\s+площадк\w*", r"обзорн\w*\s+площадк\w*", r"видов\w*\s+площадк\w*",
+    r"панорамн\w*\s+площадк\w*", r"наблюдательн\w*\s+площадк\w*",
+    r"смотров\w*\s+точк\w*", r"точк\w*\s+обзор\w*",
+    r"manzara\s+noktası", r"bakış\s+noktası", r"seyir\s+terası",
+]
+VIEW_DESCRIPTOR_RE = re.compile("|".join(VIEW_DESCRIPTOR), re.IGNORECASE)
+# Типы объектов, для которых описание вида означает «имени нет».
+VIEW_DESCRIPTOR_KINDS = ("viewpoint", "peak")
+
 # Обороты-мусор: вырезаются из имени целиком.
 JUNK_PHRASES = {
     "viewpoint": [
@@ -420,6 +438,9 @@ def clean_name(value, kind):
     """Чистит имя; пустая строка — имя нужно убрать."""
     text = " ".join(str(value).split())
     if not text:
+        return ""
+    if kind in VIEW_DESCRIPTOR_KINDS and VIEW_DESCRIPTOR_RE.search(text):
+        # Имя описывает вид, а не называет точку: подписи у точки нет.
         return ""
     kept = []
     for piece, separator in _segments(text):
