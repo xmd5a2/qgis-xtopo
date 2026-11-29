@@ -79,6 +79,7 @@ bad
 ACTION = set("""
 слышно видно набрать налить взять оставить ставить поставить разбить
 разложить пить купаться мыться умываться переночевать ночевать спать
+встать стать ночь ночи ночью
 сидеть стоять лежать дышать подойти зайти выйти спуститься подняться
 пройти доехать добраться построить построили построено построен
 открыт закрыт свободно занято запрещено
@@ -192,6 +193,24 @@ VIEW_DESCRIPTOR_RE = re.compile("|".join(VIEW_DESCRIPTOR), re.IGNORECASE)
 # Типы объектов, для которых описание вида означает «имени нет».
 VIEW_DESCRIPTOR_KINDS = ("viewpoint", "peak")
 
+# «Смотровая площадка на горе Тюнектепе» у вершины: полезно только имя
+# самой горы, описание площадки — нет.
+PEAK_VIEW_NAME_RE = re.compile(
+    r"(?:смотров\w*|обзорн\w*|оглядов\w*|наблюдательн\w*|панорамн\w*)"
+    r"(?:\s+[^\W\d_]+){0,3}?\s+на\s+"
+    r"(?:гор[аеуыі]|вершин\w*|хребт\w*|пик\w*|горі)\s+"
+    r"(?P<name>.+)$",
+    re.UNICODE | re.IGNORECASE,
+)
+
+
+def _peak_object_name(text):
+    """Имя горы из «смотровая площадка на горе X»; пусто — не наш случай."""
+    match = PEAK_VIEW_NAME_RE.search(text)
+    if not match:
+        return ""
+    return match.group("name").strip(" .,;:!?()«»\"'")
+
 # Обороты-мусор: вырезаются из имени целиком.
 JUNK_PHRASES = {
     "viewpoint": [
@@ -227,6 +246,9 @@ JUNK_PHRASES = {
         r"мест\w*\s+очень\s+много",
         r"(?:there(?:'|’)?s\s+)?plenty\s+of\s+space",
         r"wooden\s+floor", r"деревянн\w*\s+покрыти\w*",
+        r"(?:the\s+)?hidden\s+place\s+for\s+camping",
+        r"(?:flat\s+)?grassy\s+ground",
+        r"not\s+very\s+good", r"не\s+очень\s+хорош\w*",
         r"kamp\s+alan(?:ı|ları|lar|ı)?\b",
     ],
     "picnic_site": [
@@ -380,6 +402,14 @@ CAPACITY_MANY_RE = re.compile(
     re.IGNORECASE,
 )
 CAPACITY_MANY = 5
+
+# «Несколько палаток» — это два места: меньше двух не бывает.
+CAPACITY_FEW_RE = re.compile(
+    rf"\b(?:несколько|пара|пару|a\s+few|a\s+couple\s+of|couple\s+of)\s+"
+    rf"(?P<few_unit>{TENT_WORD})\b",
+    re.IGNORECASE,
+)
+CAPACITY_FEW = 2
 
 # Сведения о воде в описании родника/питьевой воды.  «Вода есть» — подпись
 # снимается, значок остаётся; «воды нет / сухой / плохая» — объект убирается
@@ -763,6 +793,11 @@ def _clean_segment(text, kind):
     if not text:
         return ""
     capacity = []
+    for match in CAPACITY_FEW_RE.finditer(text):
+        unit = match.group("few_unit")
+        item = f"{CAPACITY_FEW} {_plural_ru(CAPACITY_FEW, CAPACITY_FORMS[_unit_noun(unit)])}"
+        if item.lower() not in [x.lower() for x in capacity]:
+            capacity.append(item)
     for match in CAPACITY_MANY_RE.finditer(text):
         unit = match.group("many_unit")
         item = f"{CAPACITY_MANY}+ {_plural_ru(CAPACITY_MANY, CAPACITY_FORMS[_unit_noun(unit)])}"
@@ -818,6 +853,12 @@ def clean_name(value, kind):
     text = " ".join(str(value).split())
     if not text:
         return ""
+    if kind == "peak":
+        # У вершины описание площадки снимается, а имя горы остаётся:
+        # «Смотровая площадка на горе Тюнектепе» → «Тюнектепе».
+        peak_name = _peak_object_name(text)
+        if peak_name:
+            return peak_name
     if kind in VIEW_DESCRIPTOR_KINDS and VIEW_DESCRIPTOR_RE.search(text):
         # Имя описывает вид, а не называет точку: подписи у точки нет.
         return ""

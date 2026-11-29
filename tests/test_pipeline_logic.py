@@ -7411,6 +7411,47 @@ class PoiNameTest(unittest.TestCase):
                 rows[0]["name_original:official_name"], "Лагерь",
             )
 
+    def test_few_tents_are_two(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "camp_site", [
+                {"name": "Поляна на несколько палаток с костровищем"},
+                {"name": "Поляна на пару палаток"},
+            ])
+            poi_names.apply(directory)
+            rows = self._rows(directory, "camp_site")
+            self.assertEqual(rows[0]["name"], "2 палатки")
+            self.assertEqual(rows[0]["capacity:tents"], "2")
+            self.assertEqual(rows[1]["name"], "2 палатки")
+
+    def test_peak_keeps_mountain_name(self):
+        self.assertEqual(
+            poi_names.clean_name(
+                "Смотровая площадка на горе Тюнектепе", "peak",
+            ),
+            "Тюнектепе",
+        )
+        self.assertEqual(
+            poi_names.clean_name(
+                "Оглядовий майданчик на горі Тюнектепе", "peak",
+            ),
+            "Тюнектепе",
+        )
+
+    def test_water_in_campsite_goes_to_tag(self):
+        fields = (("drinking_water", ogr.OFTString),)
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "camp_site", [
+                {"name": "Можно встать на ночь есть вода."},
+                {"name": "есть вода", "drinking_water": "no"},
+            ], fields=fields)
+            stats = poi_names.apply(directory)
+            self.assertEqual(stats["water_tag"], 1)
+            rows = self._rows(directory, "camp_site")
+            self.assertIsNone(rows[0]["name"])
+            self.assertEqual(rows[0]["drinking_water"], "yes")
+            # Существующий тег главнее имени.
+            self.assertEqual(rows[1]["drinking_water"], "no")
+
 
 class AreaFieldTest(unittest.TestCase):
     """Поле площади заполняется в SQL и не считается при каждом кадре."""

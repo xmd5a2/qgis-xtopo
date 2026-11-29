@@ -63,6 +63,8 @@ ORIGINAL = "name_original"
 # главнее числу, вытащенному из имени.
 CAPACITY_TENTS = "capacity:tents"
 CAPACITY = "capacity"
+# «Есть вода» в описании кемпинга — тоже данные, а не подпись.
+DRINKING_WATER = "drinking_water"
 
 
 def enabled(config):
@@ -126,13 +128,13 @@ def _clean_layer(path, kind, stats, cancel=None):
         table = f'"{table}"'
         for _key, value in names:
             _ensure_column(connection, table, columns, _original_field(value))
-        capacity_fields = []
+        extra_fields = []
         if kind == "camp_site":
-            for field in (CAPACITY_TENTS, CAPACITY):
-                capacity_fields.append(
+            for field in (CAPACITY_TENTS, CAPACITY, DRINKING_WATER):
+                extra_fields.append(
                     _ensure_column(connection, table, columns, field)
                 )
-        read_fields = [value for _key, value in names] + capacity_fields
+        read_fields = [value for _key, value in names] + extra_fields
         reads = ", ".join(f'"{name}"' for name in read_fields)
         rows = connection.execute(
             f'SELECT rowid, {reads} FROM {table}'
@@ -144,7 +146,9 @@ def _clean_layer(path, kind, stats, cancel=None):
                 raise InterruptedError("POI names cancelled")
             row_id = row[0]
             values = row[1:1 + len(names)]
-            capacity_values = row[1 + len(names):]
+            capacity_values = row[1 + len(names):1 + len(names) + 2]
+            water_value = (row[1 + len(names) + 2]
+                           if kind == "camp_site" else None)
             results = []
             for value in values:
                 if value is None or not str(value).strip():
@@ -197,16 +201,31 @@ def _clean_layer(path, kind, stats, cancel=None):
                     stats["cleared"] += 1
                 else:
                     stats["shortened"] += 1
-            if kind in WATER_KINDS:
+            water_update = None
+            states = set()
+            if kind in WATER_KINDS or kind == "camp_site":
                 states = {water_state(value) for value in values
                           if value is not None and str(value).strip()}
+                states.discard("")
+            if kind in WATER_KINDS:
                 if "absent" in states:
                     removed.append(row_id)
                     stats["water_absent"] += 1
                     continue
                 if "present" in states:
                     stats["water_present"] += 1
-            if changed or capacity_update is not None:
+            elif kind == "camp_site":
+                # «Есть вода» из имени — в тег, подпись при этом снимается.
+                # Существующий тег главнее и не перезаписывается.
+                if (not _text(water_value).strip() and len(states) == 1):
+                    state = next(iter(states))
+                    if state == "present":
+                        water_update = "yes"
+                    elif state == "absent":
+                        water_update = "no"
+                    if water_update:
+                        stats["water_tag"] += 1
+            if changed or capacity_update is not None or water_update:
                 assignments = []
                 arguments = []
                 for name, result, value in changed:
@@ -217,6 +236,9 @@ def _clean_layer(path, kind, stats, cancel=None):
                 if capacity_update is not None:
                     assignments.append(f'"{CAPACITY_TENTS}" = ?')
                     arguments.append(capacity_update)
+                if water_update is not None:
+                    assignments.append(f'"{DRINKING_WATER}" = ?')
+                    arguments.append(water_update)
                 arguments.append(row_id)
                 updates.append(
                     (f'UPDATE {table} SET ' + ", ".join(assignments)
@@ -267,7 +289,8 @@ def apply(vector_dir, cancel=None):
     ogr.UseExceptions()
     stats = collections.Counter({
         "layers": 0, "changed": 0, "cleared": 0, "shortened": 0,
-        "same": 0, "capacity": 0, "water_present": 0, "water_absent": 0,
+        "same": 0, "capacity": 0, "water_tag": 0,
+        "water_present": 0, "water_absent": 0,
     })
     for stem, kind in sorted(LAYERS.items()):
         path = Path(vector_dir) / f"{stem}.sqlite"
