@@ -7437,6 +7437,7 @@ class PoiNameTest(unittest.TestCase):
 
         self.assertTrue(poi_names.enabled(config("camp_site")))
         self.assertTrue(poi_names.enabled(config("spring")))
+        self.assertTrue(poi_names.enabled(config("peak")))
         self.assertFalse(poi_names.enabled(config("highway_main")))
         self.assertFalse(poi_names.enabled(config()))
 
@@ -7530,6 +7531,43 @@ class PoiNameTest(unittest.TestCase):
             ),
             "Тюнектепе",
         )
+        # Описание без имени горы — не имя вершины.
+        self.assertEqual(
+            poi_names.clean_name("Смотровая площадка на горе", "peak"), "",
+        )
+        self.assertEqual(poi_names.clean_name("Вид на море", "peak"), "")
+        # Прилагательное-топоним — настоящее имя горы, а не мусор:
+        # гора Лесная и гора Водопроводная называются именно так.
+        for name in ("Водопроводная", "Лесная", "Круглая", "Пик Четырёх"):
+            self.assertEqual(poi_names.clean_name(name, "peak"), name)
+        # Имя из одних цифр — это высота.
+        self.assertEqual(poi_names.clean_name("195", "peak"), "")
+        self.assertEqual(poi_names.clean_name("3153 м", "peak"), "")
+
+    def test_peak_layer_cleaned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "peak", [
+                {"name": "Tünek Tepe",
+                 "name:ru": "Смотровая площадка на горе Тюнектепе"},
+                {"name": "195"},
+                {"name": "Водопроводная"},
+            ])
+            stats = poi_names.apply(directory)
+            self.assertEqual(stats["layers"], 1)
+            self.assertEqual(stats["cleared"], 1)
+            rows = self._rows(directory, "peak")
+            # Имя горы остаётся, описание площадки уходит в оригинал.
+            self.assertEqual(rows[0]["name"], "Tünek Tepe")
+            self.assertEqual(rows[0]["name:ru"], "Тюнектепе")
+            self.assertEqual(
+                rows[0]["name_original:ru"],
+                "Смотровая площадка на горе Тюнектепе",
+            )
+            self.assertIsNone(rows[1]["name"])
+            self.assertEqual(rows[1]["name_original"], "195")
+            # Настоящее имя вершины не трогается.
+            self.assertEqual(rows[2]["name"], "Водопроводная")
+            self.assertIsNone(rows[2]["name_original"])
 
     def test_water_in_campsite_goes_to_tag(self):
         fields = (("drinking_water", ogr.OFTString),)

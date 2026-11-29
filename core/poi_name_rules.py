@@ -209,7 +209,35 @@ def _peak_object_name(text):
     match = PEAK_VIEW_NAME_RE.search(text)
     if not match:
         return ""
-    return match.group("name").strip(" .,;:!?()«»\"'")
+    name = match.group("name").strip(" .,;:!?()«»\"'")
+    # Хвост «(618 м)» — высота, а не часть имени горы.
+    name = re.sub(r"\s*\([^)]*\)?\s*$", "", name)
+    return name.strip(" .,;:!?()«»\"'")
+
+
+# Имя вершины из одних цифр («195», «3153 м») — это высота, а не название.
+PEAK_NUMBER_ONLY_RE = re.compile(
+    r"^[\d\s.,+-]+(?:м|m|meters?|метр\w*)?$", re.IGNORECASE,
+)
+
+
+def _clean_peak_name(text):
+    """Имя вершины: описание площадки снимается, имя горы остаётся.
+
+    «Смотровая площадка на горе Тюнектепе» → «Тюнектепе», «Смотровая
+    площадка на горе» → пусто.  Прилагательное-топоним у вершины не
+    мусор: «Лесная», «Водопроводная», «Круглая» — настоящие имена гор,
+    поэтому общие слова здесь не вырезаются.
+    """
+    peak_name = _peak_object_name(text)
+    if peak_name:
+        return peak_name
+    if VIEW_DESCRIPTOR_RE.search(text):
+        # «Смотровая площадка», «Вид на море» описывают вид, а не вершину.
+        return ""
+    if PEAK_NUMBER_ONLY_RE.match(text):
+        return ""
+    return text
 
 # Обороты-мусор: вырезаются из имени целиком.
 JUNK_PHRASES = {
@@ -862,9 +890,7 @@ def clean_name_and_capacity(value, kind):
     if kind == "peak":
         # У вершины описание площадки снимается, а имя горы остаётся:
         # «Смотровая площадка на горе Тюнектепе» → «Тюнектепе».
-        peak_name = _peak_object_name(text)
-        if peak_name:
-            return peak_name, None
+        return _clean_peak_name(text), None
     if kind in VIEW_DESCRIPTOR_KINDS and VIEW_DESCRIPTOR_RE.search(text):
         # Имя описывает вид, а не называет точку: подписи у точки нет.
         return "", None
@@ -903,4 +929,5 @@ KINDS = {
     "waterfall": "waterfall",
     "spring": "spring",
     "drinking_water": "drinking_water",
+    "peak": "peak",
 }
