@@ -196,7 +196,6 @@ class Config:
     get_terrain_tiles: bool = False
     terrain_src_dir: str = ""
     generate_terrain_hillshade_slope: bool = True
-    terrain_resample_method: str = "cubicspline"
     generate_terrain_isolines: bool = True
     isolines_step: int = 10
     # Единицы высот при подготовке: m или ft.  В них строятся изолинии и
@@ -386,7 +385,6 @@ class Config:
             generate_terrain_hillshade_slope=_as_bool(
                 values.get("generate_terrain_hillshade_slope"), True
             ),
-            terrain_resample_method=values.get("terrain_resample_method", "cubicspline"),
             generate_terrain_isolines=_as_bool(values.get("generate_terrain_isolines"), True),
             isolines_step=_as_int(values.get("isolines_step"), 10),
             isolines_units=_as_units(values.get("isolines_units")),
@@ -439,7 +437,6 @@ download_terrain_tiles={str(self.download_terrain_tiles).lower()}
 get_terrain_tiles={str(self.get_terrain_tiles).lower()}
 terrain_src_dir={_quoted(self.terrain_src_dir)}
 generate_terrain_hillshade_slope={str(self.generate_terrain_hillshade_slope).lower()}
-terrain_resample_method={self.terrain_resample_method}
 generate_terrain_isolines={str(self.generate_terrain_isolines).lower()}
 isolines_step={self.isolines_step}
 isolines_units={self.isolines_units}

@@ -1908,16 +1908,20 @@ class Pipeline:
                 name, current, parameters.get("fields")
             )
         if operation == "highway_integrity":
-            if not highway_integrity.store(self.config.vector_dir, name):
+            rows, error = highway_integrity.store(self.config.vector_dir, name)
+            if not rows:
                 # Без столбца фильтры дорог по интегритету не сработают.
                 self.warnings.append(
                     f"{name}: highway_integrity не записан в данные"
+                    + (f" ({error})" if error else "")
                 )
             return current
         if operation == "oneway":
-            if not oneway.store(self.config.vector_dir, name):
+            rows, error = oneway.store(self.config.vector_dir, name)
+            if not rows:
                 self.warnings.append(
                     f"{name}: oneway не нормализован в данных"
+                    + (f" ({error})" if error else "")
                 )
             return current
         if operation == "pack_roads":

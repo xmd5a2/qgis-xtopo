@@ -182,18 +182,34 @@ def _add_to_file(path):
         count = connection.execute("SELECT changes()").fetchone()[0]
         connection.commit()
         return count
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        # Причина ошибки возвращается наружу: молчаливый откат оставлял
+        # слой без поля highway_integrity, и фильтры дорог по интегритету
+        # не срабатывали.
         connection.rollback()
-        return 0
+        return 0, str(exc)
     finally:
         connection.close()
 
 
 def store(directory, name):
-    """Дописывает поле в готовые файлы слоя. Возвращает число строк."""
+    """Дописывает поле в готовые файлы слоя.
+
+    Возвращает пару (строки, ошибка): ошибка не пуста, если запись в
+    один из файлов сорвалась.
+    """
     total = 0
+    error = ""
     for stem in _file_names(name):
         path = Path(directory) / f"{stem}.sqlite"
-        if path.exists():
-            total += _add_to_file(path)
-    return total
+        if not path.exists():
+            continue
+        result = _add_to_file(path)
+        if isinstance(result, tuple):
+            rows, reason = result
+            total += rows
+            if reason and not error:
+                error = f"{path.name}: {reason}"
+        else:
+            total += result
+    return total, error

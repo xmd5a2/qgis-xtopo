@@ -536,8 +536,12 @@ def flow_accumulation(surface, lat):
     rows, columns = surface.shape
     metres_lat = 111320.0 / 3600.0
     metres_lon = 111320.0 * math.cos(math.radians(lat)) / 3600.0
-    steepest = np.zeros(surface.shape, dtype=np.int8)
-    slope = np.zeros(surface.shape)
+    # Направление по умолчанию — нет стока: у ячейки, у которой нет более
+    # низкого соседа, вода никуда не течёт.  Раньше направление по
+    # умолчанию было северо-западным, и ямы и плоские ячейки отдавали
+    # воду соседу вместо того, чтобы быть стоками.
+    steepest = np.full(surface.shape, -1, dtype=np.int8)
+    slope = np.full(surface.shape, -np.inf)
     for index, (dy, dx) in enumerate(FLOW_NEIGHBOURS):
         distance = math.hypot(dy * metres_lat, dx * metres_lon)
         neighbour = np.full(surface.shape, np.nan)
@@ -552,16 +556,21 @@ def flow_accumulation(surface, lat):
         better = drop > slope
         slope = np.where(better, drop, slope)
         steepest = np.where(better, index, steepest)
+    # Ячейка без более низкого соседа — сток или равнина: сток не
+    # отдаёт воду никуда.
+    steepest = np.where(slope <= 0, np.int8(-1), steepest)
     # Адрес стока каждой ячейки считается один раз векторно: прежний
     # цикл делал divmod для каждой ячейки и был самой долгой частью
     # проверки пиков.
     row_grid, column_grid = np.indices(surface.shape)
     step_rows = np.array([item[0] for item in FLOW_NEIGHBOURS])
     step_columns = np.array([item[1] for item in FLOW_NEIGHBOURS])
-    target_rows = row_grid + step_rows[steepest]
-    target_columns = column_grid + step_columns[steepest]
+    safe = np.where(steepest >= 0, steepest, 0).astype(np.int8)
+    target_rows = row_grid + step_rows[safe]
+    target_columns = column_grid + step_columns[safe]
     valid = (
-        (target_rows >= 0) & (target_rows < rows)
+        (steepest >= 0)
+        & (target_rows >= 0) & (target_rows < rows)
         & (target_columns >= 0) & (target_columns < columns)
     )
     targets = np.where(

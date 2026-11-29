@@ -1,4 +1,5 @@
 import re
+import threading
 from dataclasses import dataclass
 
 from qgis.core import (
@@ -867,11 +868,21 @@ _QUIT_HANDLER_INSTALLED = False
 
 
 def shutdown_nominatim_workers():
-    """Дождаться поисковых потоков до завершения QGIS."""
+    """Дождаться поисковых потоков до завершения QGIS.
+
+    Поиск сначала отменяется: запрос к сервису идёт до 20 с, и выход из
+    QGIS не должен ждать его.  Если поток всё же не завершился, он
+    принудительно останавливается.
+    """
+    for worker in list(_SEARCH_WORKERS):
+        try:
+            worker.cancel()
+        except RuntimeError:
+            pass
     for worker in list(_SEARCH_WORKERS):
         try:
             if worker.isRunning():
-                if not worker.wait(25000):
+                if not worker.wait(5000):
                     worker.terminate()
                     worker.wait(2000)
         except RuntimeError:
@@ -900,15 +911,22 @@ class NominatimWorker(QThread):
     def __init__(self, query, parent=None):
         super().__init__(parent)
         self.query = query
+        self._cancel = threading.Event()
         _SEARCH_WORKERS.add(self)
         self.finished.connect(self._forget)
 
     def _forget(self):
         _SEARCH_WORKERS.discard(self)
 
+    def cancel(self):
+        """Остановить поиск: окно закрыто или QGIS выходит."""
+        self._cancel.set()
+
     def run(self):
         try:
-            places = nominatim.search(self.query)
+            places = nominatim.search(self.query, cancel=self._cancel)
+        except InterruptedError:
+            return
         except Exception as exc:  # noqa: BLE001 - сеть не должна ломать окно
             self.failed.emit(str(exc))
         else:
@@ -1595,4 +1613,12 @@ class ExtentDialog(QDialog):
         self._search_timer.stop()
         self._search_model.clear()
         self._places.clear()
+        # Поиск больше не нужен: без отмены он держал выход из QGIS до
+        # 25 секунд.
+        worker = self._search_worker
+        if worker is not None:
+            try:
+                worker.cancel()
+            except RuntimeError:
+                pass
         super().done(result)

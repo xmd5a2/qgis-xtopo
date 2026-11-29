@@ -181,6 +181,86 @@ def _hgt_size_ok(path):
     return size in (1201 * 1201 * 2, 3601 * 3601 * 2)
 
 
+def _raster_pixel(gdal, osr, dataset, lon, lat):
+    """Пиксель растра по координатам слоя (градусы)."""
+    try:
+        transform = dataset.GetGeoTransform()
+    except Exception:  # noqa: BLE001 - растр без геометрии
+        return None
+    if not transform:
+        return None
+    x, y = lon, lat
+    projection = dataset.GetProjection()
+    if projection:
+        try:
+            raster_srs = osr.SpatialReference()
+            raster_srs.ImportFromWkt(projection)
+            if not raster_srs.IsGeographic():
+                layer_srs = osr.SpatialReference()
+                layer_srs.ImportFromEPSG(4326)
+                change = osr.CoordinateTransformation(layer_srs, raster_srs)
+                x, y = change.TransformPoint(lon, lat)[:2]
+        except Exception:  # noqa: BLE001 - без СК считаем как есть
+            pass
+    try:
+        inverse = gdal.InvGeoTransform(transform)
+        column, row = gdal.ApplyGeoTransform(inverse, x, y)
+    except Exception:  # noqa: BLE001 - вырожденная геометрия
+        return None
+    return int(column), int(row)
+
+
+def _dem_missing_cells(path, required_tiles):
+    """Ячейки суши, для которых в собранном DEM нет данных.
+
+    Неполный рельеф нельзя класть в кэш: квадрат nodata остался бы
+    навсегда, и следующий запуск не попробовал бы скачать тайл.  Проверка
+    идёт по самому растру, поэтому работает для любого набора, а не
+    только для SRTM.
+    """
+    if not required_tiles:
+        return []
+    gdal, _, osr = _gdal()
+    try:
+        dataset = gdal.Open(str(path))
+    except Exception:  # noqa: BLE001 - битый файл
+        return []
+    if dataset is None:
+        return []
+    try:
+        band = dataset.GetRasterBand(1)
+        nodata = band.GetNoDataValue()
+        if nodata is None:
+            nodata = -32768
+        missing = []
+        for lat, lon in sorted(required_tiles):
+            found = False
+            for step in (0.5, 0.25, 0.75):
+                for shift in (0.5, 0.25, 0.75):
+                    point = _raster_pixel(
+                        gdal, osr, dataset, lon + shift, lat + step,
+                    )
+                    if point is None:
+                        continue
+                    column, row = point
+                    if (column < 0 or row < 0
+                            or column >= dataset.RasterXSize
+                            or row >= dataset.RasterYSize):
+                        continue
+                    value = band.ReadAsArray(column, row, 1, 1)[0][0]
+                    if value is None or value == nodata:
+                        continue
+                    found = True
+                    break
+                if found:
+                    break
+            if not found:
+                missing.append((lat, lon))
+        return missing
+    finally:
+        dataset = None
+
+
 def _valid_raster(path):
     """Открывается ли растровый файл и есть ли в нём данные.
 
@@ -384,8 +464,11 @@ def _cached_cog(cache_dir, source_key, bbox):
     if not cache_dir:
         return None
     folder = Path(cache_dir) / "cog" / source_key
+    # Версия расчёта входит в имя: смена окна, сетки или nodata делает
+    # прежний файл негодным, а сбрасывать кэш вручную неудобно.
     name = (
-        f"v1_{bbox.lon_min:.6f}_{bbox.lat_min:.6f}_"
+        f"v{terrain_cache.DEM_VERSION}_"
+        f"{bbox.lon_min:.6f}_{bbox.lat_min:.6f}_"
         f"{bbox.lon_max:.6f}_{bbox.lat_max:.6f}.tif"
     )
     return folder / name
@@ -976,8 +1059,15 @@ def _srtm_layer(cells, bounds, width, height, destination, cache_dir=None,
         None, destination, progress=progress, cancel=cancel,
         cache_dir=cache_dir, status=status, tiles=names,
     )
-    files = [str(Path(destination) / f"{tile}.hgt") for tile in names]
-    files = [item for item in files if Path(item).exists()]
+    # Тайл может лежать и в .tif (например, из ручного каталога): слой
+    # мозаики собирается из любого имеющегося файла тайла.
+    files = []
+    for tile in names:
+        for suffix in (".hgt", ".tif"):
+            candidate = Path(destination) / f"{tile}{suffix}"
+            if candidate.exists():
+                files.append(str(candidate))
+                break
     if not files:
         return None
     return _write_layer(
@@ -1050,6 +1140,19 @@ def _slow_source_targets(moved, left):
             f"{i18n.tr(dem_sources.source('srtm').short)}: {len(left)}"
         )
     return ", ".join(parts)
+
+
+def _dataset_priority(key):
+    """Приоритет набора в мозаике: чем больше, тем выше.
+
+    В AUTO_ORDER наборы перечислены от низшего приоритета к высшему, и
+    в финальном warp высший должен идти последним: тогда он перекрывает
+    остальные.
+    """
+    try:
+        return AUTO_ORDER.index(key)
+    except ValueError:
+        return len(AUTO_ORDER)
 
 
 def _replace_slow_source(key, cells, groups, coverage, order, pending):
@@ -1178,6 +1281,10 @@ def download_auto_dem(bbox, destination, progress=None, cancel=None,
             f"({width}×{height})"
         )
 
+    # Слои хранятся вместе с набором: в финальной мозаике порядок задаёт
+    # приоритет набора, а не порядок скачивания.  Набор, отданный
+    # другому из-за медлительности, иначе перекрыл бы более
+    # приоритетный.
     layers = []
     served = {}
     failed_cells = set()
@@ -1252,7 +1359,7 @@ def download_auto_dem(bbox, destination, progress=None, cancel=None,
         if not made:
             failed_cells |= cells
             continue
-        layers.extend(made)
+        layers.extend((key, path) for path in made)
         served.setdefault(key, set()).update(cells)
         if used is not None and key not in used:
             used.append(key)
@@ -1271,7 +1378,7 @@ def download_auto_dem(bbox, destination, progress=None, cancel=None,
             status=status, name=fill,
         )
         if layer:
-            layers.insert(0, layer)
+            layers.insert(0, ("srtm", layer))
             served.setdefault("srtm", set()).update(failed_cells)
             if used is not None and "srtm" not in used:
                 used.append("srtm")
@@ -1288,13 +1395,18 @@ def download_auto_dem(bbox, destination, progress=None, cancel=None,
     target = destination / "dem_auto.tif"
     if len(layers) == 1:
         # Один набор — слой уже лежит на нужной сетке, склеивать нечего.
-        shutil.move(str(layers[0]), str(target))
+        shutil.move(str(layers[0][1]), str(target))
         shutil.rmtree(layers_dir, ignore_errors=True)
         return target
     temporary = target.with_name(target.name + ".part")
     options = _layer_options(gdal, padded, width, height, cancel, status,
                              "мозаика")
-    result = gdal.Warp(str(temporary), [str(path) for path in layers],
+    ordered = [
+        path for _key, path in sorted(
+            layers, key=lambda item: _dataset_priority(item[0])
+        )
+    ]
+    result = gdal.Warp(str(temporary), [str(path) for path in ordered],
                        options=options)
     if result is None:
         temporary.unlink(missing_ok=True)
@@ -1585,27 +1697,137 @@ def _dem_vertical_scale(path):
         dataset = None
 
 
-def _generate_slope(config, merged, progress=None, cancel=None):
+def _relief_dem(gdal, osr, merged, config):
+    """DEM в равновеликой проекции — основа для уклона и отмывки.
+
+    В географической СК масштаб по долготе зависит от широты: на 60°
+    градус по долготе вдвое короче, чем на экваторе.  ``gdaldem`` берёт
+    один коэффициент на обе оси, и восточно-западный уклон выходил
+    вдвое положе, а отмывка — искажённой.  Равновеликая проекция даёт
+    одинаковый масштаб по осям.
+
+    None — если DEM и так в проекционной СК: там масштаб по осям
+    одинаковый, и пересчитывать нечего.
+    """
+    dataset = gdal.Open(str(merged))
+    if dataset is None:
+        return None
+    try:
+        projection = dataset.GetProjection()
+        transform = dataset.GetGeoTransform()
+        if not projection or not transform:
+            return None
+        srs = osr.SpatialReference()
+        srs.ImportFromWkt(projection)
+        if not srs.IsGeographic():
+            return None
+        width = dataset.RasterXSize
+        height = dataset.RasterYSize
+        res_x = abs(transform[1])
+        res_y = abs(transform[5])
+        center_lat = transform[3] + transform[5] * height / 2.0
+        x_res = max(
+            1.0,
+            res_x * GEOGRAPHIC_SCALE * math.cos(math.radians(center_lat)),
+        )
+        y_res = max(1.0, res_y * GEOGRAPHIC_SCALE)
+        target = config.temp_dir / "dem_projected.tif"
+        target.unlink(missing_ok=True)
+        options = gdal.WarpOptions(
+            format="GTiff",
+            dstSRS="EPSG:6933",
+            xRes=x_res,
+            yRes=y_res,
+            resampleAlg="bilinear",
+            outputType=gdal.GDT_Int16,
+            dstNodata=-32768,
+            creationOptions=_relief_creation_options(),
+        )
+        result = gdal.Warp(str(target), str(merged), options=options)
+        if result is None:
+            return None
+        result = None
+        return target
+    finally:
+        dataset = None
+
+
+def _warp_to_dem_grid(gdal, source, destination, merged, nodata=None,
+                      dtype=None):
+    """Вернуть результат расчёта на сетку исходного DEM."""
+    dataset = gdal.Open(str(merged))
+    if dataset is None:
+        return False
+    try:
+        projection = dataset.GetProjection()
+        transform = dataset.GetGeoTransform()
+        width = dataset.RasterXSize
+        height = dataset.RasterYSize
+    finally:
+        dataset = None
+    if not projection or not transform:
+        return False
+    bounds = (
+        transform[0],
+        transform[3] + transform[5] * height,
+        transform[0] + transform[1] * width,
+        transform[3],
+    )
+    extra = {}
+    if nodata is not None:
+        extra["dstNodata"] = nodata
+    if dtype is not None:
+        extra["outputType"] = dtype
+    options = gdal.WarpOptions(
+        format="GTiff",
+        dstSRS=projection,
+        outputBounds=bounds,
+        width=width,
+        height=height,
+        resampleAlg="bilinear",
+        creationOptions=_relief_creation_options(),
+        **extra,
+    )
+    result = gdal.Warp(str(destination), str(source), options=options)
+    return result is not None
+
+
+def _generate_slope(config, merged, progress=None, cancel=None,
+                    relief_dem=None):
     """Ветка уклона: считается по нативному DEM и пишется байтом."""
     gdal, _, _ = _gdal()
     if progress:
         progress("Generating slope")
     raw = config.temp_dir / "slope_raw.tif"
+    source = merged
+    scale = _dem_vertical_scale(merged)
+    projected = None
+    if relief_dem is not None and Path(relief_dem).exists():
+        # Равновеликая проекция: масштаб по осям одинаковый.
+        projected = config.temp_dir / "slope_projected.tif"
+        source = relief_dem
+        scale = 1.0
     options = gdal.DEMProcessingOptions(
         computeEdges=True,
         slopeFormat="degree",
-        scale=_dem_vertical_scale(merged),
+        scale=scale,
         creationOptions=_relief_creation_options(),
         callback=_warp_callback(cancel, None, "slope"),
     )
     result = gdal.DEMProcessing(
-        str(raw), str(merged), "slope", options=options
+        str(projected or raw), str(source), "slope", options=options
     )
     if result is None:
         if cancel is not None and cancel.is_set():
             raise InterruptedError("Relief preparation cancelled")
         raise RuntimeError("Failed to generate slope")
     result = None
+    if projected is not None:
+        # Результат возвращается на сетку исходного DEM: слои рельефа
+        # должны совпадать с DEM по пикселям.
+        if not _warp_to_dem_grid(gdal, projected, raw, merged, nodata=-9999):
+            raise RuntimeError("Failed to project slope back")
+        projected.unlink(missing_ok=True)
 
     # Отсечение пологих склонов и квантование до градуса: шкалы уклонов
     # дискретные с шагом 5° и 2°, поэтому байта достаточно, а файл
@@ -1625,7 +1847,7 @@ def _generate_slope(config, merged, progress=None, cancel=None):
 
 
 def _generate_hillshade(config, merged, dem_width, dem_height,
-                        progress=None, cancel=None):
+                        progress=None, cancel=None, relief_dem=None):
     """Ветка отмывки: оттенок считается по нативному DEM."""
     gdal, _, _ = _gdal()
     numpy = _numpy()
@@ -1635,12 +1857,19 @@ def _generate_hillshade(config, merged, dem_width, dem_height,
     # Как gdaldem hillshade по умолчанию: солнце 315°/45°, без вертикального
     # преувеличения. Многопроходная отмывка с altitude=70 и zFactor=2 давала
     # почти белое полотно, на котором рельеф не читался.
+    source = merged
+    scale = _dem_vertical_scale(merged)
+    projected = None
+    if relief_dem is not None and Path(relief_dem).exists():
+        projected = config.temp_dir / "hillshade_projected.tif"
+        source = relief_dem
+        scale = 1.0
     options = gdal.DEMProcessingOptions(
         computeEdges=True,
         azimuth=315,
         altitude=45,
         zFactor=1,
-        scale=_dem_vertical_scale(merged),
+        scale=scale,
         creationOptions=_relief_creation_options(),
         callback=_warp_callback(cancel, None, "hillshade"),
     )
@@ -1652,13 +1881,17 @@ def _generate_hillshade(config, merged, dem_width, dem_height,
     )
     hillshade.unlink(missing_ok=True)
     result = gdal.DEMProcessing(
-        str(hillshade), str(merged), "hillshade", options=options
+        str(projected or hillshade), str(source), "hillshade", options=options
     )
     if result is None:
         if cancel is not None and cancel.is_set():
             raise InterruptedError("Relief preparation cancelled")
         raise RuntimeError("Failed to generate hillshade")
     result = None
+    if projected is not None:
+        if not _warp_to_dem_grid(gdal, projected, hillshade, merged):
+            raise RuntimeError("Failed to project hillshade back")
+        projected.unlink(missing_ok=True)
 
     # 10 % подсветки: самые глубокие тени не проваливаются в чёрный.
     # Значения 0…255 помещаются в байт: растр вчетверо легче, а кэш
@@ -1705,6 +1938,12 @@ def generate_hillshade_slope(config, bbox, progress=None, cancel=None):
 
     from . import gdal_log
 
+    # Равновеликая копия DEM нужна обеим веткам: в географической СК
+    # масштаб по долготе зависит от широты, и уклон с отмывкой считались
+    # с одним коэффициентом на обе оси.
+    _gdal_module, _numpy_module, osr = _gdal()
+    relief_dem = _relief_dem(_gdal_module, osr, merged, config)
+
     def guarded(function):
         # GDAL хранит обработчик ошибок отдельно для каждого потока.
         def run():
@@ -1722,7 +1961,8 @@ def generate_hillshade_slope(config, bbox, progress=None, cancel=None):
             pool.submit(
                 guarded(
                     lambda: _generate_slope(
-                        config, merged, progress, cancel=cancel
+                        config, merged, progress, cancel=cancel,
+                        relief_dem=relief_dem,
                     )
                 )
             ),
@@ -1730,7 +1970,7 @@ def generate_hillshade_slope(config, bbox, progress=None, cancel=None):
                 guarded(
                     lambda: _generate_hillshade(
                         config, merged, dem_width, dem_height, progress,
-                        cancel=cancel,
+                        cancel=cancel, relief_dem=relief_dem,
                     )
                 )
             ),
@@ -1739,6 +1979,8 @@ def generate_hillshade_slope(config, bbox, progress=None, cancel=None):
         # блокирует и лишь поднимает исключение первой упавшей ветки.
         for future in futures:
             future.result()
+    if relief_dem is not None:
+        Path(relief_dem).unlink(missing_ok=True)
     return config.raster_dir / "hillshade_composite.tif"
 
 
@@ -1976,7 +2218,7 @@ def _subtract_water_parallel(layer, polygons, candidates,
 
 def _subtract_water_from_layer(layer, water_paths, target_srs,
                                touched_out=None, only_keys=None,
-                               key_field="SRC", max_workers=0):
+                               key_field="SRC", max_workers=0, cancel=None):
     """Режет контуры, заходящие на воду, по полигонам воды.
 
     Обход перевернут: контуры попадают в сетку по охватам, а для каждого
@@ -2058,13 +2300,17 @@ def _subtract_water_from_layer(layer, water_paths, target_srs,
         }
         return _subtract_water_parallel(
             layer, polygons, candidates, only_keys,
-            key_index, touched_out, id_index, None,
+            key_index, touched_out, id_index, cancel,
         )
 
     changed = 0
     for position, polygon in enumerate(polygons):
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("Relief preparation cancelled")
         polygon_envelope = polygon.GetEnvelope()
         for fid in list(index.find(polygon_envelope)):
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("Relief preparation cancelled")
             feature = layer.GetFeature(fid)
             if feature is None:
                 continue
@@ -2231,6 +2477,43 @@ def osm_land_tiles(source, bbox):
     return tiles
 
 
+def _reproject_vector(path, target_srs, config):
+    """Привести векторный слой к системе координат растра.
+
+    Ручной DEM может быть в проекционной СК (UTM, 3857).  Растеризация
+    слоя воды без пересчёта рисовала воду в чужих координатах: море
+    оставалось, а суша местами вырезалась.
+    """
+    from osgeo import gdal, ogr, osr
+
+    if target_srs is None:
+        return path
+    if isinstance(target_srs, str):
+        reference = osr.SpatialReference()
+        if reference.ImportFromWkt(target_srs) != 0:
+            return path
+        target_srs = reference
+    dataset = ogr.Open(str(path))
+    if dataset is None:
+        return path
+    layer = dataset.GetLayer(0)
+    layer_srs = layer.GetSpatialRef()
+    dataset = None
+    if layer_srs is None or layer_srs.IsSame(target_srs):
+        return path
+    target = Path(config.temp_dir) / (
+        f"water_{Path(path).stem}_{abs(hash(target_srs.ExportToWkt())) % 100000}.gpkg"
+    )
+    target.unlink(missing_ok=True)
+    result = gdal.VectorTranslate(
+        str(target), str(path), options=f"-t_srs {target_srs.ExportToWkt()}",
+    )
+    result = None
+    if not target.exists():
+        return path
+    return target
+
+
 def _rasterize_water_mask(config, raster, water_paths, cancel=None):
     """Растровая маска воды на сетке растра."""
     gdal, _, _ = _gdal()
@@ -2246,17 +2529,22 @@ def _rasterize_water_mask(config, raster, water_paths, cancel=None):
     )
     if mask is None:
         raise RuntimeError(f"Cannot create water mask: {path}")
+    temporary_files = []
     try:
         mask.SetGeoTransform(transform)
         mask.SetProjection(raster.GetProjection())
         band = mask.GetRasterBand(1)
         band.Fill(0)
         band.SetNoDataValue(0)
+        target_srs = raster.GetSpatialRef()
         for water in water_paths:
             if cancel is not None and cancel.is_set():
                 raise InterruptedError("Relief preparation cancelled")
+            source = _reproject_vector(water, target_srs, config)
+            if source != water:
+                temporary_files.append(source)
             gdal.Rasterize(
-                mask, str(water),
+                mask, str(source),
                 options=gdal.RasterizeOptions(
                     burnValues=[1],
                     allTouched=False,
@@ -2264,6 +2552,8 @@ def _rasterize_water_mask(config, raster, water_paths, cancel=None):
             )
     finally:
         mask = None
+        for path in temporary_files:
+            Path(path).unlink(missing_ok=True)
     return path
 
 
@@ -2796,6 +3086,7 @@ def generate_isolines(config, bbox, progress=None, cancel=None):
             config, shape_path, suffix, progress,
             touched_out=touched if not suffix else None,
             only_keys=touched if suffix else None,
+            cancel=cancel,
         )
         if destination is None:
             destination = result
@@ -3672,7 +3963,7 @@ def _copy_replacing(source, destination):
 
 
 def _finish_isoline_set(config, shape_path, suffix, progress,
-                        touched_out=None, only_keys=None):
+                        touched_out=None, only_keys=None, cancel=None):
     """Вода, SQLite и ледники для одного набора контуров."""
     gdal, ogr, osr = _gdal()
     dataset = ogr.Open(str(shape_path), 1)
@@ -3683,7 +3974,7 @@ def _finish_isoline_set(config, shape_path, suffix, progress,
     # изолинии обрывались, не доходя до воды.
     changed = _subtract_water_from_layer(
         layer, _water_mask_paths(config), spatial_ref,
-        touched_out=touched_out, only_keys=only_keys,
+        touched_out=touched_out, only_keys=only_keys, cancel=cancel,
     )
     if progress and changed:
         progress(f"Contour lines cut by water: {changed}")
@@ -3841,9 +4132,14 @@ class _PolygonIndex:
         return result
 
 
-def _glacier_polygons(config):
-    """Полигоны ледников со слоя glacier.sqlite."""
-    from osgeo import ogr
+def _glacier_polygons(config, target_srs=None):
+    """Полигоны ледников со слоя glacier.sqlite.
+
+    ``target_srs`` — система координат, в которой считаются изолинии.
+    Ручной DEM может быть в проекционной СК, и без пересчёта полигоны
+    ледников сравнивались с контурами в других координатах.
+    """
+    from osgeo import ogr, osr
 
     glacier = _glacier_path(config)
     if not glacier.exists():
@@ -3852,12 +4148,20 @@ def _glacier_polygons(config):
     if dataset is None:
         return []
     layer = dataset.GetLayer(0)
+    transform = None
+    if target_srs is not None:
+        layer_srs = layer.GetSpatialRef()
+        if layer_srs is not None and not layer_srs.IsSame(target_srs):
+            transform = osr.CoordinateTransformation(layer_srs, target_srs)
     polygons = []
     for feature in layer:
         geometry = feature.GetGeometryRef()
         if geometry is None or geometry.IsEmpty():
             continue
-        polygons.append((geometry.Clone(), geometry.GetEnvelope()))
+        geometry = geometry.Clone()
+        if transform is not None:
+            geometry.Transform(transform)
+        polygons.append((geometry, geometry.GetEnvelope()))
     dataset = None
     return polygons
 
@@ -3877,11 +4181,16 @@ def _split_isolines_by_glaciers(config, shape_path, progress=None,
     """
     from osgeo import ogr
 
-    polygons = _glacier_polygons(config)
-    if not polygons:
+    if not _glacier_polygons(config):
         return None
-    source = ogr.Open(str(shape_path))
+    try:
+        source = ogr.Open(str(shape_path))
+    except Exception:  # noqa: BLE001 - файла изолиний может не быть
+        source = None
     if source is None:
+        return None
+    polygons = _glacier_polygons(config, source.GetLayer(0).GetSpatialRef())
+    if not polygons:
         return None
     polygon_index = _PolygonIndex(polygons)
     glacier_destination = (
@@ -4226,7 +4535,19 @@ def prepare_terrain_raster(config, bbox, progress=None, cancel=None,
                     "проект будет собран без рельефа"
                 )
             return None
-        if not missing_tiles and terrain_cache.store_dem(config, dem_key):
+        # Неполный рельеф в кэш не кладём: пропуск в DEM остался бы
+        # навсегда.  Проверка идёт по собранному растру, поэтому работает
+        # для любого набора, а не только для SRTM.
+        missing_cells = _dem_missing_cells(
+            config.raster_dir / "merged_dem.tif", required_tiles,
+        )
+        if missing_cells and progress:
+            progress(
+                f"WARNING: в рельефе нет данных для {len(missing_cells)} "
+                "тайлов суши; кэш не сохраняется"
+            )
+        if (not missing_tiles and not missing_cells
+                and terrain_cache.store_dem(config, dem_key)):
             terrain_cache.store_dem_hint(
                 config, hint, dem_key, used=used,
                 fallback=config.terrain_fallback,

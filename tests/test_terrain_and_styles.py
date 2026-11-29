@@ -29,7 +29,6 @@ class SlopeResolutionTest(unittest.TestCase):
             config.raster_dir = root
             config.temp_dir = root / "tmp"
             config.temp_dir.mkdir()
-            config.terrain_resample_method = "cubicspline"
 
             dem_path = root / "merged_dem.tif"
             driver = gdal.GetDriverByName("GTiff")
@@ -99,7 +98,6 @@ class WaterCutIsolinesTest(unittest.TestCase):
                 generate_terrain_isolines=True,
                 isolines_step=10,
                 smooth_isolines=False,
-                terrain_resample_method="bilinear",
             )
             config.ensure_directories()
 
@@ -187,7 +185,6 @@ class NativeTerrainResolutionTest(unittest.TestCase):
             config.raster_dir = root
             config.temp_dir = root / "tmp"
             config.temp_dir.mkdir()
-            config.terrain_resample_method = "cubicspline"
 
             dem_path = root / "merged_dem.tif"
             driver = gdal.GetDriverByName("GTiff")
@@ -235,7 +232,6 @@ class NativeTerrainResolutionTest(unittest.TestCase):
             config.raster_dir = root
             config.temp_dir = root / "tmp"
             config.temp_dir.mkdir()
-            config.terrain_resample_method = "cubicspline"
 
             dem_path = root / "merged_dem.tif"
             dataset = gdal.GetDriverByName("GTiff").Create(
@@ -327,7 +323,6 @@ class HillshadeStyleTest(unittest.TestCase):
             config.raster_dir = root
             config.temp_dir = root / "tmp"
             config.temp_dir.mkdir()
-            config.terrain_resample_method = "cubicspline"
 
             dem_path = root / "merged_dem.tif"
             driver = gdal.GetDriverByName("GTiff")
@@ -481,7 +476,6 @@ class DiskSpaceGuardTest(unittest.TestCase):
             config.raster_dir = root
             config.temp_dir = root / "tmp"
             config.temp_dir.mkdir()
-            config.terrain_resample_method = "cubicspline"
 
             dem_path = root / "merged_dem.tif"
             dataset = gdal.GetDriverByName("GTiff").Create(

@@ -475,9 +475,109 @@ def _template_layer_objects(layer_name):
     return None
 
 
+def _color_to_text(color):
+    """Цвет строкой ``#rrggbb`` или ``#rrggbbaa``."""
+    if color is None or not color.isValid():
+        return ""
+    return color.name(QColor.HexArgb) if color.alpha() < 255 else (
+        color.name()
+    )
+
+
+def _color_from_text(value):
+    """Цвет из строки ``#rrggbb`` или ``#rrggbbaa``."""
+    if not value:
+        return None
+    color = QColor(value)
+    return color if color.isValid() else None
+
+
+def _template_styles_cache_path():
+    """Файл кэша стилей изогипс из шаблона."""
+    from qgis.PyQt.QtCore import QStandardPaths
+
+    base = QStandardPaths.writableLocation(QStandardPaths.CacheLocation)
+    return Path(base) / "qgis-xtopo" / "template_isoline_styles.json"
+
+
+def _template_signature():
+    """Отпечаток шаблона: по нему кэш стилей сбрасывается."""
+    try:
+        path = template_path()
+        stat = path.stat()
+    except OSError:
+        return ""
+    return f"{stat.st_mtime_ns}:{stat.st_size}"
+
+
+def _read_template_styles_cache():
+    """Стили из кэша: (сигнатура шаблона, {слой: стили})."""
+    import json
+
+    path = _template_styles_cache_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "", {}
+    signature = str(data.get("template") or "")
+    layers = data.get("layers") or {}
+    styles = {}
+    for name, item in layers.items():
+        try:
+            colors = [_color_from_text(value) for value in item["colors"]]
+            labels = [
+                (_color_from_text(pair[0]), bool(pair[1]))
+                for pair in item["labels"]
+            ]
+        except (KeyError, TypeError, ValueError):
+            continue
+        styles[name] = (colors, labels)
+    return signature, styles
+
+
+def _write_template_styles_cache(layers):
+    """Сохранить стили изогипс: разбор шаблона занимает секунды."""
+    import json
+
+    path = _template_styles_cache_path()
+    payload = {
+        "template": _template_signature(),
+        "layers": {
+            name: {
+                "colors": [_color_to_text(color) for color in colors],
+                "labels": [
+                    [_color_to_text(color), bool(halo)]
+                    for color, halo in labels
+                ],
+            }
+            for name, (colors, labels) in layers.items()
+        },
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".part")
+        temporary.write_text(
+            json.dumps(payload, ensure_ascii=False), encoding="utf-8",
+        )
+        temporary.replace(path)
+    except OSError:
+        pass
+
+
 def template_isoline_styles(layer_name):
-    """Исходные цвета линий и подписей изогипс из automap.qgz."""
+    """Исходные цвета линий и подписей изогипс из automap.qgz.
+
+    Шаблон — это десятки мегабайт XML, и его разбор в GUI-потоке
+    подвешивал QGIS на несколько секунд при открытии проекта с
+    изолиниями.  Разобранные стили кладутся в кэш на диске: повторное
+    открытие проекта берёт их оттуда.
+    """
     if layer_name in _TEMPLATE_ISOLINE_STYLES:
+        return _TEMPLATE_ISOLINE_STYLES[layer_name]
+    signature = _template_signature()
+    cached_signature, cached = _read_template_styles_cache()
+    if cached_signature == signature and layer_name in cached:
+        _TEMPLATE_ISOLINE_STYLES.update(cached)
         return _TEMPLATE_ISOLINE_STYLES[layer_name]
     objects = _template_layer_objects(layer_name)
     if objects is None:
@@ -488,6 +588,27 @@ def template_isoline_styles(layer_name):
         _labeling_styles(labeling),
     )
     _TEMPLATE_ISOLINE_STYLES[layer_name] = styles
+    if not cached:
+        # Кэш собирается целиком: шаблон разбирается один раз, а не по
+        # одному слою.
+        collected = dict(_TEMPLATE_ISOLINE_STYLES)
+        for name in (
+            "[TERRAIN] isolines regular",
+            "[TERRAIN] isolines regular overview",
+            "[TERRAIN] isolines glacier",
+            "[TERRAIN] isolines glacier overview",
+        ):
+            if name in collected:
+                continue
+            objects = _template_layer_objects(name)
+            if objects is None:
+                continue
+            renderer, labeling = objects
+            collected[name] = (
+                _renderer_symbol_colors(renderer),
+                _labeling_styles(labeling),
+            )
+        _write_template_styles_cache(collected)
     return styles
 
 
@@ -1267,7 +1388,62 @@ class ProjectPanel(QWidget):
             lambda: self._export("pdf")
         )
         self.print_button.clicked.connect(lambda: self._print_atlas())
+        self._restore_export_settings()
+        self.page_format.currentIndexChanged.connect(self._save_export_settings)
+        self.page_orientation.currentIndexChanged.connect(
+            self._save_export_settings
+        )
+        self.export_dpi.currentIndexChanged.connect(self._save_export_settings)
+        self.export_grid.toggled.connect(self._save_export_settings)
         self._update_sheet_controls()
+
+    def _export_settings(self):
+        """Настройки экспорта: общие для всех проектов."""
+        from qgis.PyQt.QtCore import QSettings
+
+        from ..core import i18n
+
+        return QSettings(*i18n.SETTINGS_GROUP)
+
+    def _restore_export_settings(self):
+        """Вернуть формат листа, ориентацию, разрешение и сетку.
+
+        Без этого после перезапуска экспорт снова шёл в A4, альбомной
+        ориентации и 300 dpi, а координатная сетка выключалась.
+        """
+        settings = self._export_settings()
+        format_index = self.page_format.findData(
+            settings.value("export/page_format", "A4")
+        )
+        if format_index >= 0:
+            self.page_format.setCurrentIndex(format_index)
+        orientation_index = self.page_orientation.findData(
+            settings.value("export/orientation", "landscape")
+        )
+        if orientation_index >= 0:
+            self.page_orientation.setCurrentIndex(orientation_index)
+        try:
+            dpi = int(settings.value("export/dpi", 300))
+        except (TypeError, ValueError):
+            dpi = 300
+        dpi_index = self.export_dpi.findData(dpi)
+        if dpi_index >= 0:
+            self.export_dpi.setCurrentIndex(dpi_index)
+        self.export_grid.setChecked(
+            str(settings.value("export/grid", "false")).lower() == "true"
+        )
+
+    def _save_export_settings(self, *_args):
+        """Запомнить параметры экспорта."""
+        settings = self._export_settings()
+        settings.setValue("export/page_format", self.page_format.currentData())
+        settings.setValue(
+            "export/orientation", self.page_orientation.currentData()
+        )
+        settings.setValue("export/dpi", self.export_dpi.currentData())
+        settings.setValue(
+            "export/grid", str(self.export_grid.isChecked()).lower()
+        )
 
     def _update_sheet_controls(self):
         count = len(self._sheets)
@@ -2197,6 +2373,7 @@ class ProjectPanel(QWidget):
         finally:
             context.setDpi(previous_dpi)
             progress.close()
+            progress.deleteLater()
 
     def _export(self, extension, parent=None):
         atlas_export = bool(self._sheets)
@@ -2220,6 +2397,9 @@ class ProjectPanel(QWidget):
             )
         accepted = _enum(QDialog, "DialogCode", "Accepted")
         if dialog.exec() != accepted:
+            # Диалог остаётся скрытым ребёнком панели: без deleteLater
+            # он копится и держит модели файловой системы.
+            dialog.deleteLater()
             return
         files = dialog.selectedFiles()
         if not files or not files[0]:
@@ -2298,6 +2478,7 @@ class ProjectPanel(QWidget):
         box.setDefaultButton(lower)
         if hasattr(box, "exec"):
             box.exec()
+            box.deleteLater()
         else:
             box.exec_()
         clicked = box.clickedButton()
@@ -2345,13 +2526,29 @@ class ProjectPanel(QWidget):
         QApplication.setOverrideCursor(
             _enum(Qt, "CursorShape", "WaitCursor")
         )
+        # Диалог нужен, чтобы окно перерисовывалось: экспорт большого
+        # атласа идёт в GUI-потоке, и без него QGIS выглядит зависшим.
+        progress = QProgressDialog(
+            i18n.trf("Экспорт {}…", extension.upper()),
+            i18n.tr("Отмена"),
+            0,
+            0,
+            parent or self,
+        )
+        progress.setWindowTitle("QGIS-xtopo")
+        progress.setWindowModality(
+            _enum(Qt, "WindowModality", "WindowModal")
+        )
+        progress.setMinimumDuration(0)
+        progress.setValue(0)
         try:
+            QApplication.processEvents()
             if extension == "png":
                 settings = QgsLayoutExporter.ImageExportSettings()
                 settings.dpi = dpi
                 exporter = QgsLayoutExporter(layout)
                 result, error = self._export_png(
-                    exporter, layout, atlas, path, settings
+                    exporter, layout, atlas, path, settings, progress
                 )
             else:
                 settings = QgsLayoutExporter.PdfExportSettings()
@@ -2371,6 +2568,8 @@ class ProjectPanel(QWidget):
             )
             return
         finally:
+            progress.close()
+            progress.deleteLater()
             if progress_connected:
                 try:
                     atlas.featureChanged.disconnect(self._atlas_export_feature)
@@ -2385,7 +2584,8 @@ class ProjectPanel(QWidget):
             elapsed=time.monotonic() - started, parent=parent,
         )
 
-    def _export_png(self, exporter, layout, atlas, path, settings):
+    def _export_png(self, exporter, layout, atlas, path, settings,
+                    progress=None):
         """Экспорт PNG без геопривязки QGIS.
 
         ``QgsLayoutExporter.exportToImage`` после сохранения пытается
@@ -2403,15 +2603,18 @@ class ProjectPanel(QWidget):
         try:
             if atlas.enabled():
                 return self._export_png_atlas(
-                    exporter, layout, atlas, path, settings
+                    exporter, layout, atlas, path, settings, progress
                 )
-            return self._export_png_pages(exporter, layout, path, settings)
+            return self._export_png_pages(
+                exporter, layout, path, settings, progress
+            )
         finally:
             context.setDpi(previous[0])
             context.setFlags(previous[1])
             context.setPredefinedScales(previous[2])
 
-    def _export_png_atlas(self, exporter, layout, atlas, path, settings):
+    def _export_png_atlas(self, exporter, layout, atlas, path, settings,
+                          progress=None):
         success = _enum(QgsLayoutExporter, "ExportResult", "Success")
         base = str(Path(path).with_suffix(""))
         if not atlas.beginRender():
@@ -2421,9 +2624,19 @@ class ProjectPanel(QWidget):
             )
         try:
             while atlas.next():
+                if progress is not None:
+                    if progress.wasCanceled():
+                        return (
+                            _enum(
+                                QgsLayoutExporter, "ExportResult",
+                                "Canceled",
+                            ),
+                            i18n.tr("Экспорт отменён"),
+                        )
+                    QApplication.processEvents()
                 result, error = self._export_png_pages(
                     exporter, layout,
-                    atlas.filePath(base, "png"), settings,
+                    atlas.filePath(base, "png"), settings, progress,
                 )
                 if result != success:
                     return result, error
@@ -2431,7 +2644,8 @@ class ProjectPanel(QWidget):
             atlas.endRender()
         return success, ""
 
-    def _export_png_pages(self, exporter, layout, path, settings):
+    def _export_png_pages(self, exporter, layout, path, settings,
+                          progress=None):
         success = _enum(QgsLayoutExporter, "ExportResult", "Success")
         pages = list(settings.pages)
         if not pages:
@@ -2439,6 +2653,17 @@ class ProjectPanel(QWidget):
         for page in pages:
             if not layout.pageCollection().shouldExportPage(page):
                 continue
+            if progress is not None:
+                # Страницы рендерятся по одной, поэтому отмену видно
+                # сразу, а не после всего экспорта.
+                if progress.wasCanceled():
+                    return (
+                        _enum(
+                            QgsLayoutExporter, "ExportResult", "Canceled",
+                        ),
+                        i18n.tr("Экспорт отменён"),
+                    )
+                QApplication.processEvents()
             image = exporter.renderPageToImage(
                 page, settings.imageSize, settings.dpi
             )
@@ -2549,7 +2774,9 @@ class ProjectPanel(QWidget):
             printer = QPrinter(mode)
             dialog = QPrintDialog(printer, parent or self)
             if dialog.exec() != _enum(QDialog, "DialogCode", "Accepted"):
+                dialog.deleteLater()
                 return
+            dialog.deleteLater()
             settings = QgsLayoutExporter.PrintExportSettings()
             settings.dpi = dpi
             exporter = QgsLayoutExporter(layout)
@@ -2606,6 +2833,7 @@ class ProjectPanel(QWidget):
         box.setIcon(_enum(QMessageBox, "Icon", "Critical"))
         box.setWindowTitle("QGIS-xtopo")
         box.setText(message)
+        box.deleteLater()
         return box
 
     def _notify(self, message):

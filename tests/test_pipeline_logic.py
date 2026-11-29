@@ -4627,61 +4627,41 @@ class GeofabrikMergedFallbackTest(unittest.TestCase):
 
 
 class FlowAccumulationTest(unittest.TestCase):
-    """Новый векторный расчёт водосбора повторяет прежний поячеечный."""
+    """Водосбор считается по D8: сток не отдаёт воду соседям."""
 
-    @staticmethod
-    def _reference(surface, lat):
-        import math
+    def test_pit_does_not_flow_to_north_west(self):
+        """Яма — сток: вода из неё никуда не уходит.
 
+        Раньше направление по умолчанию было северо-западным, и яма
+        отдавала воду соседу: водоразделы и ручьи считались неверно.
+        """
         import numpy as np
 
         from qgis_xtopo.core import peak_placement
 
-        rows, columns = surface.shape
-        metres_lat = 111320.0 / 3600.0
-        metres_lon = 111320.0 * math.cos(math.radians(lat)) / 3600.0
-        steepest = np.zeros(surface.shape, dtype=np.int8)
-        slope = np.zeros(surface.shape)
-        for index, (dy, dx) in enumerate(peak_placement.FLOW_NEIGHBOURS):
-            distance = math.hypot(dy * metres_lat, dx * metres_lon)
-            neighbour = np.full(surface.shape, np.nan)
-            source_rows = slice(max(0, dy), rows + min(0, dy))
-            source_columns = slice(max(0, dx), columns + min(0, dx))
-            target_rows = slice(max(0, -dy), rows + min(0, -dy))
-            target_columns = slice(max(0, -dx), columns + min(0, -dx))
-            neighbour[target_rows, target_columns] = surface[
-                source_rows, source_columns
-            ]
-            drop = np.nan_to_num((surface - neighbour) / distance, nan=-1e9)
-            better = drop > slope
-            slope = np.where(better, drop, slope)
-            steepest = np.where(better, index, steepest)
-        area = np.ones(surface.shape, dtype=np.float64)
-        order = np.argsort(surface, axis=None)[::-1]
-        flat_steepest = steepest.ravel()
-        flat_area = area.ravel()
-        for cell in order:
-            dy, dx = peak_placement.FLOW_NEIGHBOURS[
-                int(flat_steepest[cell])]
-            row, column = divmod(int(cell), columns)
-            target_row = row + dy
-            target_column = column + dx
-            if 0 <= target_row < rows and 0 <= target_column < columns:
-                flat_area[target_row * columns + target_column] += (
-                    flat_area[cell]
-                )
-        return area
+        surface = np.full((5, 5), 100.0)
+        surface[2, 2] = 90.0  # яма в центре
+        area = peak_placement.flow_accumulation(surface, 43.0)
+        # Яма — сток: в неё стекают восемь соседей, но из неё вода
+        # никуда не уходит.
+        self.assertEqual(area[2, 2], 9.0)
+        # Северо-западный сосед не получил воду из ямы.
+        self.assertEqual(area[1, 1], 1.0)
 
-    def test_matches_previous_algorithm(self):
+    def test_slope_collects_water(self):
+        """Склон собирает воду с верхних ячеек."""
         import numpy as np
 
         from qgis_xtopo.core import peak_placement
 
-        generator = np.random.default_rng(7)
-        surface = generator.uniform(100, 300, size=(41, 55))
-        expected = self._reference(surface, 43.0)
-        actual = peak_placement.flow_accumulation(surface, 43.0)
-        self.assertTrue(np.allclose(actual, expected))
+        surface = np.array([
+            [100.0, 100.0, 100.0],
+            [100.0, 90.0, 80.0],
+            [100.0, 80.0, 70.0],
+        ])
+        area = peak_placement.flow_accumulation(surface, 43.0)
+        self.assertGreater(area[2, 2], 1.0)
+        self.assertGreater(area[1, 2], 1.0)
 
 
 class IconAngleTest(unittest.TestCase):
@@ -5842,11 +5822,11 @@ class HighwayIntegrityTest(unittest.TestCase):
                 (2, "track", "gravel", "", ""),
                 (3, "residential", "paved", "good", ""),
             ])
-            self.assertEqual(highway_integrity.store(directory, "track"), 3)
+            self.assertEqual(highway_integrity.store(directory, "track")[0], 3)
             self.assertEqual(
                 self._values(directory, "track"), {1: 33, 2: 4, 3: 0})
             # Повторный запуск не ошибка и не меняет значения.
-            self.assertEqual(highway_integrity.store(directory, "track"), 0)
+            self.assertEqual(highway_integrity.store(directory, "track")[0], 0)
             self.assertEqual(
                 self._values(directory, "track"), {1: 33, 2: 4, 3: 0})
 
@@ -5857,7 +5837,7 @@ class HighwayIntegrityTest(unittest.TestCase):
                     (1, "primary", "", "", ""),
                 ])
             self.assertEqual(
-                highway_integrity.store(directory, "highway_main"), 3)
+                highway_integrity.store(directory, "highway_main")[0], 3)
 
     def test_recipes_store_field_after_saving(self):
         for name in highway_integrity.INTEGRITY_LAYERS:
@@ -5932,7 +5912,7 @@ class OnewayTest(unittest.TestCase):
                 (4, "residential", "no", ""),
                 (5, "service", "reversible", ""),
             ])
-            self.assertEqual(oneway.store(directory, "highway_main"), 5)
+            self.assertEqual(oneway.store(directory, "highway_main")[0], 5)
             self.assertEqual(self._values(directory, "highway_main"), {
                 1: "yes",
                 2: "-1",
@@ -5941,7 +5921,7 @@ class OnewayTest(unittest.TestCase):
                 5: "",
             })
             # Повторный запуск ничего не меняет.
-            self.assertEqual(oneway.store(directory, "highway_main"), 5)
+            self.assertEqual(oneway.store(directory, "highway_main")[0], 5)
             self.assertEqual(self._values(directory, "highway_main"), {
                 1: "yes",
                 2: "-1",
@@ -5957,7 +5937,7 @@ class OnewayTest(unittest.TestCase):
                     (1, "primary", "yes", ""),
                 ])
             self.assertEqual(
-                oneway.store(directory, "highway_main"), 3)
+                oneway.store(directory, "highway_main")[0], 3)
 
     def test_recipes_store_oneway_after_saving(self):
         for name in oneway.ONEWAY_LAYERS:
@@ -6242,6 +6222,9 @@ class RoadPackingTest(unittest.TestCase):
             )
             dataset = None
 
+            # У трека интегритет входит в ключ упаковки: в стиле трека
+            # 67 фильтров по highway_integrity, и без него группа получала
+            # символ одного случайного представителя.
             self._source(directory, [
                 {
                     "highway": "track", "highway_integrity": 10,
@@ -6254,12 +6237,9 @@ class RoadPackingTest(unittest.TestCase):
                     "coords": [(0, 1.01), (1, 1.01)],
                 },
             ], name="track")
-            self.assertEqual(road_packing.pack(directory, "track"), 1)
+            self.assertEqual(road_packing.pack(directory, "track"), 2)
             dataset, _layer, features = self._features(directory, "track")
-            self.assertEqual(len(features), 1)
-            self.assertEqual(
-                features[0].GetGeometryRef().GetGeometryCount(), 2
-            )
+            self.assertEqual(len(features), 2)
             dataset = None
 
     def test_road_keys_include_winter_and_ice_flags(self):

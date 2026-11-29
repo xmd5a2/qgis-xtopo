@@ -27,6 +27,27 @@ class PipelineIntegrationTest(unittest.TestCase):
 
         cls.app = qgis_app()
 
+    def setUp(self):
+        # Настройки экспорта общие для панелей: тест, поменявший формат
+        # листа, не должен влиять на следующий.
+        self._clear_export_settings()
+
+    def tearDown(self):
+        self._clear_export_settings()
+
+    @staticmethod
+    def _clear_export_settings():
+        from qgis.PyQt.QtCore import QSettings
+
+        from qgis_xtopo.core import i18n
+
+        settings = QSettings(*i18n.SETTINGS_GROUP)
+        for key in (
+            "export/page_format", "export/orientation", "export/dpi",
+            "export/grid",
+        ):
+            settings.remove(key)
+
     @classmethod
     def tearDownClass(cls):
         from qgis.core import QgsProject
@@ -2651,20 +2672,30 @@ class PipelineIntegrationTest(unittest.TestCase):
         layer = QgsVectorLayer("Point?crs=EPSG:4326", "BBOX", "memory")
         project.addMapLayer(layer)
         dock = XtopoDockWidget(None)
-        dock._own_marker = True
-        dock._refresh_project_state()
-        try:
-            self.assertTrue(dock._own_project_open)
-            self.assertTrue(dock.close_button.isEnabled())
-            self.assertFalse(dock.open_button.isEnabled())
-            dock._close_project()
-            self.assertEqual(len(project.mapLayers()), 0)
+        with tempfile.TemporaryDirectory() as directory:
+            # Свой каталог с готовым файлом проекта: проверка существования
+            # идёт по таймеру, и результат не должен зависеть от чужих
+            # файлов на диске.
+            dock.projects_dir.setText(directory)
+            dock.project_name.setText("demo")
+            path = Path(directory) / "demo" / "demo.qgz"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("")
+            dock._refresh_project_exists()
+            dock._own_marker = True
             dock._refresh_project_state()
-            self.assertFalse(dock.close_button.isEnabled())
-            self.assertTrue(dock.open_button.isEnabled())
-        finally:
-            project.clear()
-            dock.deleteLater()
+            try:
+                self.assertTrue(dock._own_project_open)
+                self.assertTrue(dock.close_button.isEnabled())
+                self.assertFalse(dock.open_button.isEnabled())
+                dock._close_project()
+                self.assertEqual(len(project.mapLayers()), 0)
+                dock._refresh_project_state()
+                self.assertFalse(dock.close_button.isEnabled())
+                self.assertTrue(dock.open_button.isEnabled())
+            finally:
+                project.clear()
+                dock.deleteLater()
 
     def test_close_project_stops_canvas_rendering(self):
         """Очистка проекта идёт только после остановки рендера карты."""

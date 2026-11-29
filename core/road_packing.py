@@ -11,8 +11,10 @@
 ``track.sqlite`` и ``railway_all.sqlite``.  Разбиения ``highway_main``
 по ``layer``, мосты, туннели, ``railway_disused`` и
 ``railway_all_exploded`` остаются отдельными слоями и не пакуются.  У
-``path``/``track`` из ключа исключены ``highway_integrity`` и
-``oneway``: стрелок там нет, а интегритет слишком дробит группы.  У
+``path`` из ключа исключены ``highway_integrity`` и ``oneway``: стрелок
+там нет, а интегритет слишком дробит группы.  У ``track`` интегритет в
+ключе: в стиле трека 67 фильтров по ``highway_integrity``, и без него
+группа получала символ одного случайного представителя.  У
 ``railway_all`` в ключе только тип, ``service`` и ``usage``; имя и
 ``ref`` не входят, поэтому все линии пакуются по тайлам.
 
@@ -69,8 +71,8 @@ KEY_FIELDS = {
         "layer",
     ),
     "track": (
-        "highway", "service", "embankment", "winter_road", "ice_road",
-        "layer",
+        "highway", "highway_integrity", "service", "embankment",
+        "winter_road", "ice_road", "layer",
     ),
     "railway_all": ("railway", "service", "usage"),
     "stream": ("waterway", "dry_rank"),

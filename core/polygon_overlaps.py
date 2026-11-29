@@ -104,7 +104,8 @@ def _prepared_intersects(prepared, geometry):
         return True
 
 
-def _intersection_areas(geometry, candidates, cancel=None, workers=None):
+def _intersection_areas(geometry, candidates, cancel=None, workers=None,
+                        srs=None):
     """Площади пересечения кандидатов с геометрией, параллельно.
 
     Возвращает список в порядке кандидатов.  ``geometry`` не меняется,
@@ -144,7 +145,7 @@ def _intersection_areas(geometry, candidates, cancel=None, workers=None):
             intersection = _intersection(upper, candidate)
             areas.append(
                 0.0 if intersection is None or intersection.IsEmpty()
-                else _area_m2(intersection)
+                else _area_m2(intersection, srs)
             )
         return areas
 
@@ -412,6 +413,7 @@ def _cut_layer(upper_path, lowers, cancel, intersection_workers=None):
                     areas = _intersection_areas(
                         geometry, candidates, cancel,
                         workers=intersection_workers,
+                        srs=lower_layer.GetSpatialRef(),
                     )
                 for position, lower_geometry in enumerate(candidates):
                     if areas is not None and areas[position] < lower_min_area:
@@ -419,7 +421,9 @@ def _cut_layer(upper_path, lowers, cancel, intersection_workers=None):
                     intersection = _intersection(geometry, lower_geometry)
                     if intersection is None or intersection.IsEmpty():
                         continue
-                    if _area_m2(intersection) < lower_min_area:
+                    if _area_m2(
+                        intersection, lower_layer.GetSpatialRef()
+                    ) < lower_min_area:
                         continue
                     cut = _difference(geometry, lower_geometry)
                     if cut is None or cut.IsEmpty():
@@ -514,11 +518,25 @@ def _write_feature(output_layer, feature, geometry):
         raise RuntimeError(f"не удалось записать объект {feature.GetFID()}")
 
 
-def _area_m2(geometry):
-    """Площадь геометрии в квадратных метрах в EPSG:4326."""
+def _area_m2(geometry, srs=None):
+    """Площадь геометрии в квадратных метрах.
+
+    Для географической СК площадь считается приближённо — с учётом
+    широты.  Для проекционной СК берётся площадь в единицах СК и
+    переводится в метры: раньше предполагалось, что координаты всегда
+    в градусах, и для слоя в EPSG:3857 порог в 100 м² превращался в
+    почти нулевой.
+    """
     surface = _polygonal_parts(geometry)
     if surface is None:
         return 0.0
+    if srs is not None and not srs.IsGeographic():
+        try:
+            units = float(srs.GetLinearUnits() or 0.0)
+        except Exception:  # noqa: BLE001 - СК без единиц
+            units = 0.0
+        if units > 0:
+            return surface.Area() * units * units
     centroid = surface.Centroid()
     if centroid is None or centroid.IsEmpty():
         return 0.0

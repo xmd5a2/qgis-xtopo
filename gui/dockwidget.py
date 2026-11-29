@@ -837,9 +837,9 @@ class XtopoDockWidget(QDockWidget):
         self.setObjectName("QgisXtopoDockWidget")
         self._build_ui()
         self._restore_settings()
-        # Первая проверка файла проекта — сразу: дальше она откладывается
-        # до паузы в наборе имени.
-        self._refresh_project_exists()
+        # Первая проверка файла проекта — тоже с паузой: она ходит на
+        # диск, и на сетевом каталоге панель открывалась бы «мёртвой».
+        self._exists_timer.start()
         self._connect_project_signals()
         self._refresh_project_state()
         self.retranslate()
@@ -1557,6 +1557,21 @@ class XtopoDockWidget(QDockWidget):
             # перевести, а имя файла нужно для чтения запроса как есть.
             item.setData(_user_role(), name)
             self.queries.addItem(item)
+
+    def _restore_queries(self, names):
+        """Отметить сохранённый набор слоёв.
+
+        Пустой список означает «настройки ещё не сохранялись»: тогда
+        остаётся то, что отмечено по умолчанию.
+        """
+        if not names:
+            return
+        wanted = set(names)
+        checked, unchecked = _checked_state()
+        for index in range(self.queries.count()):
+            item = self.queries.item(index)
+            name = str(item.data(_user_role()) or item.text())
+            item.setCheckState(checked if name in wanted else unchecked)
 
     def _set_queries(self, value):
         checked, unchecked = _checked_state()
@@ -2718,9 +2733,6 @@ class XtopoDockWidget(QDockWidget):
             generate_terrain_hillshade_slope=(
                 self.hillshade_slope.isChecked()
             ),
-            # Метод масштабирования рельефа не настраивается: cubicspline
-            # даёт мягкую картинку без колец lanczos.
-            terrain_resample_method="cubicspline",
             generate_terrain_isolines=self.isolines.isChecked(),
             isolines_step=self._current_isolines_step(),
             isolines_units=self._current_isolines_units(),
@@ -3674,7 +3686,10 @@ class XtopoDockWidget(QDockWidget):
         self.projects_dir.setText(
             self.settings.value("projects_dir", default_projects_dir())
         )
-        self._update_disk_info()
+        # Свободное место на диске считается не сразу: на сетевом
+        # каталоге запрос к диску занимает секунды, и панель открывалась
+        # бы «мёртвой».
+        self._disk_info_timer.start()
         self.project_name.setText(self.settings.value("project_name", "automap"))
         self.bbox.setText(self.settings.value("bbox", ""))
         saved_value = self.settings.value("source_value", "")
@@ -3776,6 +3791,16 @@ class XtopoDockWidget(QDockWidget):
         self.smooth_isolines.setChecked(
             self.settings.value("smooth_isolines", "false") == "true"
         )
+        self.isolines.setChecked(
+            self.settings.value("isolines", "true") == "true"
+        )
+        self.hillshade_slope.setChecked(
+            self.settings.value("hillshade_slope", "true") == "true"
+        )
+        selected = self.settings.value("queries", [])
+        if isinstance(selected, str):
+            selected = [selected] if selected else []
+        self._restore_queries([str(name) for name in selected or []])
         self.isolines_auto.setChecked(
             self.settings.value("isolines_auto", "true") == "true"
         )
@@ -3806,6 +3831,23 @@ class XtopoDockWidget(QDockWidget):
             self.dem_source.currentData() or dem_sources.DEFAULT_SOURCE,
         )
         self.settings.setValue("generate_terrain", str(self.generate_terrain.isChecked()).lower())
+        # Отдельные галочки рельефа сохраняются: без них после
+        # перезапуска включались изолинии и отмывка, которые
+        # пользователь выключил.
+        self.settings.setValue(
+            "isolines", str(self.isolines.isChecked()).lower()
+        )
+        self.settings.setValue(
+            "hillshade_slope", str(self.hillshade_slope.isChecked()).lower()
+        )
+        # Выбранные слои: иначе после перезапуска отмечались все.
+        _checked, unchecked = _checked_state()
+        selected = []
+        for index in range(self.queries.count()):
+            item = self.queries.item(index)
+            if item.checkState() != unchecked:
+                selected.append(str(item.data(_user_role()) or item.text()))
+        self.settings.setValue("queries", selected)
         self.settings.setValue(
             "smooth_isolines", str(self.smooth_isolines.isChecked()).lower()
         )
@@ -4213,7 +4255,6 @@ class XtopoDockWidget(QDockWidget):
             get_terrain_tiles=manual,
             terrain_src_dir=dem_dir,
             generate_terrain_hillshade_slope=self.hillshade_slope.isChecked(),
-            terrain_resample_method="cubicspline",
             generate_terrain_isolines=self.isolines.isChecked(),
             isolines_step=self._current_isolines_step(),
             isolines_units=self._current_isolines_units(),

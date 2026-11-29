@@ -403,17 +403,17 @@ def _node_pieces(pieces):
                     if _distance(point, points[other][0]) <= SNAP:
                         union.union(index, other)
     roots = {}
-    node_points = {}
     for index, (point, _position, _side) in enumerate(points):
         root = union.find(index)
         if root not in roots:
             roots[root] = len(roots)
-            node_points[roots[root]] = point
     for position, piece in enumerate(pieces):
         piece.up = roots[union.find(position * 2)]
         piece.down = roots[union.find(position * 2 + 1)]
-        piece.points[0] = node_points[piece.up]
-        piece.points[-1] = node_points[piece.down]
+        # Геометрия куска не меняется: раньше концы переписывались
+        # координатой узла, и линия отъезжала от исходной OSM до 10 м.
+        # Устье ручья после этого сравнивалось с водой и берегом по
+        # другим координатам, а повторная сборка давала другие числа.
         piece.length = _length(piece.points)
     incident = defaultdict(list)
     for position, piece in enumerate(pieces):
@@ -837,6 +837,17 @@ def _transform_points(transform, points):
     return [(item[0], item[1]) for item in transformed]
 
 
+def _is_metric(srs):
+    """Метрическая ли система координат (единица длины — метр)."""
+    if srs is None or srs.IsGeographic():
+        return False
+    try:
+        units = srs.GetLinearUnits()
+    except Exception:  # noqa: BLE001 - СК без единиц
+        return False
+    return bool(units) and abs(float(units) - 1.0) < 1e-6
+
+
 def _metric_transform(srs, pieces):
     """Локальная метрическая СК для географических слоёв."""
     if srs is None or not srs.IsGeographic():
@@ -1102,27 +1113,25 @@ def _coastline_outlets(lines, branches, cancel=None):
     return outlets
 
 
-def _apply_outlet_protection(outlets, branches, feeders, values, ranks):
-    """Оставляет видимым путь от устья вверх до крупной ветви."""
+def _apply_outlet_protection(outlets, ranks):
+    """Оставляет видимой ветвь, доходящую до устья.
+
+    Без этого от ручья, вычеркнутого правилом подсыхания целиком, у
+    воды оставался отрезок в 50 метров, оторванный от остального
+    ручья.  Защищается ветвь устья: её длина обычно небольшая, а у
+    воды ручей виден связным отрезком.
+
+    Возвращает пару (ранги, защищённые ветви): защищённые ветви не
+    выбрасываются правилом подсыхания.
+    """
     result = list(ranks)
-    for start in outlets:
-        position = start
-        seen = set()
-        while position is not None and position not in seen:
-            seen.add(position)
-            if result[position] >= MAX_RANK:
-                break
-            result[position] = MAX_RANK
-            candidates = [
-                item for item in feeders.get(branches[position].up, ())
-                if item != position
-            ]
-            if not candidates:
-                break
-            position = max(
-                candidates, key=lambda item: (values[item], -item),
-            )
-    return result
+    protected = set()
+    for position in outlets:
+        if result[position] >= MAX_RANK:
+            continue
+        result[position] = MAX_RANK
+        protected.add(position)
+    return result, protected
 
 
 def _apply_protection(starts, branches, followers, down_values, ranks):
@@ -1352,6 +1361,23 @@ def apply(directory, cancel=None, progress=None):
         (srs[name] for name in LAYERS if name in srs), None
     )
     forward, inverse = _metric_transform(source_srs, pieces)
+    if forward is None and not _is_metric(source_srs):
+        # Пороги подсыхания заданы в метрах.  Без географической или
+        # метрической системы координат длины остаются в единицах
+        # слоя, и сравнение с 250 и 700 метрами снимало все ручьи.
+        message = (
+            "Подсыхание ручьёв не применено: у слоя нет географической "
+            "или метрической системы координат"
+        )
+        if progress:
+            progress(f"WARNING: {message}")
+        try:
+            # Ручьи остаются видимыми: без подсыхания у них нет
+            # dry_rank, и стиль скрыл бы их совсем.
+            ensure_visible(directory)
+        except Exception:  # noqa: BLE001 - видимость не критична
+            pass
+        return {"branches": 0, "protected": 0}
     if forward is not None:
         for piece in pieces:
             piece.points = _transform_points(forward, piece.points)
@@ -1405,6 +1431,14 @@ def apply(directory, cancel=None, progress=None):
         warning = (
             f"{warning}; берег: {exc}" if warning else f"берег: {exc}"
         )
+
+    if mouth_branches:
+        # Путь от устья вверх остаётся видимым: иначе у берега
+        # оставался обрубок в 50 метров, оторванный от ручья.
+        ranks, outlet_protected = _apply_outlet_protection(
+            mouth_branches, ranks,
+        )
+        protected_positions |= outlet_protected
 
     removed_short = _removal_prefixes(
         branches, feeders, followers, THRESHOLDS[0],

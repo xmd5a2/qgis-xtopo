@@ -120,7 +120,9 @@ def _build_one(config, source_name, target_name, layer_name,
                     if anchor is None:
                         continue
                     point, angle = anchor
-                    length = part.Length()
+                    # Длина в метрах: в градусах правило мостов с
+                    # порогом 200 никогда не выполнялось бы.
+                    length = _length_meters(part)
                     target_feature = ogr.Feature(definition)
                     for source_index, target_index in copied:
                         target_feature.SetField(
@@ -188,6 +190,19 @@ def _copy_fields(source_layer, target_layer):
         definition.GetFieldIndex(ANGLE_FIELD),
         definition.GetFieldIndex(LENGTH_FIELD),
     )
+
+
+def _length_meters(part):
+    """Длина части линии в метрах (по эллипсоиду WGS84)."""
+    from qgis.core import QgsDistanceArea
+
+    from .length_field import length_meters
+
+    area = QgsDistanceArea()
+    value = length_meters(part, area)
+    if value is None:
+        return 0.0
+    return value
 
 
 def _line_parts(geometry):

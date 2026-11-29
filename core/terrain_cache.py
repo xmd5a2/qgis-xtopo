@@ -216,7 +216,6 @@ def dem_signature(config, bbox, source_digest=None, required_tiles=None):
         TILE_FILTER_VERSION,
         bbox.as_key() if hasattr(bbox, "as_key") else str(bbox),
         config.resolved_terrain_source(),
-        config.terrain_resample_method,
         source_digest,
         _tile_digest(required_tiles),
     ]
@@ -294,7 +293,6 @@ def dem_hint(config, bbox, required_tiles=None):
         TILE_FILTER_VERSION,
         bbox.as_key() if hasattr(bbox, "as_key") else str(bbox),
         source,
-        config.terrain_resample_method,
         config.download_terrain_tiles,
         config.get_terrain_tiles,
         _tile_digest(required_tiles),

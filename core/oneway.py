@@ -155,18 +155,34 @@ def _add_to_file(path):
             )
             connection.commit()
         return processed
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        # Причина ошибки возвращается наружу: молчаливый откат оставлял
+        # слой с неверными значениями, и в журнале не было ни слова о
+        # том, что произошло.
         connection.rollback()
-        return 0
+        return 0, str(exc)
     finally:
         connection.close()
 
 
 def store(directory, name):
-    """Нормализует поле в готовых файлах слоя. Возвращает число строк."""
+    """Нормализует поле в готовых файлах слоя.
+
+    Возвращает пару (строки, ошибка): ошибка не пуста, если запись в
+    один из файлов сорвалась.
+    """
     total = 0
+    error = ""
     for stem in _file_names(name):
         path = Path(directory) / f"{stem}.sqlite"
-        if path.exists():
-            total += _add_to_file(path)
-    return total
+        if not path.exists():
+            continue
+        result = _add_to_file(path)
+        if isinstance(result, tuple):
+            rows, reason = result
+            total += rows
+            if reason and not error:
+                error = f"{path.name}: {reason}"
+        else:
+            total += result
+    return total, error

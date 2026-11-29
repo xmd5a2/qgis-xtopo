@@ -340,6 +340,14 @@ class SrtmDem:
         window = self.tiles.window(lon, lat, half_x, half_y)
         if window is None or np.isnan(window).all():
             return self.fallback.window(lon, lat, half_x, half_y)
+        if np.isnan(window).any():
+            # Тайл есть, но часть окна в нём отсутствует: значения из
+            # соседей давали бы пику искусственную поверхность, и он
+            # мог быть ошибочно удалён или «исправлен».  В таком случае
+            # берётся запасной растр проекта.
+            fallback = self.fallback.window(lon, lat, half_x, half_y)
+            if fallback is not None and not np.isnan(fallback).all():
+                return fallback
         return window
 
 
