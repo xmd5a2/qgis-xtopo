@@ -754,6 +754,8 @@
   "{}: сохранено {}": "{}: saved {}",
   "{}: упаковано {} объектов": "{}: packed {} objects",
   "Подсыхание ручьёв": "Stream drying",
+  "Поля для рендера": "Render fields",
+  "WARNING: поля для рендера: {}; шаг пропущен": "WARNING: render fields: {}; step skipped",
   "WARNING: источник ручья: {}; защита пропущена": "WARNING: stream source: {}; protection skipped",
   "WARNING: подсыхание ручьёв: {}; шаг пропущен": "WARNING: stream drying: {}; step skipped",
   "WARNING: ручьи не удалось оставить видимыми: {}": "WARNING: failed to keep streams visible: {}",

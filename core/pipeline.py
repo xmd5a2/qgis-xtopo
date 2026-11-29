@@ -10,8 +10,8 @@ from . import (
     area_field, bridge_icons, cemetery_icons, coastline, dem_sources,
     disk_space, field_subset, gdal_log, highway_integrity, i18n, icon_angles,
     label_cache, oneway, osm_convert, osmium_tool, peak_filter, poi_icons,
-    poi_names, polygon_overlaps, project, riverbank_names, road_packing,
-    sources,
+    poi_names, polygon_overlaps, project, render_fields, riverbank_names,
+    road_packing, sources,
     spatialite, station_icons, stream_drying, terrain, underwater,
 )
 from .bbox import parse_bbox
@@ -4517,6 +4517,22 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
                 raise InterruptedError("Preparation cancelled")
             if isolines_error:
                 raise isolines_error[0]
+        # Шаблон читает готовые поля вместо того, чтобы считать длины,
+        # флаги и высоты в каждом кадре.
+        report("Поля для рендера")
+        started = time.monotonic()
+        gdal_log.LOG.install()
+        try:
+            render_fields.ensure_render_fields(config, cancel=cancel)
+        except InterruptedError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - карта не должна страдать
+            report(i18n.trf(
+                "WARNING: поля для рендера: {}; шаг пропущен", exc,
+            ))
+        finally:
+            gdal_log.LOG.restore()
+        timings.add_stage("поля для рендера", time.monotonic() - started)
         report("Удаление пустых слоёв")
         started = time.monotonic()
         # Атрибуция наборов DEM пишется здесь же: отдельная перезапись

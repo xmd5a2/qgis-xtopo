@@ -1459,13 +1459,117 @@ class IsolinesLengthFieldTest(unittest.TestCase):
                 self.assertNotIn("$length", expression, name)
             self.assertTrue(found, f"нет свойств по len_m в {name}")
 
-    def test_other_layers_keep_the_expression(self):
-        """Поля `len_m` у рек, обрывов и плато нет — их не трогаем."""
+    def test_other_layers_do_not_use_the_field(self):
+        """`len_m` есть только у слоёв, для которых он считается."""
+        measured = set(RenderFieldsTemplateTest.LENGTH_LAYERS)
         for name, layer in self.layers.items():
-            if name in self.LAYERS:
+            if name in self.LAYERS or name in measured:
                 continue
             text = ElementTree.tostring(layer, encoding="unicode")
-            self.assertNotIn('"len_m"', text, f"len_m попал в {name}")
+            self.assertNotIn("len_m", text, f"len_m попал в {name}")
+
+
+class RenderFieldsTemplateTest(unittest.TestCase):
+    """Шаблон читает длины, периметры и высоты из готовых полей.
+
+    `$length`/`$perimeter` QGIS считает по каждой вершине в каждом кадре,
+    `raster_value` — для каждой точки.  Поля считаются при подготовке
+    (`core/render_fields.py`), а `coalesce` оставляет прежний путь, если
+    поля в данных ещё нет.
+    """
+
+    LENGTH_LAYERS = (
+        "power line", "cliff", "stream arrows", "river arrows",
+        "river intermittent arrows", "ridge, arete", "ridge, arete names",
+        "bay polygon skel", "strait polygon skel", "strait line", "valley",
+        "wetland_names", "glacier names", "track",
+    )
+    DEAD = (
+        "desert", "sand", "shingle", "mountain area", "plateau",
+        "plateau node", "island point names",
+    )
+    ELEVATION = (
+        "peak", "hill", "volcano", "volcano dirt", "mountain pass",
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
+        }
+
+    @classmethod
+    def expressions(cls, layer):
+        """Выражения слоя: фильтры правил, подписи, dd-свойства, поля."""
+        values = []
+        for rule in layer.iter("rule"):
+            if rule.get("filter") and rule.get("filter") != "ELSE":
+                values.append(rule.get("filter"))
+        for rules in layer.iter("rules"):
+            if rules.get("filter"):
+                values.append(rules.get("filter"))
+        for style in layer.iter("text-style"):
+            if style.get("isExpression") == "1" and style.get("fieldName"):
+                values.append(style.get("fieldName"))
+        for option in layer.iter("Option"):
+            if option.get("name") == "expression" and option.get("value"):
+                values.append(option.get("value"))
+        for field in layer.iter("field"):
+            if field.get("expression"):
+                values.append(field.get("expression"))
+        return values
+
+    def test_length_is_a_fallback(self):
+        for name in self.LENGTH_LAYERS:
+            layer = self.layers.get(name)
+            self.assertIsNotNone(layer, name)
+            found = False
+            for expression in self.expressions(layer):
+                if 'coalesce("len_m", $length)' in expression:
+                    found = True
+                stripped = expression.replace(
+                    'coalesce("len_m", $length)', "")
+                self.assertNotIn("$length", stripped, f"{name}: {expression[:80]}")
+            self.assertTrue(found, f"{name}: нет coalesce len_m")
+
+    def test_perimeter_is_a_fallback(self):
+        layer = self.layers["spoil heap"]
+        expressions = self.expressions(layer)
+        self.assertTrue(any(
+            'coalesce("perim_m", $perimeter)' in expression
+            for expression in expressions))
+        for expression in expressions:
+            stripped = expression.replace(
+                'coalesce("perim_m", $perimeter)', "")
+            self.assertNotIn("$perimeter", stripped, expression[:80])
+
+    def test_no_area_expressions(self):
+        for name, layer in self.layers.items():
+            for expression in self.expressions(layer):
+                self.assertNotIn("$area", expression, name)
+
+    def test_dead_layers_have_null_size(self):
+        for name in self.DEAD:
+            layer = self.layers.get(name)
+            self.assertIsNotNone(layer, name)
+            for expression in self.expressions(layer):
+                self.assertNotIn("$length", expression, name)
+                self.assertNotIn("$area", expression, name)
+
+    def test_elevation_reads_the_field(self):
+        for name in self.ELEVATION:
+            layer = self.layers.get(name)
+            self.assertIsNotNone(layer, name)
+            fields = [
+                field.get("expression") or ""
+                for field in layer.findall("expressionfields/field")
+                if field.get("name") == "ele_calc"
+            ]
+            self.assertTrue(fields, name)
+            for expression in fields:
+                self.assertIn('coalesce("ele_calc_dem", ', expression, name)
+                self.assertIn("raster_value('merged_dem'", expression, name)
 
 
 class LabelPriorityTest(unittest.TestCase):
@@ -2514,7 +2618,7 @@ class TrackScaleTest(unittest.TestCase):
         rules = self.layer.find("renderer-v2").find("rules")
         self.assertEqual(
             rules.get("filter"),
-            "@map_scale <= 200000 OR $length > 70")
+            "@map_scale <= 200000 OR coalesce(\"len_m\", $length) > 70")
 
 
 class HighwayIntegrityFieldTest(unittest.TestCase):

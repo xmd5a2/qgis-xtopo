@@ -14,6 +14,8 @@ from pathlib import Path
 
 # Имя поля с длиной линии в метрах.
 LENGTH_FIELD = "len_m"
+# Имя поля с периметром полигона в метрах (`$perimeter`).
+PERIMETER_FIELD = "perim_m"
 
 
 def source_crs(layer):
@@ -50,23 +52,39 @@ def distance_area(layer):
 
 def length_meters(geometry, area):
     """Длина линии OGR в метрах; у пустой геометрии ноль."""
-    from qgis.core import QgsGeometry
-
-    if geometry is None or geometry.IsEmpty():
-        return 0.0
-    shape = QgsGeometry()
-    shape.fromWkb(bytes(geometry.ExportToWkb()))
-    if shape.isEmpty():
+    shape = _geometry(geometry)
+    if shape is None:
         return 0.0
     return float(area.measureLength(shape))
 
 
-def create_field(layer):
-    """Добавляет поле ``len_m`` в слой, если его ещё нет."""
+def perimeter_meters(geometry, area):
+    """Периметр полигона OGR в метрах; у пустой геометрии ноль."""
+    shape = _geometry(geometry)
+    if shape is None:
+        return 0.0
+    return float(area.measurePerimeter(shape))
+
+
+def _geometry(geometry):
+    """Геометрия QGIS из OGR или None для пустой."""
+    from qgis.core import QgsGeometry
+
+    if geometry is None or geometry.IsEmpty():
+        return None
+    shape = QgsGeometry()
+    shape.fromWkb(bytes(geometry.ExportToWkb()))
+    if shape.isEmpty():
+        return None
+    return shape
+
+
+def create_field(layer, name=LENGTH_FIELD):
+    """Добавляет поле метрики в слой, если его ещё нет."""
     from osgeo import ogr
 
-    if layer.GetLayerDefn().GetFieldIndex(LENGTH_FIELD) < 0:
-        layer.CreateField(ogr.FieldDefn(LENGTH_FIELD, ogr.OFTReal))
+    if layer.GetLayerDefn().GetFieldIndex(name) < 0:
+        layer.CreateField(ogr.FieldDefn(name, ogr.OFTReal))
         return True
     return False
 
@@ -77,6 +95,21 @@ def add_length_field(path):
     Значение совпадает с `$length` в контексте подписей: длина по
     эллипсоиду WGS84 в метрах.  Повторный вызов на готовом слое ничего
     не меняет.
+    """
+    return add_measured_field(path, LENGTH_FIELD, length_meters)
+
+
+def add_perimeter_field(path):
+    """Добавляет и заполняет ``perim_m`` — периметр полигона в метрах."""
+    return add_measured_field(path, PERIMETER_FIELD, perimeter_meters)
+
+
+def add_measured_field(path, field, measure):
+    """Добавляет и заполняет поле метрикой ``measure``.
+
+    Значение совпадает с `$length`/`$perimeter` в контексте подписей и
+    фильтров: длина по эллипсоиду WGS84 в метрах.  Повторный вызов на
+    готовом слое ничего не меняет.
     """
     from osgeo import gdal, ogr
 
@@ -92,14 +125,14 @@ def add_length_field(path):
         layer = dataset.GetLayer(0)
         if layer is None:
             return False
-        index = layer.GetLayerDefn().GetFieldIndex(LENGTH_FIELD)
+        index = layer.GetLayerDefn().GetFieldIndex(field)
         if index >= 0:
             for feature in layer:
                 if feature.IsFieldSetAndNotNull(index):
                     return False
         else:
-            create_field(layer)
-            index = layer.GetLayerDefn().GetFieldIndex(LENGTH_FIELD)
+            create_field(layer, field)
+            index = layer.GetLayerDefn().GetFieldIndex(field)
 
         area = distance_area(layer)
         layer.StartTransaction()
@@ -107,7 +140,7 @@ def add_length_field(path):
             layer.ResetReading()
             for feature in layer:
                 feature.SetField(
-                    index, length_meters(feature.GetGeometryRef(), area))
+                    index, measure(feature.GetGeometryRef(), area))
                 layer.SetFeature(feature)
             layer.CommitTransaction()
         except Exception:

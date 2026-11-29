@@ -5140,6 +5140,27 @@ class CemeteryStageOrderTest(unittest.TestCase):
         self.assertLess(station, poi)
 
 
+class RenderFieldsStageOrderTest(unittest.TestCase):
+    """Поля для шаблона считаются после упаковки слоёв.
+
+    Длина и периметр должны считаться по итоговой геометрии (после
+    `pack_all`), иначе значения разойдутся с `$length`/`$perimeter`
+    в рендере.
+    """
+
+    def test_fields_come_after_packing(self):
+        import inspect
+
+        from qgis_xtopo.core import pipeline
+
+        source = inspect.getsource(pipeline.run_project)
+        packing = source.index("road_packing.pack_all")
+        fields = source.index("render_fields.ensure_render_fields")
+        empty = source.index('report("Удаление пустых слоёв")')
+        self.assertLess(packing, fields)
+        self.assertLess(fields, empty)
+
+
 class PoiSuppressionTest(unittest.TestCase):
     """Вытеснение значков: расстояние и диапазоны масштаба."""
 
@@ -7219,17 +7240,18 @@ class PoiNameTest(unittest.TestCase):
     )
 
     @staticmethod
-    def _layer(directory, name, rows):
+    def _layer(directory, name, rows, fields=None):
         path = Path(directory) / f"{name}.sqlite"
         dataset = ogr.GetDriverByName("SQLite").CreateDataSource(str(path))
         srs = osr.SpatialReference()
         srs.ImportFromEPSG(4326)
         layer = dataset.CreateLayer(name, srs, ogr.wkbPoint)
-        for field_name, field_type in PoiNameTest.FIELDS:
+        definitions = list(PoiNameTest.FIELDS) + list(fields or ())
+        for field_name, field_type in definitions:
             layer.CreateField(ogr.FieldDefn(field_name, field_type))
         for row in rows:
             feature = ogr.Feature(layer.GetLayerDefn())
-            for field_name, _field_type in PoiNameTest.FIELDS:
+            for field_name, _field_type in definitions:
                 value = row.get(field_name)
                 if value is not None:
                     feature.SetField(field_name, value)
@@ -7326,6 +7348,64 @@ class PoiNameTest(unittest.TestCase):
         self.assertTrue(poi_names.enabled(config("spring")))
         self.assertFalse(poi_names.enabled(config("highway_main")))
         self.assertFalse(poi_names.enabled(config()))
+
+    def test_capacity_written_to_tag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "camp_site", [
+                {"name": "10 tents"},
+                {"name": "5+ палаток"},
+            ])
+            stats = poi_names.apply(directory)
+            self.assertEqual(stats["capacity"], 1)
+            rows = self._rows(directory, "camp_site")
+            self.assertEqual(rows[0]["capacity:tents"], "10")
+            self.assertEqual(rows[0]["name"], "10 палаток")
+            # Диапазон и «5+» числом не считаются: тег не пишется.
+            self.assertIsNone(rows[1]["capacity:tents"])
+
+    def test_capacity_tag_wins_over_name(self):
+        fields = (
+            ("capacity", ogr.OFTString),
+            ("capacity:tents", ogr.OFTString),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "camp_site", [
+                {"name": "2 палатки", "capacity": "12"},
+                {"name": "3 палатки", "capacity": "10",
+                 "capacity:tents": "5"},
+            ], fields=fields)
+            poi_names.apply(directory)
+            rows = self._rows(directory, "camp_site")
+            self.assertEqual(rows[0]["capacity:tents"], "12")
+            self.assertEqual(rows[0]["name"], "12 палаток")
+            self.assertEqual(rows[0]["name_original"], "2 палатки")
+            self.assertEqual(rows[1]["capacity:tents"], "5")
+            self.assertEqual(rows[1]["name"], "5 палаток")
+
+    def test_capacity_from_tag_without_number_in_name(self):
+        fields = (("capacity", ogr.OFTString),)
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "camp_site", [
+                {"name": "Danzi Camping", "capacity": "20"},
+            ], fields=fields)
+            poi_names.apply(directory)
+            rows = self._rows(directory, "camp_site")
+            self.assertEqual(rows[0]["capacity:tents"], "20")
+            self.assertEqual(rows[0]["name"], "Danzi Camping")
+            self.assertIsNone(rows[0]["name_original"])
+
+    def test_other_caption_gets_original_field(self):
+        fields = (("official_name", ogr.OFTString),)
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "camp_site", [
+                {"name": "Место под палатку", "official_name": "Лагерь"},
+            ], fields=fields)
+            poi_names.apply(directory)
+            rows = self._rows(directory, "camp_site")
+            self.assertIsNone(rows[0]["name"])
+            self.assertEqual(
+                rows[0]["name_original:official_name"], "Лагерь",
+            )
 
 
 class AreaFieldTest(unittest.TestCase):
@@ -7443,6 +7523,144 @@ class AreaFieldTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(
                 ensure_area_fields(Path(directory) / "missing"), [])
+
+
+class RenderFieldsTest(unittest.TestCase):
+    """Длины, периметры и высоты считаются при подготовке."""
+
+    @staticmethod
+    def _layer(root, name, geometry, coordinates):
+        source = Path(root) / f"{name}.geojson"
+        source.write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": [{
+                    "type": "Feature",
+                    "properties": {"id": 1},
+                    "geometry": {
+                        "type": geometry,
+                        "coordinates": coordinates,
+                    },
+                }],
+            }),
+            encoding="utf-8",
+        )
+        destination = Path(root) / f"{name}.sqlite"
+        save_vector(source, destination, name)
+        return destination
+
+    @staticmethod
+    def _config(root):
+        return SimpleNamespace(
+            vector_dir=Path(root), raster_dir=Path(root) / "raster")
+
+    @staticmethod
+    def _values(path, field):
+        from osgeo import gdal
+
+        gdal.UseExceptions()
+        dataset = gdal.OpenEx(str(path), gdal.OF_VECTOR)
+        try:
+            layer = dataset.GetLayer(0)
+            return [feature.GetField(field) for feature in layer]
+        finally:
+            dataset = None
+
+    def test_line_length_matches_distance_area(self):
+        from tests import qgis_app
+
+        qgis_app()
+        from qgis.core import (
+            QgsCoordinateReferenceSystem, QgsCoordinateTransformContext,
+            QgsDistanceArea, QgsGeometry,
+        )
+        from qgis_xtopo.core import render_fields
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._layer(
+                directory, "cliff", "LineString", [[1.0, 2.0], [1.01, 2.0]])
+            self.assertIn(
+                "cliff",
+                render_fields.ensure_render_fields(self._config(directory)),
+            )
+            values = self._values(path, "len_m")
+        distance = QgsDistanceArea()
+        distance.setSourceCrs(
+            QgsCoordinateReferenceSystem("EPSG:4326"),
+            QgsCoordinateTransformContext())
+        distance.setEllipsoid("WGS84")
+        expected = distance.measureLength(
+            QgsGeometry.fromWkt("LINESTRING(1 2,1.01 2)"))
+        self.assertEqual(len(values), 1)
+        self.assertAlmostEqual(values[0], expected, delta=expected * 0.001)
+
+    def test_polygon_perimeter_matches_distance_area(self):
+        from tests import qgis_app
+
+        qgis_app()
+        from qgis.core import (
+            QgsCoordinateReferenceSystem, QgsCoordinateTransformContext,
+            QgsDistanceArea, QgsGeometry,
+        )
+        from qgis_xtopo.core import render_fields
+
+        with tempfile.TemporaryDirectory() as directory:
+            ring = [[1.0, 2.0], [1.001, 2.0], [1.001, 2.001],
+                    [1.0, 2.001], [1.0, 2.0]]
+            path = self._layer(directory, "spoil_heap", "Polygon", [ring])
+            self.assertIn(
+                "spoil_heap",
+                render_fields.ensure_render_fields(self._config(directory)),
+            )
+            values = self._values(path, "perim_m")
+        distance = QgsDistanceArea()
+        distance.setSourceCrs(
+            QgsCoordinateReferenceSystem("EPSG:4326"),
+            QgsCoordinateTransformContext())
+        distance.setEllipsoid("WGS84")
+        expected = distance.measurePerimeter(QgsGeometry.fromWkt(
+            "POLYGON((1 2,1.001 2,1.001 2.001,1 2.001,1 2))"))
+        self.assertEqual(len(values), 1)
+        self.assertAlmostEqual(values[0], expected, delta=expected * 0.001)
+
+    def test_elevation_without_dem_is_minus_9999(self):
+        from tests import qgis_app
+
+        qgis_app()
+        from qgis_xtopo.core import render_fields
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._layer(directory, "peak", "Point", [1.0, 2.0])
+            self.assertIn(
+                "peak",
+                render_fields.ensure_render_fields(self._config(directory)),
+            )
+            values = self._values(path, render_fields.ELEVATION_FIELD)
+        self.assertEqual(values, [-9999])
+
+    def test_second_run_changes_nothing(self):
+        from tests import qgis_app
+
+        qgis_app()
+        from qgis_xtopo.core import render_fields
+
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "cliff", "LineString",
+                        [[1.0, 2.0], [1.01, 2.0]])
+            self._layer(directory, "peak", "Point", [1.0, 2.0])
+            config = self._config(directory)
+            self.assertTrue(render_fields.ensure_render_fields(config))
+            self.assertEqual(render_fields.ensure_render_fields(config), [])
+
+    def test_missing_layers_are_skipped(self):
+        from qgis_xtopo.core import render_fields
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = SimpleNamespace(
+                vector_dir=Path(directory) / "missing",
+                raster_dir=Path(directory) / "missing",
+            )
+            self.assertEqual(render_fields.ensure_render_fields(config), [])
 
 
 class PromoteGeometryTest(unittest.TestCase):
