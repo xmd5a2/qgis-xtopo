@@ -680,6 +680,10 @@ class TerrainTest(unittest.TestCase):
             self.assertAlmostEqual(
                 features[0].GetGeometryRef().Length(), 1.0, places=6
             )
+            # Длина пересчитана после разрезания: 1° по широте 0.5°.
+            self.assertAlmostEqual(
+                features[0].GetField("len_m"), 111315.3, delta=50.0
+            )
             self.assertTrue(any("Glacier" in item for item in messages))
 
             # Обычные изолинии на площади ледника убираются: там рисуются
@@ -2987,10 +2991,17 @@ class ContourTilingTest(unittest.TestCase):
                 try:
                     layer = dataset.GetLayer(0)
                     self.assertGreater(layer.GetFeatureCount(), 0, name)
-                    vertices[name] = sum(
-                        feature.GetGeometryRef().GetPointCount()
-                        for feature in layer
-                    )
+                    self.assertGreaterEqual(
+                        layer.GetLayerDefn().GetFieldIndex("len_m"), 0,
+                        f"{name}: нет поля len_m")
+                    vertices[name] = 0
+                    for feature in layer:
+                        length = feature.GetField("len_m")
+                        self.assertIsNotNone(length, name)
+                        if "_overview" not in name:
+                            self.assertGreater(length, 0.0, name)
+                        vertices[name] += (
+                            feature.GetGeometryRef().GetPointCount())
                 finally:
                     dataset = None
             self.assertGreaterEqual(
@@ -3273,6 +3284,76 @@ class ContourTilingTest(unittest.TestCase):
                 window_xoff + window_xsize, xoff + xsize)
             self.assertGreaterEqual(
                 window_yoff + window_ysize, yoff + ysize)
+
+
+class IsolineLengthFieldTest(unittest.TestCase):
+    """Длина контура пишется в поле `len_m` вместе с линией.
+
+    Поле заменяет `$length` в фильтрах рендерера и подписях изолиний:
+    без него фильтр `"len_m" > 100` вернул бы NULL и линии не нарисовались
+    бы вовсе, поэтому поле обязательно во всех файлах контуров.
+    """
+
+    def test_written_length_matches_the_geometry(self):
+        from osgeo import ogr, osr
+
+        from qgis_xtopo.core.terrain_worker import _write_layer
+
+        ogr.RegisterAll()
+        spatial_ref = osr.SpatialReference()
+        spatial_ref.ImportFromEPSG(32633)
+        spatial_ref.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        lines = (
+            ((500000, 5000000), (501000, 5000000)),
+            ((500000, 5000000), (500000, 5002000)),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "tile.sqlite"
+            dataset = ogr.GetDriverByName("SQLite").CreateDataSource(
+                str(source))
+            layer = dataset.CreateLayer(
+                "isolines", spatial_ref, ogr.wkbLineString)
+            layer.CreateField(ogr.FieldDefn("ID", ogr.OFTInteger))
+            layer.CreateField(ogr.FieldDefn("ELEV", ogr.OFTReal))
+            for index, points in enumerate(lines):
+                line = ogr.Geometry(ogr.wkbLineString)
+                for x, y in points:
+                    line.AddPoint(x, y)
+                feature = ogr.Feature(layer.GetLayerDefn())
+                feature.SetField("ID", index)
+                feature.SetField("ELEV", 100.0 + index)
+                feature.SetGeometry(line)
+                layer.CreateFeature(feature)
+            dataset = None
+
+            destination = Path(directory) / "out.sqlite"
+            source_dataset = ogr.Open(str(source))
+            written = _write_layer(
+                destination, source_dataset.GetLayer(0),
+                (("ID", ogr.OFTInteger), ("ELEV", ogr.OFTReal)),
+            )
+            source_dataset = None
+            self.assertEqual(written, len(lines))
+
+            result = ogr.Open(str(destination))
+            try:
+                output = result.GetLayer(0)
+                self.assertGreaterEqual(
+                    output.GetLayerDefn().GetFieldIndex("len_m"), 0)
+                lengths = []
+                for feature in output:
+                    lengths.append(
+                        (feature.GetGeometryRef().Length(),
+                         feature.GetField("len_m"))
+                    )
+            finally:
+                result = None
+            self.assertEqual(len(lengths), len(lines))
+            for planar, measured in lengths:
+                self.assertIsNotNone(measured)
+                self.assertGreater(measured, 0.0)
+                # UTM: плановая длина совпадает с геодезической до 0.1 %.
+                self.assertAlmostEqual(measured, planar, delta=planar * 0.001)
 
 
 if __name__ == "__main__":

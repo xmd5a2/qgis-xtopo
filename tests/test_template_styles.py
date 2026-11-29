@@ -1383,6 +1383,91 @@ class IsolinesScaleSplitTest(unittest.TestCase):
             )
 
 
+class IsolinesLengthFieldTest(unittest.TestCase):
+    """Длина изолиний берётся из поля `len_m`, а не из `$length`.
+
+    `$length` QGIS считает геодезически по каждой вершине в каждом кадре:
+    у изолиний это сотни тысяч вершин, и раньше длина считалась трижды —
+    в фильтре правила, в выражении подписи и в data-defined свойствах
+    символа.  Поле считается один раз при подготовке.  Фильтр с полем
+    уходит в SQL, поэтому провайдер читает только подходящие объекты.
+    """
+
+    LAYERS = (
+        ISOLINES_REGULAR, ISOLINES_REGULAR_OVERVIEW,
+        ISOLINES_GLACIER, ISOLINES_GLACIER_OVERVIEW,
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
+        }
+
+    def test_no_expression_length(self):
+        for name in self.LAYERS:
+            layer = self.layers.get(name)
+            self.assertIsNotNone(layer, name)
+            text = ElementTree.tostring(layer, encoding="unicode")
+            self.assertNotIn("$length", text, f"$length остался в {name}")
+
+    def test_filters_use_the_field(self):
+        # Ледниковый подробный слой обходится без фильтра по длине:
+        # там длина нужна только подписям и штриховке.
+        with_filters = (
+            ISOLINES_REGULAR, ISOLINES_REGULAR_OVERVIEW,
+            ISOLINES_GLACIER_OVERVIEW,
+        )
+        for name in self.LAYERS:
+            layer = self.layers[name]
+            filters = [
+                rule.get("filter") or ""
+                for rule in layer.iter("rule")
+                if '"len_m"' in (rule.get("filter") or "")
+            ]
+            if name in with_filters:
+                self.assertTrue(filters, f"нет фильтров по len_m в {name}")
+            for expression in filters:
+                self.assertNotIn("$length", expression, name)
+
+    def test_labels_use_the_field(self):
+        for name in self.LAYERS:
+            layer = self.layers[name]
+            fields = [
+                style.get("fieldName") or ""
+                for style in layer.iter("text-style")
+                if '"len_m"' in (style.get("fieldName") or "")
+            ]
+            self.assertTrue(fields, f"нет подписей по len_m в {name}")
+            for expression in fields:
+                self.assertNotIn("$length", expression, name)
+
+    def test_symbol_properties_use_the_field(self):
+        """Сдвиг штрихов и включение линии считаются по полю."""
+        for name in self.LAYERS:
+            layer = self.layers[name]
+            found = 0
+            for option in layer.iter("Option"):
+                if option.get("name") != "expression":
+                    continue
+                expression = option.get("value") or ""
+                if "len_m" not in expression:
+                    continue
+                found += 1
+                self.assertIn('"len_m"', expression, name)
+                self.assertNotIn("$length", expression, name)
+            self.assertTrue(found, f"нет свойств по len_m в {name}")
+
+    def test_other_layers_keep_the_expression(self):
+        """Поля `len_m` у рек, обрывов и плато нет — их не трогаем."""
+        for name, layer in self.layers.items():
+            if name in self.LAYERS:
+                continue
+            text = ElementTree.tostring(layer, encoding="unicode")
+            self.assertNotIn('"len_m"', text, f"len_m попал в {name}")
+
+
 class LabelPriorityTest(unittest.TestCase):
     """Название острова не должно вытесняться подписью пика."""
 
