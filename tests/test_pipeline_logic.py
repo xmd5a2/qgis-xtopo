@@ -7554,6 +7554,32 @@ class RenderFieldsTest(unittest.TestCase):
         return destination
 
     @staticmethod
+    def _mixed_layer(root, name, features):
+        """Слой с объектами разных типов геометрии."""
+        source = Path(root) / f"{name}.geojson"
+        source.write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {"id": index},
+                        "geometry": {
+                            "type": geometry,
+                            "coordinates": coordinates,
+                        },
+                    }
+                    for index, (geometry, coordinates)
+                    in enumerate(features, start=1)
+                ],
+            }),
+            encoding="utf-8",
+        )
+        destination = Path(root) / f"{name}.sqlite"
+        save_vector(source, destination, name)
+        return destination
+
+    @staticmethod
     def _config(root):
         return SimpleNamespace(
             vector_dir=Path(root), raster_dir=Path(root) / "raster")
@@ -7567,6 +7593,18 @@ class RenderFieldsTest(unittest.TestCase):
         try:
             layer = dataset.GetLayer(0)
             return [feature.GetField(field) for feature in layer]
+        finally:
+            dataset = None
+
+    @staticmethod
+    def _has_field(path, field):
+        from osgeo import gdal
+
+        gdal.UseExceptions()
+        dataset = gdal.OpenEx(str(path), gdal.OF_VECTOR)
+        try:
+            layer = dataset.GetLayer(0)
+            return layer.GetLayerDefn().GetFieldIndex(field) >= 0
         finally:
             dataset = None
 
@@ -7597,6 +7635,41 @@ class RenderFieldsTest(unittest.TestCase):
             QgsGeometry.fromWkt("LINESTRING(1 2,1.01 2)"))
         self.assertEqual(len(values), 1)
         self.assertAlmostEqual(values[0], expected, delta=expected * 0.001)
+
+    def test_point_layer_has_no_length(self):
+        """У точки длины нет, поэтому и поля в файле не будет."""
+        from tests import qgis_app
+
+        qgis_app()
+        from qgis_xtopo.core import render_fields
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._layer(directory, "cliff", "Point", [1.0, 2.0])
+            render_fields.ensure_render_fields(self._config(directory))
+            self.assertFalse(self._has_field(path, "len_m"))
+
+    def test_point_in_mixed_layer_has_no_length(self):
+        """В слое с точками и линиями длина есть только у линий.
+
+        Так бывает в `cliff` и `strait`: `natural=cliff` и `natural=strait`
+        задаются и узлом, и линией.
+        """
+        from tests import qgis_app
+
+        qgis_app()
+        from qgis_xtopo.core import render_fields
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._mixed_layer(directory, "cliff", [
+                ("Point", [1.0, 2.0]),
+                ("LineString", [[1.0, 2.0], [1.01, 2.0]]),
+            ])
+            render_fields.ensure_render_fields(self._config(directory))
+            self.assertTrue(self._has_field(path, "len_m"))
+            values = self._values(path, "len_m")
+        self.assertEqual(len(values), 2)
+        self.assertIsNone(values[0])
+        self.assertGreater(values[1], 0)
 
     def test_polygon_perimeter_matches_distance_area(self):
         from tests import qgis_app

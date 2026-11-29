@@ -8,6 +8,11 @@ QGIS-выражение `$length` считает длину по эллипсо�
 Значение совпадает с `$length` в контексте подписей: длина по
 эллипсоиду WGS84 в метрах.  Фильтры рендерера с этим полем уходят в SQL,
 и провайдер читает только подходящие объекты.
+
+Метрика определена только там, где она определена в QGIS: ``$length`` —
+для линий, ``$perimeter`` — для площадей, у точки оба равны NULL.  Поэтому
+у точек длина не считается вовсе, а в файле, где есть только точки, поля
+``len_m`` не появляется.
 """
 
 from pathlib import Path
@@ -51,18 +56,26 @@ def distance_area(layer):
 
 
 def length_meters(geometry, area):
-    """Длина линии OGR в метрах; у пустой геометрии ноль."""
+    """Длина линии OGR в метрах; у точки и площади — None.
+
+    `$length` в QGIS считают только для линий: у точки и площади он
+    NULL, поэтому и в поле метрики у них пусто.
+    """
     shape = _geometry(geometry)
-    if shape is None:
-        return 0.0
+    if shape is None or shape.constGet().dimension() != 1:
+        return None
     return float(area.measureLength(shape))
 
 
 def perimeter_meters(geometry, area):
-    """Периметр полигона OGR в метрах; у пустой геометрии ноль."""
+    """Периметр полигона OGR в метрах; у линии и точки — None.
+
+    `$perimeter` в QGIS считают только для площадей: у линии и точки он
+    NULL.
+    """
     shape = _geometry(geometry)
-    if shape is None:
-        return 0.0
+    if shape is None or shape.constGet().dimension() != 2:
+        return None
     return float(area.measurePerimeter(shape))
 
 
@@ -110,6 +123,10 @@ def add_measured_field(path, field, measure):
     Значение совпадает с `$length`/`$perimeter` в контексте подписей и
     фильтров: длина по эллипсоиду WGS84 в метрах.  Повторный вызов на
     готовом слое ничего не меняет.
+
+    У объектов, у которых метрика не определена (точка у длины, линия у
+    периметра), поле пустое.  Если таких объектов нет ни одного, поле
+    вовсе не создаётся: в файле из точек длины делать нечего.
     """
     from osgeo import gdal, ogr
 
@@ -135,17 +152,26 @@ def add_measured_field(path, field, measure):
             index = layer.GetLayerDefn().GetFieldIndex(field)
 
         area = distance_area(layer)
+        measured = 0
         layer.StartTransaction()
         try:
             layer.ResetReading()
             for feature in layer:
-                feature.SetField(
-                    index, measure(feature.GetGeometryRef(), area))
+                value = measure(feature.GetGeometryRef(), area)
+                if value is None:
+                    feature.SetFieldNull(index)
+                else:
+                    feature.SetField(index, value)
+                    measured += 1
                 layer.SetFeature(feature)
             layer.CommitTransaction()
         except Exception:
             layer.RollbackTransaction()
             raise
+        if not measured:
+            # Метрики нет ни у одного объекта: поле лишнее, убираем.
+            layer.DeleteField(index)
+            return False
         return True
     finally:
         dataset = None
