@@ -61,6 +61,7 @@ def _write_layer(path, layer, fields):
     # Скрипт запускается обычным Python, поэтому пакет импортируется
     # только после _load_terrain().
     from qgis_xtopo.core import spatialite
+    from qgis_xtopo.core import length_field
 
     spatial_ref = layer.GetSpatialRef()
     driver = ogr.GetDriverByName("SQLite")
@@ -74,6 +75,10 @@ def _write_layer(path, layer, fields):
     )
     for name, kind in fields:
         target.CreateField(ogr.FieldDefn(name, kind))
+    # Длина линии нужна фильтрам рендерера и подписям: `$length` в кадре
+    # считается по каждой вершине, а изолиний в кадре сотни тысяч.
+    length_field.create_field(target)
+    area = length_field.distance_area(layer)
     target.StartTransaction()
     written = 0
     for feature in layer:
@@ -88,6 +93,10 @@ def _write_layer(path, layer, fields):
         for name, _kind in fields:
             item.SetField(name, feature.GetField(name))
         item.SetGeometry(geometry)
+        item.SetField(
+            length_field.LENGTH_FIELD,
+            length_field.length_meters(geometry, area),
+        )
         target.CreateFeature(item)
         item = None
         written += 1

@@ -13,8 +13,8 @@ from pathlib import Path
 
 from .bbox import BBox
 from . import (
-    dem_sources, disk_space, i18n, net, slope_style, sonny, spatialite,
-    terrain_cache,
+    dem_sources, disk_space, i18n, length_field, net, slope_style, sonny,
+    spatialite, terrain_cache,
 )
 from .download_speed import (
     SLOW_DOWNLOAD_RATE, SLOW_DOWNLOAD_WINDOW, SlowDownload,
@@ -3700,6 +3700,9 @@ def _finish_isoline_set(config, shape_path, suffix, progress,
         (config.vector_dir / f"isolines_glacier{suffix}.sqlite").unlink(
             missing_ok=True
         )
+        # Без ледников длина считается здесь: при разрезании по ледникам
+        # её считает сам разрез.
+        length_field.add_length_field(destination)
         shutil.copy2(destination, regular_destination)
     return destination
 
@@ -3885,6 +3888,11 @@ def _split_isolines_by_glaciers(config, shape_path, progress=None,
             field = definition.GetFieldDefn(index)
             glacier_target.CreateField(field)
             regular_target.CreateField(field)
+        # Длина считается заново: куски ледниковых изолиний короче
+        # исходных линий, а поле нужно фильтрам рендерера и подписям.
+        length_field.create_field(glacier_target)
+        length_field.create_field(regular_target)
+        area = length_field.distance_area(source_layer)
         # Без транзакции SQLite фиксирует каждую линию отдельно, и
         # запись изолиний занимает больше времени, чем их расчёт.
         glacier_target.StartTransaction()
@@ -3918,7 +3926,12 @@ def _split_isolines_by_glaciers(config, shape_path, progress=None,
                 item = ogr.Feature(glacier_target.GetLayerDefn())
                 for index in range(field_count):
                     item.SetField(index, feature.GetField(index))
-                item.SetGeometry(_flat_line(piece))
+                line = _flat_line(piece)
+                item.SetGeometry(line)
+                item.SetField(
+                    length_field.LENGTH_FIELD,
+                    length_field.length_meters(line, area),
+                )
                 glacier_target.CreateFeature(item)
                 glacier_written += 1
             outside = _geometry_lines(remainder) if remainder is not None else []
@@ -3926,7 +3939,12 @@ def _split_isolines_by_glaciers(config, shape_path, progress=None,
                 item = ogr.Feature(regular_target.GetLayerDefn())
                 for index in range(field_count):
                     item.SetField(index, feature.GetField(index))
-                item.SetGeometry(_flat_line(piece))
+                line = _flat_line(piece)
+                item.SetGeometry(line)
+                item.SetField(
+                    length_field.LENGTH_FIELD,
+                    length_field.length_meters(line, area),
+                )
                 regular_target.CreateFeature(item)
                 regular_written += 1
         glacier_target.CommitTransaction()
