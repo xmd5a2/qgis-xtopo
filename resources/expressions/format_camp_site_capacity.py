@@ -5,10 +5,16 @@ import re
 # Число мест под палатки берётся из тега, а не из текста имени: при
 # отрисовке подписи разбирать текст не нужно.
 CAPACITY_FIELD = "capacity:tents"
+# Значение количества мест: «10», «1-2», «5+».
+CAPACITY_VALUE_RE = re.compile(r"^\d+(?:-\d+)?\+?$")
 
 
 def _capacity(feature):
-    """Число мест из тега ``capacity:tents``; None — тега нет."""
+    """Количество мест из тега ``capacity:tents``; None — тега нет.
+
+    Значение берётся как есть: диапазон («1-2») и «плюс» («5+»)
+    показываются в подписи так же, как записаны в теге.
+    """
     if feature is None:
         return None
     try:
@@ -17,11 +23,10 @@ def _capacity(feature):
         return None
     if value is None:
         return None
-    digits = re.search(r"\d+", str(value))
-    if not digits:
+    text = str(value).strip()
+    if not CAPACITY_VALUE_RE.match(text):
         return None
-    count = int(digits.group(0))
-    return count if count > 0 else None
+    return text
 
 
 @qgsfunction(args='auto', group='Custom', handlesnull=True)
@@ -32,5 +37,5 @@ def format_camp_site_capacity(name, feature, parent):
     if count is None:
         return text
     if not text:
-        return "x%d" % count
-    return "x%d (%s)" % (count, text)
+        return "x%s" % count
+    return "x%s (%s)" % (count, text)

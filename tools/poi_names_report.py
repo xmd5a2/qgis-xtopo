@@ -38,7 +38,7 @@ DATA = Path(
 )
 SECTION = re.compile(r"^## .*\(([a-z_]+)\)\s*$")
 # Пометка в примерах: сколько мест ушло в тег ``capacity:tents``.
-CAPACITY_NOTE = re.compile(r"\[capacity:tents=(\d+)\]")
+CAPACITY_NOTE = re.compile(r"\[capacity:tents=([^\]]+)\]")
 
 
 def load_rules():

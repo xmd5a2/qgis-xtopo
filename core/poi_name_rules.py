@@ -395,21 +395,21 @@ CAPACITY_RE = re.compile(
     re.IGNORECASE,
 )
 
-# «Куча палаток» — это «5+ палаток»: число не названо, но мест много.
+# «Куча палаток» — число мест не названо, известен только минимум.
 CAPACITY_MANY_RE = re.compile(
     rf"\b(?P<many>куч\w*|много|множество|a\s+lot\s+of|lots\s+of|many|"
     rf"plenty\s+of)\s+(?P<many_unit>{TENT_WORD})\b",
     re.IGNORECASE,
 )
-CAPACITY_MANY = 5
 
-# «Несколько палаток» — это два места: меньше двух не бывает.
+# «Несколько палаток» — тоже число не названо: меньше двух не бывает.
 CAPACITY_FEW_RE = re.compile(
     rf"\b(?:несколько|пара|пару|a\s+few|a\s+couple\s+of|couple\s+of)\s+"
     rf"(?P<few_unit>{TENT_WORD})\b",
     re.IGNORECASE,
 )
-CAPACITY_FEW = 2
+# Оба размытых случая записываются одинаково: минимум два места.
+CAPACITY_OPEN = "2+"
 
 # Сведения о воде в описании родника/питьевой воды.  «Вода есть» — подпись
 # снимается, значок остаётся; «воды нет / сухой / плохая» — объект убирается
@@ -757,16 +757,18 @@ def _ru_capacity(number, unit):
     return f"{text} {_plural_ru(count, CAPACITY_FORMS[_unit_noun(unit)])}"
 
 
-def _capacity_number(number):
-    """Число из записи количества: «1-2» → 1, «5+» → 5, «one» → 1.
+def _capacity_value(number):
+    """Значение количества мест для тега: «1-2» → ``1-2``, «one» → ``1``.
 
-    Из диапазона берётся нижняя граница: это гарантированное число
-    мест, верхняя граница — только обещание.
+    Диапазон и «плюс» сохраняются: в теге пишется так же, как в имени.
     """
-    digits = re.search(r"\d+", str(number))
-    if digits:
-        return int(digits.group(0))
-    return WORD_NUMBERS.get(str(number).lower().strip("+- "))
+    text = re.sub(r"\s*[-–—]\s*", "-", str(number).strip())
+    text = re.sub(r"\s*(?:или|\bor\b)\s*", "-", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s*\+\s*", "+", text)
+    word = WORD_NUMBERS.get(text.lower())
+    if word is not None:
+        return str(word)
+    return text
 
 
 def _clean_segment(text, kind):
@@ -780,35 +782,35 @@ def _clean_segment(text, kind):
     if not text:
         return "", None
     capacity = []
-    count = None
+    value = None
     for match in CAPACITY_FEW_RE.finditer(text):
         unit = match.group("few_unit")
-        item = f"{CAPACITY_FEW} {_plural_ru(CAPACITY_FEW, CAPACITY_FORMS[_unit_noun(unit)])}"
+        item = _ru_capacity(CAPACITY_OPEN, unit)
         if item.lower() not in [x.lower() for x in capacity]:
             capacity.append(item)
-        if count is None:
-            count = CAPACITY_FEW
+        if value is None:
+            value = CAPACITY_OPEN
     for match in CAPACITY_MANY_RE.finditer(text):
         unit = match.group("many_unit")
-        item = f"{CAPACITY_MANY}+ {_plural_ru(CAPACITY_MANY, CAPACITY_FORMS[_unit_noun(unit)])}"
+        item = _ru_capacity(CAPACITY_OPEN, unit)
         if item.lower() not in [x.lower() for x in capacity]:
             capacity.append(item)
-        if count is None:
-            count = CAPACITY_MANY
+        if value is None:
+            value = CAPACITY_OPEN
     for match in CAPACITY_RE.finditer(text):
         number = match.group("num") or match.group("word_num")
         unit = match.group("unit") or match.group("word_unit")
         item = _ru_capacity(number, unit)
         if item.lower() not in [x.lower() for x in capacity]:
             capacity.append(item)
-        if count is None:
-            count = _capacity_number(number)
+        if value is None:
+            value = _capacity_value(number)
     if capacity:
-        if kind == "camp_site" and count is not None:
+        if kind == "camp_site" and value is not None:
             # Кемпингу количество мест показывается значением тега, а не
             # словами в имени.
-            return "", count
-        return ", ".join(capacity), count
+            return "", value
+        return ", ".join(capacity), value
     cleaned = text
     for phrase in JUNK_PHRASES.get(kind, ()):
         cleaned = _sub_junk(cleaned, phrase)
@@ -849,9 +851,10 @@ def _clean_segment(text, kind):
 def clean_name_and_capacity(value, kind):
     """Чистит имя и возвращает вместе с числом мест из описания.
 
-    Возвращает пару ``(имя, число мест)``; число — ``None``, если в
-    описании мест не названо.  Количество мест у кемпинга — данные
-    (тег ``capacity:tents``), поэтому в имя оно не попадает.
+    Возвращает пару ``(имя, количество мест)``; количество — ``None``,
+    если в описании мест не названо.  Это строка: ``10``, ``1-2``,
+    ``5+``, ``2+``.  Количество мест у кемпинга — данные (тег
+    ``capacity:tents``), поэтому в имя оно не попадает.
     """
     text = " ".join(str(value).split())
     if not text:
@@ -874,17 +877,17 @@ def clean_name_and_capacity(value, kind):
             cyrillic = re.search(r"[а-яё]", season.group(0), re.IGNORECASE)
             return ("вне сезона" if cyrillic else "off season"), None
     kept = []
-    count = None
+    value = None
     for piece, separator in _segments(text):
-        cleaned, piece_count = _clean_segment(piece, kind)
-        if count is None and piece_count is not None:
-            count = piece_count
+        cleaned, piece_value = _clean_segment(piece, kind)
+        if value is None and piece_value is not None:
+            value = piece_value
         if not cleaned:
             continue
         if kept:
             kept.append(separator if separator.strip() else " ")
         kept.append(cleaned)
-    return "".join(kept).strip(" ,;"), count
+    return "".join(kept).strip(" ,;"), value
 
 
 def clean_name(value, kind):

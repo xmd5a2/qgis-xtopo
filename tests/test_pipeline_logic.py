@@ -7403,7 +7403,7 @@ class PoiNameTest(unittest.TestCase):
             rows = self._rows(directory, "camp_site")
             # Число мест — данные в теге, в имени его больше нет.
             self.assertEqual(
-                [row["capacity:tents"] for row in rows], ["10", "5", "1"],
+                [row["capacity:tents"] for row in rows], ["10", "2+", "1"],
             )
             self.assertIsNone(rows[0]["name"])
             self.assertIsNone(rows[1]["name"])
@@ -7450,10 +7450,9 @@ class PoiNameTest(unittest.TestCase):
             stats = poi_names.apply(directory)
             self.assertEqual(stats["capacity"], 3)
             rows = self._rows(directory, "camp_site")
-            # Из диапазона и «+» берётся нижняя граница — гарантированное
-            # число мест.
+            # Диапазон и «плюс» пишутся как есть: 1-2 и 5+.
             self.assertEqual(
-                [row["capacity:tents"] for row in rows], ["10", "5", "1"],
+                [row["capacity:tents"] for row in rows], ["10", "5+", "1-2"],
             )
             # В имени числа нет: подпись собирается из тега.
             for row in rows:
@@ -7503,7 +7502,7 @@ class PoiNameTest(unittest.TestCase):
                 rows[0]["name_original:official_name"], "Лагерь",
             )
 
-    def test_few_tents_are_two(self):
+    def test_few_tents_are_open_value(self):
         with tempfile.TemporaryDirectory() as directory:
             self._layer(directory, "camp_site", [
                 {"name": "Поляна на несколько палаток с костровищем"},
@@ -7511,8 +7510,9 @@ class PoiNameTest(unittest.TestCase):
             ])
             poi_names.apply(directory)
             rows = self._rows(directory, "camp_site")
+            # Число не названо — известен только минимум.
             self.assertEqual(
-                [row["capacity:tents"] for row in rows], ["2", "2"],
+                [row["capacity:tents"] for row in rows], ["2+", "2+"],
             )
             self.assertIsNone(rows[0]["name"])
             self.assertIsNone(rows[1]["name"])

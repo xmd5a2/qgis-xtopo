@@ -175,6 +175,11 @@ class LabelAbbreviationTests(unittest.TestCase):
         )
         # Без названия скобок и пробела нет.
         self.assertEqual(self._camp("", feature), "x5")
+        # Диапазон и «плюс» показываются так же, как записаны в теге.
+        feature.setAttribute("capacity:tents", "1-2")
+        self.assertEqual(self._camp("", feature), "x1-2")
+        feature.setAttribute("capacity:tents", "5+")
+        self.assertEqual(self._camp("", feature), "x5+")
         # Без тега подпись не меняется.
         self.assertEqual(
             self._camp("Кемпинг Дружба", QgsFeature(fields)),

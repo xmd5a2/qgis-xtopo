@@ -67,6 +67,8 @@ CAPACITY_TENTS = "capacity:tents"
 CAPACITY = "capacity"
 # «Есть вода» в описании кемпинга — тоже данные, а не подпись.
 DRINKING_WATER = "drinking_water"
+# Значение количества мест в теге: «10», «1-2», «5+».
+CAPACITY_VALUE_RE = re.compile(r"^\d+(?:-\d+)?\+?$")
 
 
 def enabled(config):
@@ -97,6 +99,19 @@ def _text(value):
     if value is None:
         return ""
     return str(value)
+
+
+def _capacity_value(text):
+    """Количество мест из тега; ``None`` — значения нет.
+
+    Принимаются ``10``, ``1-2``, ``5+``: сколько мест написано, столько
+    и записано.  Нечисловое значение (``yes``, ``12;15``) значением не
+    считается.
+    """
+    value = _text(text).strip()
+    if not CAPACITY_VALUE_RE.match(value):
+        return None
+    return value
 
 
 def _ensure_column(connection, table, columns, name):
@@ -163,20 +178,18 @@ def _clean_layer(path, kind, stats, cancel=None):
                     count = found
             capacity_update = None
             if kind == "camp_site":
-                # Число мест: тег важнее описания, описание — последний
-                # источник.  В тег пишется однозначное число.
-                tag_capacity = None
-                for value in capacity_values:
-                    digits = re.search(r"\d+", _text(value))
-                    if digits:
-                        tag_capacity = int(digits.group(0))
-                        break
+                # Количество мест: тег важнее описания, описание — последний
+                # источник.  Значение пишется в тег как есть: диапазон
+                # («1-2») и «плюс» («5+») сохраняются.
+                tag_capacity = _capacity_value(_text(capacity_values[0]))
+                if tag_capacity is None:
+                    tag_capacity = _capacity_value(_text(capacity_values[1]))
                 if tag_capacity is None:
                     tag_capacity = count
                 if (tag_capacity is not None
                         and _text(capacity_values[0]).strip()
-                        != str(tag_capacity)):
-                    capacity_update = str(tag_capacity)
+                        != tag_capacity):
+                    capacity_update = tag_capacity
                     stats["capacity"] += 1
             changed = [
                 (name, result, value)
