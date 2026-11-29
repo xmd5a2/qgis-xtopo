@@ -5662,6 +5662,113 @@ class ResidentialScaleFillTest(unittest.TestCase):
         )
 
 
+SCALE_TERM = re.compile(
+    r"^\(?@map_scale >= ([0-9.]+) AND @map_scale < ([0-9.]+)\)?$"
+    r"|^\(?@map_scale >= ([0-9.]+)\)?$"
+    r"|^\(?@map_scale < ([0-9.]+)\)?$"
+)
+
+
+def _split_top_level(text, operator):
+    """Разбить выражение по оператору вне скобок."""
+    parts = []
+    depth = 0
+    start = 0
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif depth == 0 and text.startswith(operator, index):
+            parts.append(text[start:index])
+            index += len(operator)
+            start = index
+            continue
+        index += 1
+    parts.append(text[start:])
+    return parts
+
+
+def _strip_outer_parentheses(text):
+    """Снять внешние скобки, если они охватывают всё выражение."""
+    text = text.strip()
+    if not (text.startswith("(") and text.endswith(")")):
+        return text
+    depth = 0
+    for position, char in enumerate(text):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                if position == len(text) - 1:
+                    return text[1:-1].strip()
+                break
+    return text
+
+
+def _scale_intervals(term):
+    """Интервалы масштаба, если член AND перечисляет их подряд."""
+    parts = [
+        _strip_outer_parentheses(part)
+        for part in _split_top_level(term, " OR ")
+    ]
+    if len(parts) < 2:
+        return None
+    intervals = []
+    for part in parts:
+        match = SCALE_TERM.match(part)
+        if not match:
+            return None
+        low = match.group(1) or match.group(3)
+        high = match.group(2) or match.group(4)
+        intervals.append((float(low) if low else None,
+                          float(high) if high else None))
+    return intervals
+
+
+class ScaleChainFilterTest(unittest.TestCase):
+    """Фильтры правил не перечисляют диапазоны масштаба подряд.
+
+    Перечисление интервалов — наследие прежней схемы подавления
+    значков: такой фильтр ничего не запрещает, но занимает десятки
+    килобайт на правило и замедляет подготовку выражений в каждом
+    кадре.  Диапазон масштаба задаётся одним условием.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
+        }
+
+    def test_filters_do_not_enumerate_scales(self):
+        checked = 0
+        for name, layer in self.layers.items():
+            for rule in layer.iter("rule"):
+                expression = rule.get("filter") or ""
+                for term in _split_top_level(expression, " AND "):
+                    self.assertIsNone(
+                        _scale_intervals(term),
+                        f"{name}: фильтр перечисляет диапазоны масштаба",
+                    )
+                checked += 1
+        self.assertTrue(checked, "в шаблоне нет правил")
+
+    def test_scale_conditions_stay_in_filters(self):
+        """Границы диапазонов масштаба остались в фильтрах."""
+        found = 0
+        for layer in self.layers.values():
+            for rule in layer.iter("rule"):
+                expression = rule.get("filter") or ""
+                if "@map_scale >=" in expression:
+                    found += 1
+        self.assertTrue(found, "в шаблоне нет границ диапазонов масштаба")
+
+
 class AreaFieldFilterTest(unittest.TestCase):
     """Фильтры по площади должны уходить в SQL, а не считаться в кадре."""
 

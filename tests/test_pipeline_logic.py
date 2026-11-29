@@ -5140,6 +5140,94 @@ class CemeteryStageOrderTest(unittest.TestCase):
         self.assertLess(station, poi)
 
 
+class WordRulesTest(unittest.TestCase):
+    """Правила замены слов в названиях."""
+
+    def test_replaces_whole_word_only(self):
+        from qgis_xtopo.core.word_rules import apply_rules, build_rules
+
+        rules = build_rules((("остров", "о."), ("лесничество", "леснич.")))
+        text, _low, _folded = apply_rules("Островский лесничество", rules)
+        self.assertEqual(text, "Островский леснич.")
+
+    def test_skips_name_of_one_word(self):
+        from qgis_xtopo.core.word_rules import apply_rules, build_rules
+
+        rules = build_rules((("остров", "о."),), skip_whole=True)
+        text, _low, _folded = apply_rules("Остров", rules)
+        self.assertEqual(text, "Остров")
+        rules = build_rules((("остров", "о."),))
+        text, _low, _folded = apply_rules("Остров", rules)
+        self.assertEqual(text, "о.")
+
+    def test_keeps_other_words_untouched(self):
+        from qgis_xtopo.core.word_rules import apply_rules, build_rules
+
+        rules = build_rules((("река", "р."),))
+        text, _low, _folded = apply_rules("Река Тихая", rules)
+        self.assertEqual(text, "р. Тихая")
+
+    def test_lowercase_stays_in_sync(self):
+        from qgis_xtopo.core.word_rules import apply_rules, build_rules
+
+        rules = build_rules((("река", "р."),))
+        text, low, folded = apply_rules("Река Тихая", rules)
+        self.assertEqual(low, text.lower())
+        self.assertEqual(folded, text.casefold())
+
+
+class ExpressionSpeedUpTest(unittest.TestCase):
+    """Функции выражений вызываются без разбора сигнатуры.
+
+    QGIS на каждый вызов разбирает сигнатуру функции (`inspect.signature`),
+    это около 7 мкс.  Вызовов на кадр тысячи, поэтому подпись разбирается
+    один раз — при регистрации.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from tests import qgis_app
+
+        qgis_app()
+        from qgis_xtopo.core.expressions import load_expressions, speed_up_functions
+
+        load_expressions()
+        speed_up_functions()
+
+    def _function(self, name):
+        from qgis.core import QgsExpression
+
+        found = [
+            function for function in QgsExpression.Functions()
+            if str(function.name()) == name
+        ]
+        self.assertEqual(len(found), 1, name)
+        return found[0]
+
+    def test_functions_use_the_fast_wrapper(self):
+        self.assertEqual(
+            type(self._function("format_place_name")).__name__,
+            "FastExpressionFunction",
+        )
+        self.assertEqual(
+            type(self._function("pick_name_part")).__name__,
+            "FastExpressionFunction",
+        )
+
+    def test_second_call_changes_nothing(self):
+        from qgis_xtopo.core.expressions import speed_up_functions
+
+        self.assertEqual(speed_up_functions(), 0)
+
+    def test_function_still_evaluates(self):
+        from qgis.core import QgsExpression, QgsExpressionContext
+
+        expression = QgsExpression("format_place_name('Нижний Новгород', 999, 'ru')")
+        context = QgsExpressionContext()
+        expression.prepare(context)
+        self.assertEqual(expression.evaluate(context), "Ниж. Новгород")
+
+
 class RenderFieldsStageOrderTest(unittest.TestCase):
     """Поля для шаблона считаются после упаковки слоёв.
 

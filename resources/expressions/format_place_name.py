@@ -112,18 +112,32 @@ PLACE_PHRASES = (
 WORD_EDGE = r"0-9A-Za-zА-Яа-яЁё-"
 
 
-def _replace_phrase(text, phrase, short, skip_whole=False):
-    """Заменяет фразу целиком, не задевая похожие слова.
+def _word_rules():
+    """Модуль ядра с общими правилами замены слов."""
+    try:
+        from qgis_xtopo.core import word_rules
 
-    При skip_whole название, состоящее только из этого слова, не
-    меняется: иначе «Остров» превратился бы в «о.», а «Мыс» — в «м.».
-    """
-    pattern = (
-        r"(?<![{edges}]){phrase}(?![{edges}])"
-    ).format(edges=WORD_EDGE, phrase=re.escape(phrase))
-    if skip_whole and re.fullmatch(pattern, text, flags=re.IGNORECASE):
-        return text
-    return re.sub(pattern, short, text, flags=re.IGNORECASE)
+        return word_rules
+    except Exception:
+        pass
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "core" / "word_rules.py"
+    spec = importlib.util.spec_from_file_location(
+        "qgis_xtopo_word_rules", path
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_RULES = _word_rules()
+
+# Правила собраны один раз при загрузке модуля: выражений подписей на
+# кадр тысячи, а правил в списках десятки.
+PHRASE_RULES = _RULES.build_rules(PLACE_PHRASES)
+TYPE_RULES = _RULES.build_rules(PLACE_TYPE_WORDS, skip_whole=True)
 
 
 @qgsfunction(args='auto', group='Custom')
@@ -133,65 +147,64 @@ def format_place_name(name, population, name_pref_suf_lang, feature, parent):
     if "name" == n.lower(): n = ""
     if "name ?" == n.lower(): n = ""
 
-    for phrase, short in PLACE_PHRASES:
-        n = _replace_phrase(n, phrase, short)
-    for word, short in PLACE_TYPE_WORDS:
-        n = _replace_phrase(n, word, short, skip_whole=True)
+    low = n.lower()
+    n, low, _folded = _RULES.apply_rules(n, PHRASE_RULES, low)
+    n, low, _folded = _RULES.apply_rules(n, TYPE_RULES, low)
 
-    if "верхняя" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("верхняя","Верх.", n, flags=re.IGNORECASE)
-    elif "верхний" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("верхний","Верх.", n, flags=re.IGNORECASE)
-    elif "верхние" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("верхние","Верх.", n, flags=re.IGNORECASE)
-    elif "верхнее" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("верхнее","Верх.", n, flags=re.IGNORECASE)
-    elif "средняя" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("средняя","Средн.", n, flags=re.IGNORECASE)
-    elif "средний" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("средний","Средн.", n, flags=re.IGNORECASE)
-    elif "средние" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("средние","Средн.", n, flags=re.IGNORECASE)
-    elif "среднее" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("среднее","Средн.", n, flags=re.IGNORECASE)
-    elif "красная" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("красная","Кр.", n, flags=re.IGNORECASE)
-    elif "красный" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("красный","Кр.", n, flags=re.IGNORECASE)
-    elif "красные" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("красные","Кр.", n, flags=re.IGNORECASE)
-    elif "красное" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("красное","Кр.", n, flags=re.IGNORECASE)
-    elif "старая" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("старая","Стар.", n, flags=re.IGNORECASE)
-    elif "старый" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("старый","Стар.", n, flags=re.IGNORECASE)
-    elif "старые" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("старые","Стар.", n, flags=re.IGNORECASE)
-    elif "старое" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("старое","Стар.", n, flags=re.IGNORECASE)
-    elif "нижняя" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("нижняя","Ниж.", n, flags=re.IGNORECASE)
-    elif "нижний" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("нижний","Ниж.", n, flags=re.IGNORECASE)
-    elif "нижние" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("нижние","Ниж.", n, flags=re.IGNORECASE)
-    elif "нижнее" in n.lower() and " " in n and "." not in n.lower(): n = re.sub("нижнее","Ниж.", n, flags=re.IGNORECASE)
+    if "верхняя" in low and " " in n and "." not in low: n = re.sub("верхняя","Верх.", n, flags=re.IGNORECASE)
+    elif "верхний" in low and " " in n and "." not in low: n = re.sub("верхний","Верх.", n, flags=re.IGNORECASE)
+    elif "верхние" in low and " " in n and "." not in low: n = re.sub("верхние","Верх.", n, flags=re.IGNORECASE)
+    elif "верхнее" in low and " " in n and "." not in low: n = re.sub("верхнее","Верх.", n, flags=re.IGNORECASE)
+    elif "средняя" in low and " " in n and "." not in low: n = re.sub("средняя","Средн.", n, flags=re.IGNORECASE)
+    elif "средний" in low and " " in n and "." not in low: n = re.sub("средний","Средн.", n, flags=re.IGNORECASE)
+    elif "средние" in low and " " in n and "." not in low: n = re.sub("средние","Средн.", n, flags=re.IGNORECASE)
+    elif "среднее" in low and " " in n and "." not in low: n = re.sub("среднее","Средн.", n, flags=re.IGNORECASE)
+    elif "красная" in low and " " in n and "." not in low: n = re.sub("красная","Кр.", n, flags=re.IGNORECASE)
+    elif "красный" in low and " " in n and "." not in low: n = re.sub("красный","Кр.", n, flags=re.IGNORECASE)
+    elif "красные" in low and " " in n and "." not in low: n = re.sub("красные","Кр.", n, flags=re.IGNORECASE)
+    elif "красное" in low and " " in n and "." not in low: n = re.sub("красное","Кр.", n, flags=re.IGNORECASE)
+    elif "старая" in low and " " in n and "." not in low: n = re.sub("старая","Стар.", n, flags=re.IGNORECASE)
+    elif "старый" in low and " " in n and "." not in low: n = re.sub("старый","Стар.", n, flags=re.IGNORECASE)
+    elif "старые" in low and " " in n and "." not in low: n = re.sub("старые","Стар.", n, flags=re.IGNORECASE)
+    elif "старое" in low and " " in n and "." not in low: n = re.sub("старое","Стар.", n, flags=re.IGNORECASE)
+    elif "нижняя" in low and " " in n and "." not in low: n = re.sub("нижняя","Ниж.", n, flags=re.IGNORECASE)
+    elif "нижний" in low and " " in n and "." not in low: n = re.sub("нижний","Ниж.", n, flags=re.IGNORECASE)
+    elif "нижние" in low and " " in n and "." not in low: n = re.sub("нижние","Ниж.", n, flags=re.IGNORECASE)
+    elif "нижнее" in low and " " in n and "." not in low: n = re.sub("нижнее","Ниж.", n, flags=re.IGNORECASE)
 
-    elif n.lower().startswith('левая '): n = re.sub("^левая ","Лев. ", n, flags=re.IGNORECASE)
-    elif n.lower().startswith('левый '): n = re.sub("^левый ","Лев. ", n, flags=re.IGNORECASE)
-    elif n.lower().startswith('левые '): n = re.sub("^левые ","Лев. ", n, flags=re.IGNORECASE)
-    elif n.lower().startswith('левое '): n = re.sub("^левое ","Лев. ", n, flags=re.IGNORECASE)
-    elif n.lower().endswith(' левая'): n = re.sub(" левая$"," лев.", n, flags=re.IGNORECASE)
-    elif n.lower().endswith(' левый'): n = re.sub(" левый$"," лев.", n, flags=re.IGNORECASE)
-    elif n.lower().endswith(' левые'): n = re.sub(" левые$"," лев.", n, flags=re.IGNORECASE)
-    elif n.lower().endswith(' левое'): n = re.sub(" левое$", "лев.", n, flags=re.IGNORECASE)
-    elif n.lower().startswith('правая '): n = re.sub("^правая ","Прав. ", n, flags=re.IGNORECASE)
-    elif n.lower().startswith('правый '): n = re.sub("^правый ","Прав. ", n, flags=re.IGNORECASE)
-    elif n.lower().startswith('правые '): n = re.sub("^правые ","Прав. ", n, flags=re.IGNORECASE)
-    elif n.lower().startswith('правое '): n = re.sub("^правое ","Прав. ", n, flags=re.IGNORECASE)
-    elif n.lower().endswith(' правая'): n = re.sub(" правая$"," прав.", n, flags=re.IGNORECASE)
-    elif n.lower().endswith(' правый'): n = re.sub(" правый$"," прав.", n, flags=re.IGNORECASE)
-    elif n.lower().endswith(' правые'): n = re.sub(" правые$"," прав.", n, flags=re.IGNORECASE)
-    elif n.lower().endswith(' правое'): n = re.sub(" правое$", "прав.", n, flags=re.IGNORECASE)
+    elif low.startswith('левая '): n = re.sub("^левая ","Лев. ", n, flags=re.IGNORECASE)
+    elif low.startswith('левый '): n = re.sub("^левый ","Лев. ", n, flags=re.IGNORECASE)
+    elif low.startswith('левые '): n = re.sub("^левые ","Лев. ", n, flags=re.IGNORECASE)
+    elif low.startswith('левое '): n = re.sub("^левое ","Лев. ", n, flags=re.IGNORECASE)
+    elif low.endswith(' левая'): n = re.sub(" левая$"," лев.", n, flags=re.IGNORECASE)
+    elif low.endswith(' левый'): n = re.sub(" левый$"," лев.", n, flags=re.IGNORECASE)
+    elif low.endswith(' левые'): n = re.sub(" левые$"," лев.", n, flags=re.IGNORECASE)
+    elif low.endswith(' левое'): n = re.sub(" левое$", "лев.", n, flags=re.IGNORECASE)
+    elif low.startswith('правая '): n = re.sub("^правая ","Прав. ", n, flags=re.IGNORECASE)
+    elif low.startswith('правый '): n = re.sub("^правый ","Прав. ", n, flags=re.IGNORECASE)
+    elif low.startswith('правые '): n = re.sub("^правые ","Прав. ", n, flags=re.IGNORECASE)
+    elif low.startswith('правое '): n = re.sub("^правое ","Прав. ", n, flags=re.IGNORECASE)
+    elif low.endswith(' правая'): n = re.sub(" правая$"," прав.", n, flags=re.IGNORECASE)
+    elif low.endswith(' правый'): n = re.sub(" правый$"," прав.", n, flags=re.IGNORECASE)
+    elif low.endswith(' правые'): n = re.sub(" правые$"," прав.", n, flags=re.IGNORECASE)
+    elif low.endswith(' правое'): n = re.sub(" правое$", "прав.", n, flags=re.IGNORECASE)
 
-    elif "малая" in n.lower() and " " in n: n = re.sub("малая","Мал.", n, flags=re.IGNORECASE)
-    elif "малый" in n.lower() and " " in n: n = re.sub("малый","Мал.", n, flags=re.IGNORECASE)
-    elif "малые" in n.lower() and " " in n and 'о-ва' not in n: n = re.sub("малые","Мал.", n, flags=re.IGNORECASE)
-    elif "малое" in n.lower() and " " in n: n = re.sub("малое","Мал.", n, flags=re.IGNORECASE)
-    elif "большая" in n.lower() and " " in n: n = re.sub("большая","Бол.", n, flags=re.IGNORECASE)
-    elif "большой" in n.lower() and " " in n: n = re.sub("большой","Бол.", n, flags=re.IGNORECASE)
-    elif "большие" in n.lower() and " " in n and 'о-ва' not in n: n = re.sub("большие","Бол.", n, flags=re.IGNORECASE)
-    elif "большое" in n.lower() and " " in n and 'торф' not in n and 'ебольшое' not in n and "." not in n.lower(): n = re.sub("большое","Бол.", n, flags=re.IGNORECASE)
-    elif n.lower().startswith('новая '): n = re.sub("^новая ","Нов. ", n, flags=re.IGNORECASE)
-    elif n.lower().startswith('новый '): n = re.sub("^новый ","Нов. ", n, flags=re.IGNORECASE)
-    elif n.lower().startswith('новые '): n = re.sub("^новые ","Нов. ", n, flags=re.IGNORECASE)
-    elif n.lower().startswith('новое '): n = re.sub("^новое ","Нов. ", n, flags=re.IGNORECASE)
-    elif n.lower().endswith(' новая'): n = re.sub(" новая$"," Нов.", n, flags=re.IGNORECASE)
-    elif n.lower().endswith(' новый'): n = re.sub(" новый$"," Нов.", n, flags=re.IGNORECASE)
-    elif n.lower().endswith(' новые'): n = re.sub(" новые$"," Нов.", n, flags=re.IGNORECASE)
-    elif n.lower().endswith(' новое'): n = re.sub(" новое$", "Нов.", n, flags=re.IGNORECASE)
+    elif "малая" in low and " " in n: n = re.sub("малая","Мал.", n, flags=re.IGNORECASE)
+    elif "малый" in low and " " in n: n = re.sub("малый","Мал.", n, flags=re.IGNORECASE)
+    elif "малые" in low and " " in n and 'о-ва' not in n: n = re.sub("малые","Мал.", n, flags=re.IGNORECASE)
+    elif "малое" in low and " " in n: n = re.sub("малое","Мал.", n, flags=re.IGNORECASE)
+    elif "большая" in low and " " in n: n = re.sub("большая","Бол.", n, flags=re.IGNORECASE)
+    elif "большой" in low and " " in n: n = re.sub("большой","Бол.", n, flags=re.IGNORECASE)
+    elif "большие" in low and " " in n and 'о-ва' not in n: n = re.sub("большие","Бол.", n, flags=re.IGNORECASE)
+    elif "большое" in low and " " in n and 'торф' not in n and 'ебольшое' not in n and "." not in low: n = re.sub("большое","Бол.", n, flags=re.IGNORECASE)
+    elif low.startswith('новая '): n = re.sub("^новая ","Нов. ", n, flags=re.IGNORECASE)
+    elif low.startswith('новый '): n = re.sub("^новый ","Нов. ", n, flags=re.IGNORECASE)
+    elif low.startswith('новые '): n = re.sub("^новые ","Нов. ", n, flags=re.IGNORECASE)
+    elif low.startswith('новое '): n = re.sub("^новое ","Нов. ", n, flags=re.IGNORECASE)
+    elif low.endswith(' новая'): n = re.sub(" новая$"," Нов.", n, flags=re.IGNORECASE)
+    elif low.endswith(' новый'): n = re.sub(" новый$"," Нов.", n, flags=re.IGNORECASE)
+    elif low.endswith(' новые'): n = re.sub(" новые$"," Нов.", n, flags=re.IGNORECASE)
+    elif low.endswith(' новое'): n = re.sub(" новое$", "Нов.", n, flags=re.IGNORECASE)
 
     if n.lower().startswith("неизвестный"): n = re.sub("неизвестный","Неизвестн.",n, flags=re.IGNORECASE)
     if n.lower().endswith("неизвестный"): n = re.sub("неизвестный","неизвестн.",n, flags=re.IGNORECASE)

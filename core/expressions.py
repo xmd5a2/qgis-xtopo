@@ -1,4 +1,5 @@
 import importlib.util
+import inspect
 import sys
 from pathlib import Path
 
@@ -6,6 +7,16 @@ from .resources import resource_path
 
 
 _LOADED = False
+
+# Обёртки QGIS, которые заменили загруженные функции выражений.
+# QGIS не владеет ими (registerFunction без передачи владения), поэтому
+# ссылка должна жить: иначе Python удалит объект, а QGIS останется с
+# указателем на освобождённую память.
+_KEEP_ALIVE = []
+
+# Класс быстрой обёртки: создаётся один раз, иначе повторная замена
+# не отличила бы уже заменённые функции от обычных.
+_FAST_CLASS = None
 
 
 def load_expressions(progress=None, force=False):
@@ -35,7 +46,102 @@ def load_expressions(progress=None, force=False):
             if progress:
                 progress(f"WARNING: expression {path.name} failed: {exc}")
     _LOADED = True
+    speed_up_functions()
     return errors
+
+
+def _fast_function_class():
+    """Класс QGIS-обёртки с разбором сигнатуры один раз."""
+    global _FAST_CLASS
+    if _FAST_CLASS is not None:
+        return _FAST_CLASS
+    try:
+        from qgis.core.additions.qgsfunction import QgsPyExpressionFunction
+    except ImportError:
+        return None
+
+    class FastExpressionFunction(QgsPyExpressionFunction):
+        """Функция выражения без `inspect.signature` на каждый вызов.
+
+        QGIS на каждый вызов разбирает сигнатуру функции, это около
+        7 мкс.  Вызовов на кадр тысячи, поэтому подпись разбирается
+        один раз — при регистрации.
+        """
+
+        def __init__(self, source):
+            super().__init__(
+                source.function,
+                source.name(),
+                source.group(),
+                source.helpText(),
+                source.usesGeometry(None),
+                source.referencedColumns(None),
+                source.handlesNull(),
+                source.params_as_list,
+            )
+            parameters = inspect.signature(source.function).parameters
+            self._specials = tuple(
+                name for name in ("context", "feature", "parent")
+                if name in parameters
+            )
+
+        def func(self, values, context, parent, node):
+            kwargs = {}
+            for name in self._specials:
+                if name == "context":
+                    kwargs["context"] = context
+                elif name == "feature":
+                    kwargs["feature"] = context.feature() if context else None
+                else:
+                    kwargs["parent"] = parent
+            try:
+                if self.params_as_list:
+                    return self.function(values, **kwargs)
+                return self.function(*values, **kwargs)
+            except Exception as exc:  # noqa: BLE001 - ошибка в выражении
+                parent.setEvalErrorString(f"{exc}")
+                return None
+
+    _FAST_CLASS = FastExpressionFunction
+    return FastExpressionFunction
+
+
+def speed_up_functions():
+    """Заменяет обёртки QGIS на свои: без разбора сигнатуры на вызов.
+
+    Возвращает число заменённых функций.  Функции-выражения вызываются
+    тысячи раз на кадр, и разбор сигнатуры (`inspect.signature`) стоит
+    около 7 мкс на вызов — это заметная доля времени подписей.
+    """
+    try:
+        from qgis.core import QgsExpression
+    except ImportError:
+        return 0
+    fast_class = _fast_function_class()
+    if fast_class is None:
+        return 0
+    base_class = fast_class.__bases__[0]
+    sources = [
+        function for function in list(QgsExpression.Functions())
+        if isinstance(function, base_class)
+        and not isinstance(function, fast_class)
+    ]
+    replaced = 0
+    for source in sources:
+        try:
+            fast = fast_class(source)
+        except Exception:
+            continue
+        name = source.name()
+        if not QgsExpression.unregisterFunction(name):
+            continue
+        if not QgsExpression.registerFunction(fast):
+            # Имя занято — возвращаем как было.
+            QgsExpression.registerFunction(source)
+            continue
+        _KEEP_ALIVE.append(fast)
+        replaced += 1
+    return replaced
 
 
 def registered_functions():
