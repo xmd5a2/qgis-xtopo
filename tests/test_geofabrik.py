@@ -77,14 +77,17 @@ def _blob_header(blob_type, datasize):
 
 
 def _pbf_bytes(body_size=32):
-    """Минимальный корректный PBF: блок заголовка и блок данных."""
-    header = _blob_header("OSMHeader", 0)
+    """Минимальный корректный PBF: блок заголовка и блок данных.
+
+    Длина Blob берётся из поля datasize в BlobHeader: отдельного
+    4-байтового префикса перед Blob в формате нет.
+    """
+    header = _blob_header("OSMHeader", 8)
     data_header = _blob_header("OSMData", body_size)
-    body = b"\x00" * body_size
     return (
-        struct.pack(">I", len(header)) + header + struct.pack(">I", 0)
+        struct.pack(">I", len(header)) + header + b"\x00" * 8
         + struct.pack(">I", len(data_header)) + data_header
-        + struct.pack(">I", len(body)) + body
+        + b"\x00" * body_size
     )
 
 
@@ -367,8 +370,11 @@ class GeofabrikDownloadTest(unittest.TestCase):
         path.write_bytes(struct.pack(">I", len(header)) + header)
         self.assertFalse(geofabrik._looks_like_pbf(path))
         # Объявленная длина блока не спасает: самих данных нет.
+        header = _blob_header("OSMHeader", 8)
+        data_header = _blob_header("OSMData", 5000)
         path.write_bytes(
-            struct.pack(">I", len(header)) + header + struct.pack(">I", 5000)
+            struct.pack(">I", len(header)) + header + b"\x00" * 8
+            + struct.pack(">I", len(data_header)) + data_header
         )
         self.assertFalse(geofabrik._looks_like_pbf(path))
         self.assertFalse(geofabrik.local_ready(self.config, self.first))

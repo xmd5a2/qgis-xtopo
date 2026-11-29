@@ -418,14 +418,13 @@ class DownloadTest(unittest.TestCase):
                 + b"\x18" + varint(datasize)
             )
 
-        header = blob_header("OSMHeader", 0)
-        body_size = max(0, size - 64)
+        header = blob_header("OSMHeader", 8)
+        body_size = max(1, size - 64)
         data_header = blob_header("OSMData", body_size)
-        body = b"\x00" * body_size
         return (
-            struct.pack(">I", len(header)) + header + struct.pack(">I", 0)
+            struct.pack(">I", len(header)) + header + b"\x00" * 8
             + struct.pack(">I", len(data_header)) + data_header
-            + struct.pack(">I", len(body)) + body
+            + b"\x00" * body_size
         )
 
     def test_resumes_after_partial_response(self):
@@ -610,6 +609,38 @@ class DownloadTest(unittest.TestCase):
         broken = Path(self.temporary.name) / "broken.osm.pbf"
         broken.write_bytes(struct.pack(">I", len(header)) + header)
         self.assertFalse(extracts.looks_like_pbf(broken))
+
+    def test_pbf_validator_takes_blob_size_from_header(self):
+        """Длина Blob — поле datasize в BlobHeader, а не префикс."""
+        payload = self._pbf(4000)
+        valid = Path(self.temporary.name) / "valid.osm.pbf"
+        valid.write_bytes(payload)
+        self.assertTrue(extracts.looks_like_pbf(valid))
+        valid.write_bytes(payload[:-1])
+        self.assertFalse(extracts.looks_like_pbf(valid))
+
+    def test_pbf_validator_reads_real_fileblock_layout(self):
+        """Блок: длина BlobHeader, BlobHeader, Blob — без второго префикса.
+
+        Байты повторяют настоящий файл: datasize 3, сразу за заголовком
+        идут три байта Blob.  Файл с лишним 4-байтовым префиксом перед
+        Blob — уже не PBF, и приниматься не должен.
+        """
+        header = b"\x0a\x09OSMHeader\x18\x03"
+        data_header = b"\x0a\x07OSMData\x18\x03"
+        path = Path(self.temporary.name) / "layout.osm.pbf"
+        path.write_bytes(
+            struct.pack(">I", len(header)) + header + b"abc"
+            + struct.pack(">I", len(data_header)) + data_header + b"xyz"
+        )
+        self.assertTrue(extracts.looks_like_pbf(path))
+        path.write_bytes(
+            struct.pack(">I", len(header)) + header + struct.pack(">I", 3)
+            + b"abc"
+            + struct.pack(">I", len(data_header)) + data_header
+            + struct.pack(">I", 3) + b"xyz"
+        )
+        self.assertFalse(extracts.looks_like_pbf(path))
 
     def test_server_without_length_is_read_once(self):
         """Без Content-Length один ответ считается полным, а не 5000."""

@@ -90,21 +90,18 @@ def looks_like_pbf(path):
                 blob_type, datasize = _blob_header(header)
                 if blob_type is None or datasize is None:
                     return False
-                if datasize < 0 or datasize > MAX_BLOB_DATA:
+                if datasize <= 0 or datasize > MAX_BLOB_DATA:
                     return False
                 if first:
                     if blob_type != "OSMHeader":
                         return False
                 elif blob_type != "OSMData":
                     return False
-                length_position = position + 4 + header_length
-                handle.seek(length_position)
-                raw = handle.read(4)
-                if len(raw) < 4:
-                    return False
-                if int.from_bytes(raw, "big") != datasize:
-                    return False
-                position = length_position + 4 + datasize
+                # Blob идёт сразу за BlobHeader: его длина — это поле
+                # datasize, а не отдельный 4-байтовый префикс.  Второй
+                # префикс здесь читался как длина, и любой настоящий PBF
+                # не проходил проверку.
+                position += 4 + header_length + datasize
                 if position > size:
                     return False
                 blocks += 1
