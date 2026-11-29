@@ -209,6 +209,7 @@ JUNK_PHRASES = {
         r"палаточн\w*\s+лагер\w*", r"палаточн\w*\s+городок\w*",
         r"place\s+for\s+(?:a\s+|an\s+|one\s+|two\s+|three\s+|\d+\s+)?tents?",
         r"camping\s+spots?", r"wild\s+camp(ing)?", r"free\s+camp(ing)?",
+        r"(?:с\s+)?(?:небол\w*|маленьк\w*|лёгк\w*|легк\w*)\s+уклон\w*",
         r"kamp\s+alan(?:ı|ları|lar|ı)?\b",
     ],
     "picnic_site": [
@@ -297,6 +298,18 @@ POSITION_PHRASE_KINDS = (
     "camp_site", "picnic_site", "viewpoint", "spring", "drinking_water",
     "waterfall",
 )
+# Значимые характеристики: «с большим уклоном» — предупреждение, а не
+# описание положения; «с небольшим уклоном» — наоборот, мусор.
+IMPORTANT_WORDS = set("""
+большой большая большое большие большого большую большим большими
+крутой крутая крутое крутые крутого крутую крутым крутыми
+сильный сильная сильное сильные сильного сильную сильным
+глубокий глубокая глубокое глубокого глубоким
+опасный опасная опасно опасного опасным
+скользкий скользко скользкая
+узкий узкая узкое узким
+""".split())
+
 # Слова времени: «в засуху капель» — сведения о роднике, а не положение.
 TIME_WORDS = set("""
 засуху засуха летом зимой весной осенью августе июле июне мае апреле марте
@@ -566,7 +579,8 @@ def _is_position_phrase(text):
         return False
     for word in words:
         lowered = word.lower().strip(".,;:!?()")
-        if lowered in NEGATION or lowered in TIME_WORDS:
+        if (lowered in NEGATION or lowered in TIME_WORDS
+                or lowered in IMPORTANT_WORDS):
             return False
     for word in words[1:]:
         clean = word.strip(".,;:!?()«»\"'")
