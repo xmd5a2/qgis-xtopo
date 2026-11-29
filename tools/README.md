@@ -19,6 +19,7 @@
 | `make_peak_map.py` | собирает интерактивную карту пиков по CSV |
 | `dem_compare_server.py` + `dem_compare.html` | сравнение наборов DEM между собой |
 | `compare_osmand_style.py` | сравнение объектов стиля OsmAnd Topo с запросами и слоями плагина |
+| `poi_names_report.py` | прогон правил очистки имён POI по корпусу: статистика, сверка `examples.txt` и `examples12.json` с движком |
 
 ## Одноразовые правки шаблона
 
