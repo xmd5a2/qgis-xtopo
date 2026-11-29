@@ -32,9 +32,9 @@
   Tents place  ->  (пусто)
   Karafil Kamp Alanı  ->  Karafil
   Camp, good place for tent and Hamak  ->  good and Hamak
-  Place for one tent with view on a bay  ->  one tent
-  Place for 2 tents, possible to make fire  ->  2 tents
-  Ровное место под две палатки  ->  две палатки
+  Place for one tent with view on a bay  ->  1 палатка
+  Place for 2 tents, possible to make fire  ->  2 палатки
+  Ровное место под две палатки  ->  2 палатки
   Nice view  ->  (пусто)
   Есть место под палатку  ->  (пусто)
   ровное место под несколько палаток  ->  (пусто)
@@ -46,12 +46,12 @@
   маленькое место для одной палатки  ->  (пусто)
   Camp  ->  (пусто)
   место для трех палаток  ->  (пусто)
-  place for tents on grass  ->  grass
+  place for tents on grass  ->  (пусто)
   Место под 5+ палаток  ->  5+ палаток
   Panorama  ->  (пусто)
   View point campsite  ->  (пусто)
   ücretsiz kamp alanı  ->  (пусто)
-  Place for 1 tent with nice view  ->  1 tent
+  Place for 1 tent with nice view  ->  1 палатка
   Кемпинг  ->  (пусто)
 
 ## Пикник (picnic_site)

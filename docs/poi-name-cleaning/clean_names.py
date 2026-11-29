@@ -59,6 +59,7 @@ QUALITY = set("""
 морская античный античная старинный старинная древний древняя
 нижний нижняя верхний верхняя южный южная северный северная восточный
 западный дальний ближний средний
+одиноким одинокого одинокой одиноком
 nice good beautiful great best wonderful lovely amazing fantastic superb
 perfect small big large little tiny huge quiet secluded convenient flat
 clean dirty free paid wild little plenty natural antique possible
@@ -98,6 +99,9 @@ GEO_WORDS = set("""
 источник источника источнику родник родника роднику
 колодец колодца колодцу фонтан фонтана фонтану фонтанчик
 питьевой питьевая питьевых питьевым вода воду
+тень тени тенью тенёк теньке галька гальке крыша крыши крышей
+трава траве дом доме дома
+древо древа древу древом древе
 river stream creek spring source well fountain waterfall falls view views
 viewpoint observation panorama place places spot spots area areas
 water drinking potable sign board marker panel
@@ -106,6 +110,7 @@ sea ocean beach mountain mountains valley lake gorge canyon cliff cliffs
 bridge forest city town village road trail hill rocks ruins church
 monastery castle tower sun sunset sunrise coast countryside harbour harbor
 bay nature landscape point
+grass pines pine trees tree shade platform top
 """.split())
 
 # Слова-типы объекта: значимы только в своём типе. Турецкие слова-типы
@@ -262,24 +267,56 @@ CONNECTORS = set("""
 на с и в к у от до для под над при по со а но о об из за перед между через
 около возле рядом после про
 the a an on in at to for with near by from of and or but into onto over under
+around beside along across through behind beyond via
 ve ile
 """.split())
 
 # Слова-числа: не дают имени, но входят в количество мест.
 NUMBER_WORDS_RE = (
     r"одна|одну|один|одного|две|двух|три|четыре|пять|шесть|семь|восемь|"
-    r"девять|десять|one|two|three|four|five|six|seven|eight|nine|ten"
+    r"девять|десять|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|eins|"
+    r"deux|trois|quatre|cinq|sept|huit|neuf|dix|"
+    r"bir|iki|üç|dört|beş|altı|yedi|sekiz|dokuz|on"
 )
 TENT_WORD = (
     r"мест\w*\s+для\s+палаток|мест\w*\s+под\s+палаток|мест\w*\s+для\s+лагеря|"
     r"палаточн\w*\s+мест|палаток|палатки|палатку|палатка|мест\w*|"
-    r"pitches|places|tents|spots|tent|pitch|spot|place"
+    r"pitches|places|tents|spots|tent|pitch|spot|place|"
+    r"zeltplätze|zeltplatz|zelten|zelte|zelt|"
+    r"stellplätze|stellplatz|stellen|stelle|"
+    r"campingplätze|campingplatz|plätze|platz|"
+    r"emplacements|emplacement|tentes|tente|"
+    r"çadırlar|çadır\s+yeri|çadır|cadırlar|cadır\s+yeri|cadır|"
+    r"yer"
 )
 CAPACITY_RE = re.compile(
-    rf"\d+\+?(?:\s*(?:[-–—]|or|или|\+)\s*\d+\+?)?\s*(?:{TENT_WORD})"
-    rf"|(?:\d+|{NUMBER_WORDS_RE})\s+(?:{TENT_WORD})",
+    rf"(?P<num>\d+\+?(?:\s*(?:[-–—]|or|или|\+)\s*\d+\+?)?)\s*(?P<unit>{TENT_WORD})\b"
+    rf"|\b(?P<word_num>{NUMBER_WORDS_RE})\b\s+(?P<word_unit>{TENT_WORD})\b",
     re.IGNORECASE,
 )
+
+# Числа словами: все становятся цифрами («one tent» → «1 палатка»).
+# Артикли «ein/eine/un/une» не входят: «ein Zeltplatz» — это не «1 палатка».
+WORD_NUMBERS = {
+    "одна": 1, "одну": 1, "один": 1, "одного": 1, "две": 2, "двух": 2,
+    "три": 3, "четыре": 4, "пять": 5, "шесть": 6, "семь": 7, "восемь": 8,
+    "девять": 9, "десять": 10,
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "eins": 1, "zwei": 2, "drei": 3, "vier": 4,
+    "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8, "neun": 9, "zehn": 10,
+    "deux": 2, "trois": 3, "quatre": 4, "cinq": 5,
+    "sept": 7, "huit": 8, "neuf": 9, "dix": 10,
+    "bir": 1, "iki": 2, "üç": 3, "dört": 4, "beş": 5, "altı": 6,
+    "yedi": 7, "sekiz": 8, "dokuz": 9, "on": 10,
+}
+
+# Русские формы единицы количества мест.
+CAPACITY_FORMS = {
+    "палатка": ("палатка", "палатки", "палаток"),
+    "место": ("место", "места", "мест"),
+}
 
 # Слова, после которых номер означает имя объекта («Camp 2», «Лагерь 3»).
 NUMBERED_TYPE_WORDS = {
@@ -432,6 +469,48 @@ def _has_keep_phrase(text):
     return False
 
 
+def _plural_ru(count, forms):
+    """Русская форма после числа: 1 палатка, 2 палатки, 5 палаток."""
+    if count % 100 in (11, 12, 13, 14):
+        return forms[2]
+    digit = count % 10
+    if digit == 1:
+        return forms[0]
+    if digit in (2, 3, 4):
+        return forms[1]
+    return forms[2]
+
+
+def _unit_noun(word):
+    """Русское слово единицы количества мест: «палатка» или «место»."""
+    lowered = word.lower()
+    if lowered.startswith(("мест", "stell")):
+        return "место"
+    if lowered in ("place", "places", "spot", "spots", "stelle", "stellen",
+                   "platz", "plätze", "emplacement", "emplacements", "yer"):
+        return "место"
+    return "палатка"
+
+
+def _ru_capacity(number, unit):
+    """Количество мест по-русски: «10 tents» → «10 палаток».
+
+    Числа остаются в исходном виде (цифры, диапазон, «+»), кроме чисел
+    словами: они переводятся в цифры («one tent» → «1 палатка»).  Форма
+    единицы согласуется с последним числом: «1-2 палатки», «5+ палаток».
+    """
+    text = re.sub(r"\s*([-–—+])\s*", r"\1", number)
+    text = re.sub(r"\bor\b", "или", text, flags=re.IGNORECASE)
+    words = []
+    for word in text.split():
+        value = WORD_NUMBERS.get(word.lower().strip("+"))
+        words.append(str(value) if value else word)
+    text = " ".join(words)
+    digits = re.findall(r"\d+", text)
+    count = int(digits[-1]) if digits else 1
+    return f"{text} {_plural_ru(count, CAPACITY_FORMS[_unit_noun(unit)])}"
+
+
 def _clean_segment(text, kind):
     """Чистит одну часть имени; пустая строка — часть не нужна."""
     text = text.strip()
@@ -439,7 +518,9 @@ def _clean_segment(text, kind):
         return ""
     capacity = []
     for match in CAPACITY_RE.finditer(text):
-        item = match.group(0).strip()
+        number = match.group("num") or match.group("word_num")
+        unit = match.group("unit") or match.group("word_unit")
+        item = _ru_capacity(number, unit)
         if item.lower() not in [x.lower() for x in capacity]:
             capacity.append(item)
     if capacity:
