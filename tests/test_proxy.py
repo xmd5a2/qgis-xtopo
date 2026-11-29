@@ -188,6 +188,13 @@ class ProxyConfigTest(unittest.TestCase):
         self.assertFalse(loaded.enabled)
         self.assertEqual(loaded.ptype, "socks5")
 
+    def test_invalid_port_uses_default(self):
+        """Испорченный порт в QSettings не должен ронять запуск плагина."""
+        store = self._store()
+        for value in ("", "abc", "70000", None):
+            store.setValue("proxy/port", value)
+            self.assertEqual(proxy.load(store=store).port, 1080)
+
     def test_http_url_escapes_credentials(self):
         """Пароль с «@» или «:» ломает URL прокси."""
         config = proxy.ProxyConfig(
@@ -275,6 +282,44 @@ class ProxyConfigTest(unittest.TestCase):
         after = QNetworkProxy.applicationProxy()
         self.assertEqual(before.hostName(), after.hostName())
         self.assertEqual(before.port(), after.port())
+
+    def test_disable_restores_previous_qt_proxy(self):
+        """Свой прокси Qt возвращается, когда прокси выключают."""
+        from qgis.PyQt.QtNetwork import QNetworkProxy
+
+        original = QNetworkProxy.applicationProxy()
+        config = proxy.ProxyConfig(
+            enabled=True, ptype="socks5", host="127.0.0.1", port=1080)
+        try:
+            proxy.apply(config)
+            self.assertEqual(
+                QNetworkProxy.applicationProxy().hostName(), "127.0.0.1")
+            proxy.apply(proxy.ProxyConfig())
+            self.assertEqual(
+                QNetworkProxy.applicationProxy().hostName(),
+                original.hostName(),
+            )
+        finally:
+            QNetworkProxy.setApplicationProxy(original)
+
+    def test_disable_restores_user_gdal_proxy(self):
+        """Пользовательский GDAL_HTTP_PROXY не затирается навсегда."""
+        previous = os.environ.get("GDAL_HTTP_PROXY")
+        os.environ["GDAL_HTTP_PROXY"] = "http://user@example.test:3128"
+        try:
+            proxy._apply_gdal_proxy(proxy.ProxyConfig(
+                enabled=True, ptype="socks5", host="127.0.0.1", port=1080))
+            self.assertIn("127.0.0.1", os.environ["GDAL_HTTP_PROXY"])
+            proxy._apply_gdal_proxy(proxy.ProxyConfig())
+            self.assertEqual(
+                os.environ["GDAL_HTTP_PROXY"],
+                "http://user@example.test:3128",
+            )
+        finally:
+            if previous is None:
+                os.environ.pop("GDAL_HTTP_PROXY", None)
+            else:
+                os.environ["GDAL_HTTP_PROXY"] = previous
 
 
 class ProxyProbeTest(unittest.TestCase):

@@ -31,6 +31,7 @@ def load_expressions(progress=None, force=False):
     if _LOADED and not force:
         return []
     errors = []
+    names = set()
     directory = Path(resource_path("expressions"))
     for path in sorted(directory.glob("*.py")):
         if path.name == "__init__.py":
@@ -41,13 +42,26 @@ def load_expressions(progress=None, force=False):
             module = importlib.util.module_from_spec(spec)
             sys.modules[module_name] = module
             spec.loader.exec_module(module)
+            names.update(_module_function_names(module))
         except Exception as exc:
             errors.append(f"{path.name}: {exc}")
             if progress:
                 progress(f"WARNING: expression {path.name} failed: {exc}")
     _LOADED = True
-    speed_up_functions()
+    speed_up_functions(names)
     return errors
+
+
+def _module_function_names(module):
+    """Имена функций выражений, зарегистрированных модулем."""
+    try:
+        from qgis.core.additions.qgsfunction import QgsPyExpressionFunction
+    except ImportError:
+        return set()
+    return {
+        value.name() for value in vars(module).values()
+        if isinstance(value, QgsPyExpressionFunction)
+    }
 
 
 def _fast_function_class():
@@ -106,8 +120,12 @@ def _fast_function_class():
     return FastExpressionFunction
 
 
-def speed_up_functions():
+def speed_up_functions(names=None):
     """Заменяет обёртки QGIS на свои: без разбора сигнатуры на вызов.
+
+    ``names`` ограничивает замену функциями плагина: чужие
+    ``QgsPyExpressionFunction`` из других плагинов не трогаем, иначе у
+    них теряются вычисляемые ``usesGeometry``/``referencedColumns``.
 
     Возвращает число заменённых функций.  Функции-выражения вызываются
     тысячи раз на кадр, и разбор сигнатуры (`inspect.signature`) стоит
@@ -121,10 +139,12 @@ def speed_up_functions():
     if fast_class is None:
         return 0
     base_class = fast_class.__bases__[0]
+    wanted = None if names is None else set(names)
     sources = [
         function for function in list(QgsExpression.Functions())
         if isinstance(function, base_class)
         and not isinstance(function, fast_class)
+        and (wanted is None or function.name() in wanted)
     ]
     replaced = 0
     for source in sources:

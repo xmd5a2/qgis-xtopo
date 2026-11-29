@@ -423,14 +423,71 @@ class OsmiumPrefilterTest(unittest.TestCase):
 
         def run(_executable, arguments, cancel=None):
             calls.append(arguments)
+            if "-o" in arguments:
+                Path(arguments[arguments.index("-o") + 1]).write_bytes(b"pbf")
 
-        with mock.patch.object(
-                osmium_prefilter.osmium_tool, "run", side_effect=run):
-            osmium_prefilter._merge_files(
-                "/usr/bin/osmium", ["first.pbf", "second.pbf"], "merged.pbf")
+        with tempfile.TemporaryDirectory() as directory:
+            first = Path(directory) / "first.pbf"
+            second = Path(directory) / "second.pbf"
+            merged = Path(directory) / "merged.pbf"
+            with mock.patch.object(
+                    osmium_prefilter.osmium_tool, "run", side_effect=run):
+                osmium_prefilter._merge_files(
+                    "/usr/bin/osmium", [str(first), str(second)],
+                    str(merged))
 
         self.assertEqual(calls[0][0], "apply-changes")
-        self.assertEqual(calls[0][-2:], ["first.pbf", "second.pbf"])
+        self.assertEqual(calls[0][-2:], [str(first), str(second)])
+
+    def test_relation_members_are_united(self):
+        """Члены отношения из разных выгрузок объединяются, а не теряются."""
+        from qgis_xtopo.core.osmium_prefilter import _merge_relation_lines
+
+        merged = _merge_relation_lines([
+            "r100 v1 dV c1 t2024-01-01T00:00:00Z i1 uuser "
+            "Ttype=multipolygon,natural=sand Mw10@outer",
+            "r100 v1 dV c2 t2024-01-01T00:00:00Z i1 uuser "
+            "Ttype=multipolygon,natural=sand Mw11@outer",
+        ])
+        self.assertEqual(len(merged), 1)
+        self.assertIn("Mw10@outer,w11@outer", merged[0])
+
+    @unittest.skipUnless(OSMIUM, "osmium недоступен")
+    def test_split_relation_members_survive_merge(self):
+        """Обе половины отношения из разных выгрузок остаются в нём."""
+        first_relation = RING_FIRST.replace(
+            "<member type='way' ref='11' role='outer'/>\n", "")
+        second_relation = RING_SECOND.replace(
+            "</osm>",
+            "<relation id='100'>\n"
+            "  <member type='way' ref='11' role='outer'/>\n"
+            "  <tag k='type' v='multipolygon'/>\n"
+            "  <tag k='natural' v='sand'/>\n"
+            "</relation>\n</osm>",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            first = self._make_pbf_from(directory, "first", first_relation)
+            second = self._make_pbf_from(
+                directory, "second", second_relation)
+            bbox = BBox(-0.5, -0.5, 3.5, 3.5)
+            paths, temporary, covering = osmium_prefilter.prefilter_sources(
+                [str(first), str(second)], bbox, _config(directory)
+            )
+            extracts = [
+                path for path in paths
+                if "extract" in path and "covering" not in path
+            ]
+            self.assertEqual(len(extracts), 1)
+            result = subprocess.run(
+                [OSMIUM, "cat", extracts[0], "-f", "opl"],
+                capture_output=True, text=True, check=True,
+            )
+            relation = next(
+                line for line in result.stdout.splitlines()
+                if line.startswith("r100")
+            )
+            self.assertIn("w10@outer", relation)
+            self.assertIn("w11@outer", relation)
 
     @unittest.skipUnless(OSMIUM, "osmium недоступен")
     def test_single_source_is_not_merged(self):

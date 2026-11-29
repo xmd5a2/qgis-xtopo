@@ -42,6 +42,9 @@ IDLE_TIMEOUT_SHORT = 5
 READ_CHUNK = 64 * 1024
 # Сколько байт запрашивать за раз у хостов, отдающих ответ частями.
 RANGE_CHUNK = 64 * 1024
+# Предел попыток на один файл: без него сервер, игнорирующий Range,
+# заставлял скачивать файл заново тысячи раз.
+MAX_DOWNLOAD_ATTEMPTS = 100
 # Сколько регионов проверять на границы за один проход.
 GEOMETRY_WORKERS = 8
 # Сколько каталогов openstreetmap.fr запрашивать одновременно.
@@ -156,6 +159,35 @@ def head_size(url):
             return False, 0, str(exc)
 
 
+def _read_text(path):
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _write_text(path, value):
+    path = Path(path)
+    if not value:
+        path.unlink(missing_ok=True)
+        return
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(value, encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _strong_validator(headers):
+    """ETag или Last-Modified для If-Range.
+
+    Слабый ETag (``W/``) для If-Range не годится: сервер обязан его
+    проигнорировать, и докачка смешала бы две версии файла.
+    """
+    etag = str(headers.get("ETag") or "").strip()
+    if etag and not etag.startswith("W/"):
+        return etag
+    return str(headers.get("Last-Modified") or "").strip()
+
+
 def download_file(url, destination, progress=None, cancel=None, expected_size=0,
                   label="", check_pbf=True, guard=None):
     """Скачать файл по частям.
@@ -172,7 +204,9 @@ def download_file(url, destination, progress=None, cancel=None, expected_size=0,
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(destination.suffix + ".part")
+    validator_path = temporary.with_suffix(temporary.suffix + ".meta")
     received = temporary.stat().st_size if temporary.exists() else 0
+    validator = _read_text(validator_path) if received else ""
     total = expected_size
     if not total:
         available, size, _error = head_size(url)
@@ -180,7 +214,9 @@ def download_file(url, destination, progress=None, cancel=None, expected_size=0,
             total = size
     if total and received >= total:
         received = 0
+        validator = ""
         temporary.unlink(missing_ok=True)
+        validator_path.unlink(missing_ok=True)
     if total:
         # Скачивать файл, для которого нет места, бессмысленно: обрыв
         # на середине оставляет обрывки и то же сообщение о месте.
@@ -217,10 +253,12 @@ def download_file(url, destination, progress=None, cancel=None, expected_size=0,
             else:
                 span = f"bytes={received}-"
             headers = {"User-Agent": USER_AGENT, "Range": span}
+            if validator:
+                headers["If-Range"] = validator
         else:
             headers = {"User-Agent": USER_AGENT}
         attempts += 1
-        if attempts > 5000:
+        if attempts > MAX_DOWNLOAD_ATTEMPTS:
             raise ExtractError(f"{url}: слишком много попыток загрузки")
         body_read = 0
         body_expected = 0
@@ -231,7 +269,9 @@ def download_file(url, destination, progress=None, cancel=None, expected_size=0,
                     # Сервер проигнорировал Range — начинаем заново.
                     received = 0
                     reported = 0
+                    validator = ""
                     temporary.unlink(missing_ok=True)
+                    validator_path.unlink(missing_ok=True)
                 body_expected = _expected_body(response, code)
                 whole = _response_total(response)
                 if whole:
@@ -247,6 +287,8 @@ def download_file(url, destination, progress=None, cancel=None, expected_size=0,
                     # известный размер не перезаписываем: сервер мог
                     # отдать только часть файла с кодом 200.
                     total = body_expected
+                validator = _strong_validator(response.headers)
+                _write_text(validator_path, validator)
                 mode = "ab" if received else "wb"
                 with temporary.open(mode) as handle:
                     while True:
@@ -258,6 +300,8 @@ def download_file(url, destination, progress=None, cancel=None, expected_size=0,
                             chunk = response.read(READ_CHUNK)
                         if not chunk:
                             break
+                        if cancel is not None and cancel.is_set():
+                            raise InterruptedError("Загрузка прервана")
                         handle.write(chunk)
                         body_read += len(chunk)
                         received += len(chunk)
@@ -283,7 +327,9 @@ def download_file(url, destination, progress=None, cancel=None, expected_size=0,
                 # И закрытый не принят: начинаем файл заново.
                 received = 0
                 reported = 0
+                validator = ""
                 temporary.unlink(missing_ok=True)
+                validator_path.unlink(missing_ok=True)
                 closed_range = False
                 stall += 1
                 if stall > 20:
@@ -306,6 +352,12 @@ def download_file(url, destination, progress=None, cancel=None, expected_size=0,
             # Данные пришли: счётчик обрывов относится к неудачным
             # попыткам подряд, а не ко всему файлу.
             stall = 0
+        if body_read and not body_expected:
+            # Сервер не назвал размер ответа.  Считать такой ответ
+            # частью файла не из чего: принимаем его как полный, иначе
+            # загрузка повторялась бы до предела попыток.  Целостность
+            # дальше проверяет PBF-валидатор или разбор JSON.
+            break
         if body_expected and body_read < body_expected:
             # Сервер обещал больше, чем прислал: файл неполный.
             stall += 1
@@ -326,8 +378,10 @@ def download_file(url, destination, progress=None, cancel=None, expected_size=0,
         idle = IDLE_TIMEOUT_SHORT
     if check_pbf and not looks_like_pbf(temporary):
         temporary.unlink(missing_ok=True)
+        validator_path.unlink(missing_ok=True)
         raise ExtractError(f"{url}: полученный файл не похож на PBF")
     os.replace(temporary, destination)
+    validator_path.unlink(missing_ok=True)
     return destination
 
 
@@ -364,28 +418,10 @@ def _expected_body(response, code):
 
 
 def looks_like_pbf(path):
-    """Похож ли файл на PBF: блок заголовка и данные после него."""
-    path = Path(path)
-    try:
-        size = path.stat().st_size
-        with path.open("rb") as handle:
-            raw = handle.read(4)
-            if len(raw) < 4:
-                return False
-            length = int.from_bytes(raw, "big")
-            if not 0 < length < 1000000:
-                return False
-            header = handle.read(length)
-            if len(header) < length or b"OSMHeader" not in header[:200]:
-                return False
-            if size < 4 + length + 4:
-                return False
-            raw = handle.read(4)
-            if len(raw) < 4:
-                return False
-            return int.from_bytes(raw, "big") > 0
-    except OSError:
-        return False
+    """Целый ли PBF: заголовок и все блоки сходятся по длине."""
+    from .pbf_valid import looks_like_pbf as validate
+
+    return validate(path)
 
 
 # ---------------------------------------------------------------------------

@@ -229,6 +229,23 @@ def _read_template_references():
         references = result.setdefault(stem, set())
         for expression in _expression_values(block):
             references.update(_fields_in_expression(expression))
+        # Data-defined свойства хранят выражение в <Option name="expression"
+        # value="...">, а не в атрибуте expression=.
+        for option in re.finditer(r"<Option\b([^>]*)>", block):
+            attributes = option.group(1)
+            if 'name="expression"' not in attributes:
+                continue
+            value = re.search(r'value="([^"]*)"', attributes)
+            if value:
+                references.update(
+                    _fields_in_expression(html.unescape(value.group(1)))
+                )
+        for subset in re.finditer(
+            r"<subsetString>(.*?)</subsetString>", block, re.S
+        ):
+            references.update(
+                _fields_in_expression(html.unescape(subset.group(1)))
+            )
         for match in property_field.finditer(block):
             references.add(html.unescape(match.group(1)))
         for match in re.finditer(

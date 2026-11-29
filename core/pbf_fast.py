@@ -22,6 +22,9 @@ MIN_SAMPLES = 6
 # размером.  Больше 64 КБ он не бывает: битый файл с заголовком в
 # несколько гигабайт заставил бы читать мусор.
 MAX_BLOCK_HEADER = 64 * 1024
+# Спецификация PBF ограничивает распакованный блок 32 МиБ.  Без этого
+# повреждённый файл с огромным data_size читался бы в память целиком.
+MAX_BLOCK_DATA = 32 * 1024 * 1024
 
 
 @dataclass
@@ -139,7 +142,15 @@ def _blobs(handle):
                 data_size = value
         if data_size is None:
             raise UnsupportedPbf("PBF block without a size")
+        if data_size < 0 or data_size > MAX_BLOCK_DATA:
+            raise UnsupportedPbf(
+                f"Implausible PBF block size: {data_size} bytes"
+            )
         offset = handle.tell()
+        handle.seek(0, 2)
+        end = handle.tell()
+        if offset + data_size > end:
+            raise UnsupportedPbf("Truncated PBF blob")
         handle.seek(offset + data_size)
         if blob_type == "OSMData":
             yield offset, data_size
@@ -154,12 +165,19 @@ def _blob_payload(handle, offset, size):
         if number == 1:
             return value
         if number == 3:
+            decompressor = zlib.decompressobj()
             try:
-                return zlib.decompress(value)
+                data = decompressor.decompress(
+                    value, MAX_BLOCK_DATA + 1)
             except zlib.error as exc:
                 raise UnsupportedPbf(
                     f"Broken zlib stream in PBF blob: {exc}"
                 ) from exc
+            if (len(data) > MAX_BLOCK_DATA
+                    or decompressor.unconsumed_tail
+                    or not decompressor.eof):
+                raise UnsupportedPbf("PBF blob is too large or truncated")
+            return data
         if number in (4, 5, 6, 7):
             raise UnsupportedPbf("Unsupported PBF compression; use zlib-compressed .pbf")
     raise UnsupportedPbf("PBF blob without data")

@@ -72,8 +72,10 @@ class GdalLog:
                 self._counts[_categorize(message)] += 1
         if failure:
             # Настоящая ошибка не должна молчать: GDAL превратит её в
-            # исключение, но текст полезно иметь и в консоли.
-            sys.stderr.write(f"GDAL ERROR {err_no}: {message.strip()}\n")
+            # исключение, но текст полезно иметь и в консоли.  В
+            # Windows-сборках pythonw sys.stderr может быть None.
+            if sys.stderr is not None:
+                sys.stderr.write(f"GDAL ERROR {err_no}: {message.strip()}\n")
         # GDAL вызывает только верхний обработчик стека, поэтому до
         # стандартного обработчика сообщение не доходит: предупреждения
         # остаются в сводке журнала.  Возвращаемое значение не используется.

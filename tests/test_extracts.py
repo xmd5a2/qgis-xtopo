@@ -402,10 +402,28 @@ class DownloadTest(unittest.TestCase):
 
     def _pbf(self, size):
         """PBF с блоком заголовка и блоком данных."""
-        header = b"\x0a\x09OSMHeader"
-        body = b"\x00" * max(0, size - len(header) - 4)
+        def varint(value):
+            out = bytearray()
+            while value >= 0x80:
+                out.append((value & 0x7F) | 0x80)
+                value >>= 7
+            out.append(value)
+            return bytes(out)
+
+        def blob_header(blob_type, datasize):
+            name = blob_type.encode("ascii")
+            return (
+                b"\x0a" + varint(len(name)) + name
+                + b"\x18" + varint(datasize)
+            )
+
+        header = blob_header("OSMHeader", 0)
+        body_size = max(0, size - 64)
+        data_header = blob_header("OSMData", body_size)
+        body = b"\x00" * body_size
         return (
-            struct.pack(">I", len(header)) + header
+            struct.pack(">I", len(header)) + header + struct.pack(">I", 0)
+            + struct.pack(">I", len(data_header)) + data_header
             + struct.pack(">I", len(body)) + body
         )
 
@@ -591,6 +609,87 @@ class DownloadTest(unittest.TestCase):
         broken = Path(self.temporary.name) / "broken.osm.pbf"
         broken.write_bytes(struct.pack(">I", len(header)) + header)
         self.assertFalse(extracts.looks_like_pbf(broken))
+
+    def test_server_without_length_is_read_once(self):
+        """Без Content-Length один ответ считается полным, а не 5000."""
+        payload = self._pbf(40000)
+        calls = []
+
+        def fake_urlopen(request, timeout=None):
+            calls.append(request.full_url)
+            return _FakeResponse(payload, headers={})
+
+        with mock.patch.object(
+            extracts, "_urlopen", side_effect=fake_urlopen
+        ), mock.patch.object(
+            extracts, "head_size", return_value=(False, 0, "")
+        ):
+            result = extracts.download_file(
+                "http://example.org/map.osm.pbf", self.destination
+            )
+        self.assertEqual(result.read_bytes(), payload)
+        self.assertEqual(len(calls), 1)
+
+    def test_cancel_stops_download_inside_response(self):
+        """Отмена внутри одного ответа не ждёт конца загрузки."""
+        import threading
+
+        payload = self._pbf(40000)
+        cancel = threading.Event()
+
+        class Slow(_FakeResponse):
+            def read1(self, size):
+                cancel.set()
+                return super().read1(size)
+
+        with mock.patch.object(
+            extracts, "_urlopen", return_value=Slow(payload)
+        ), mock.patch.object(
+            extracts, "head_size", return_value=(True, len(payload), "")
+        ):
+            with self.assertRaises(InterruptedError):
+                extracts.download_file(
+                    "http://example.org/map.osm.pbf", self.destination,
+                    cancel=cancel,
+                )
+
+    def test_resume_sends_if_range_validator(self):
+        """Докачка сверяет версию файла, а не смешивает две выгрузки."""
+        payload = self._pbf(40000)
+        calls = []
+
+        def fake_urlopen(request, timeout=None):
+            span = request.headers.get("Range")
+            calls.append(dict(request.headers))
+            start = int(span.split("=")[1].split("-")[0]) if span else 0
+            chunk = payload[start:start + 16384]
+            response = _FakeResponse(
+                chunk,
+                cut=not span,
+                headers={
+                    "Content-Length": str(len(chunk)),
+                    "ETag": '"v1"',
+                },
+            )
+            if span:
+                response.status = 206
+            return response
+
+        with mock.patch.object(
+            extracts, "_urlopen", side_effect=fake_urlopen
+        ), mock.patch.object(
+            extracts, "head_size", return_value=(True, len(payload), "")
+        ):
+            result = extracts.download_file(
+                "http://example.org/map.osm.pbf", self.destination
+            )
+        self.assertEqual(result.read_bytes(), payload)
+        self.assertTrue(any(
+            {
+                key.lower(): value for key, value in call.items()
+            }.get("if-range") == '"v1"'
+            for call in calls[1:]
+        ))
 
 
 class BoundariesTest(unittest.TestCase):

@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import time
@@ -174,7 +175,10 @@ class OverpassClient:
                             progress(f"{query_name}: downloaded")
                         return destination
                     errors.append(f"{endpoint}: incomplete response")
-                except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
+                except (
+                    urllib.error.HTTPError, urllib.error.URLError,
+                    http.client.HTTPException, TimeoutError, OSError,
+                ) as exc:
                     errors.append(f"{endpoint}: {exc}")
                 finally:
                     if temporary.exists():

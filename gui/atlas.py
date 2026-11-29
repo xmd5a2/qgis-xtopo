@@ -464,8 +464,15 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
         self.band.hide()
         self.handles.update()
 
+    def activate(self):
+        super().activate()
+        self.handles.show()
+        self.handles.update()
+
     def deactivate(self):
         self._clear_operation()
+        self.band.hide()
+        self.handles.hide()
         self.canvas.setCursor(_enum(Qt, "CursorShape", "ArrowCursor"))
         super().deactivate()
 

@@ -133,7 +133,7 @@ def _geometry_expression(dataset, table, geometry, srid):
     return quoted
 
 
-def add_area_field(path):
+def add_area_field(path, cancel=None):
     """Добавляет и заполняет `area_m2` в одном SQLite-слое.
 
     Возвращает True, если поле добавлено или заполнено.  Повторный
@@ -141,6 +141,8 @@ def add_area_field(path):
     """
     from osgeo import gdal, ogr
 
+    if cancel is not None and cancel.is_set():
+        raise InterruptedError("Preparation cancelled")
     gdal.UseExceptions()
     ogr.UseExceptions()
     path = Path(path)
@@ -167,13 +169,17 @@ def add_area_field(path):
             dataset.ExecuteSQL(
                 f"ALTER TABLE {_quote(table)} ADD COLUMN \"area_m2\" REAL")
         else:
+            # Заполненное у первого объекта поле не значит, что оно есть
+            # у всех: прерванная сборка могла оставить NULL.
             result = dataset.ExecuteSQL(
-                f'SELECT "area_m2" FROM {_quote(table)} LIMIT 1')
+                f'SELECT 1 FROM {_quote(table)} '
+                f'WHERE "area_m2" IS NULL LIMIT 1')
             if result is not None:
-                feature = result.GetNextFeature()
-                fill = feature is None or not feature.IsFieldSetAndNotNull(0)
+                fill = result.GetNextFeature() is not None
                 dataset.ReleaseResultSet(result)
         if fill:
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("Preparation cancelled")
             _fast_pragmas(dataset)
             expression = _geometry_expression(
                 dataset, table, geometry, srid)
@@ -203,7 +209,7 @@ def _source_crs(layer):
     return QgsCoordinateReferenceSystem("EPSG:4326")
 
 
-def add_geodesic_area_field(path, field=LABEL_AREA_FIELD):
+def add_geodesic_area_field(path, field=LABEL_AREA_FIELD, cancel=None):
     """Добавляет и заполняет геодезическую площадь в одном слое.
 
     Значение совпадает с `$area` в контексте подписей: площадь по
@@ -217,6 +223,8 @@ def add_geodesic_area_field(path, field=LABEL_AREA_FIELD):
         QgsGeometry,
     )
 
+    if cancel is not None and cancel.is_set():
+        raise InterruptedError("Preparation cancelled")
     gdal.UseExceptions()
     ogr.UseExceptions()
     path = Path(path)
@@ -231,9 +239,15 @@ def add_geodesic_area_field(path, field=LABEL_AREA_FIELD):
             return False
         index = layer.GetLayerDefn().GetFieldIndex(field)
         if index >= 0:
-            for feature in layer:
-                if feature.IsFieldSetAndNotNull(index):
-                    return False
+            # Досчитываем только пустые значения: поле могло остаться
+            # частично заполненным после прерванной сборки.
+            layer.SetAttributeFilter(f'"{field}" IS NULL')
+            try:
+                has_empty = next(iter(layer), None) is not None
+            finally:
+                layer.SetAttributeFilter(None)
+            if not has_empty:
+                return False
         else:
             layer.CreateField(ogr.FieldDefn(field, ogr.OFTReal))
             index = layer.GetLayerDefn().GetFieldIndex(field)
@@ -247,6 +261,8 @@ def add_geodesic_area_field(path, field=LABEL_AREA_FIELD):
         try:
             layer.ResetReading()
             for feature in layer:
+                if cancel is not None and cancel.is_set():
+                    raise InterruptedError("Preparation cancelled")
                 geometry = feature.GetGeometryRef()
                 area = 0.0
                 if geometry is not None and not geometry.IsEmpty():
@@ -265,7 +281,7 @@ def add_geodesic_area_field(path, field=LABEL_AREA_FIELD):
         dataset = None
 
 
-def ensure_area_fields(vector_dir):
+def ensure_area_fields(vector_dir, cancel=None):
     """Добавляет поля площади в подготовленные слои с фильтрами."""
     vector_dir = Path(vector_dir)
     renderer = set(AREA_LAYERS.values())
@@ -273,12 +289,15 @@ def ensure_area_fields(vector_dir):
     geodesic = labels | set(GEODESIC_AREA_LAYERS)
     changed = []
     for name in sorted(renderer | geodesic):
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("Preparation cancelled")
         path = vector_dir / f"{name}.sqlite"
         updated = False
         if name in renderer:
-            updated = add_area_field(path) or updated
+            updated = add_area_field(path, cancel=cancel) or updated
         if name in geodesic:
-            updated = add_geodesic_area_field(path) or updated
+            updated = add_geodesic_area_field(
+                path, cancel=cancel) or updated
         if updated:
             changed.append(name)
     return changed

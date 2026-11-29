@@ -4402,7 +4402,7 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
         # сравнивает area_m2 с размером на экране.
         report("Поле площади")
         started = time.monotonic()
-        area_field.ensure_area_fields(config.vector_dir)
+        area_field.ensure_area_fields(config.vector_dir, cancel=cancel)
         timings.add_stage("поле площади", time.monotonic() - started)
         report("Значки мостов")
         started = time.monotonic()
@@ -4535,6 +4535,8 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
         timings.add_stage("поля для рендера", time.monotonic() - started)
         report("Удаление пустых слоёв")
         started = time.monotonic()
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("Preparation cancelled")
         # Атрибуция наборов DEM пишется здесь же: отдельная перезапись
         # архива проекта стоила бы ещё полминуты.
         attribution = ""
@@ -4569,7 +4571,10 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
                 )
         for line in gdal_log.LOG.summary():
             report(line)
-        # Готово: прежние слои заменяются собранными.
+        # Готово: прежние слои заменяются собранными.  Отмена до этой
+        # точки не должна подменять проект частичными данными.
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("Preparation cancelled")
         project_path = project.commit_staging(config)
         committed = True
         tracker.finish()

@@ -166,6 +166,8 @@ def _layer_digest(path):
                     digest.update(
                         str(feature.GetField(position)).encode("utf-8")
                     )
+    except Exception:  # noqa: BLE001 - слой пишется параллельно
+        return "broken"
     finally:
         dataset = None
     return digest.hexdigest()
@@ -318,7 +320,7 @@ def _prune_hints(directory):
         entries = [item for item in directory.iterdir() if item.is_file()]
     except OSError:
         return
-    entries.sort(key=lambda item: item.stat().st_mtime, reverse=True)
+    entries.sort(key=_mtime, reverse=True)
     for item in entries[KEEP_HINTS:]:
         item.unlink(missing_ok=True)
     dem_dir = directory.parent / "dem"
@@ -377,8 +379,18 @@ def isolines_signature(config, bbox, dem_key):
 
     Кроме рельефа учитываются слои, по которым изолинии режутся: постоянная
     и пересыхающая вода и ледники. Изменились данные — изолинии
-    пересчитываются заново.
+    пересчитываются заново.  Читается снимок слоёв, снятый до запуска
+    изолиний: ``polygon_overlaps`` переписывает живые слои параллельно,
+    и подпись по ним могла не совпасть с фактической резкой.
     """
+    snapshot = Path(config.temp_dir) / "isolines_water"
+
+    def layer_digest(name):
+        saved = snapshot / name
+        return _layer_digest(
+            saved if saved.exists() else config.vector_dir / name
+        )
+
     parts = [
         dem_key,
         config.isolines_step,
@@ -388,11 +400,11 @@ def isolines_signature(config, bbox, dem_key):
         # Слои, по которым режутся изолинии: отпечаток содержимого вместо
         # времени изменения — файлы перезаписываются при каждой сборке,
         # а данные при том же охвате не меняются.
-        _layer_digest(config.vector_dir / "water_dissolved.sqlite"),
-        _layer_digest(config.vector_dir / "water.sqlite"),
-        _layer_digest(config.vector_dir / "water_intermittent_dissolved.sqlite"),
-        _layer_digest(config.vector_dir / "water_intermittent.sqlite"),
-        _layer_digest(config.vector_dir / "glacier.sqlite"),
+        layer_digest("water_dissolved.sqlite"),
+        layer_digest("water.sqlite"),
+        layer_digest("water_intermittent_dissolved.sqlite"),
+        layer_digest("water_intermittent.sqlite"),
+        layer_digest("glacier.sqlite"),
         # Нарезка DEM на тайлы изменилась: старые изолинии считались
         # одним проходом и переиспользовать их нельзя.
         ISOLINES_VERSION,
@@ -404,13 +416,20 @@ def _group_dir(config, group, signature):
     return config.terrain_result_cache_dir / group / signature
 
 
+def _mtime(item):
+    try:
+        return item.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def _prune(directory, keep=KEEP_ENTRIES):
     """Оставляет несколько последних записей кэша."""
     try:
         entries = [item for item in directory.iterdir() if item.is_dir()]
     except OSError:
         return
-    entries.sort(key=lambda item: item.stat().st_mtime, reverse=True)
+    entries.sort(key=_mtime, reverse=True)
     for item in entries[keep:]:
         shutil.rmtree(item, ignore_errors=True)
 
@@ -422,14 +441,18 @@ def _same_file(first, second):
         return False
 
 
-def _restore_item(item, target):
+def _restore_item(item, target, hardlink=True):
     """Восстанавливает файл кэша без лишнего копирования.
 
     Крупные растры занимают гигабайты, и каждый прогон переписывал их
-    заново: восстановление рельефа занимало больше 20 секунд.  Все файлы
+    заново: восстановление рельефа занимало больше 20 секунд.  Растры
     связываются с кэшем жёсткой ссылкой — места на диске не расходуется,
     а данные те же.  Перед записью terrain.py удаляет прежний файл,
     поэтому кэш не может быть перезаписан через ссылку.
+
+    Векторные изолинии так связывать нельзя: пользователь может открыть
+    слой в QGIS и сохранить правку, а SQLite пишет в тот же inode — кэш
+    испортится.  Для них делается обычная копия.
     """
     if target.exists():
         if _same_file(item, target):
@@ -446,6 +469,9 @@ def _restore_item(item, target):
         # (например, сырой DEM под маскированным).  Копирование поверх
         # изменило бы и её, поэтому ссылку сначала убираем.
         target.unlink(missing_ok=True)
+    if not hardlink:
+        shutil.copy2(item, target)
+        return
     try:
         os.link(item, target)
         return
@@ -454,7 +480,8 @@ def _restore_item(item, target):
     shutil.copy2(item, target)
 
 
-def _restore(config, group, signature, names, target_dir, required):
+def _restore(config, group, signature, names, target_dir, required,
+             hardlink=True):
     source = _group_dir(config, group, signature)
     if not source.is_dir():
         return False
@@ -465,7 +492,7 @@ def _restore(config, group, signature, names, target_dir, required):
     for name in names:
         item = source / name
         if item.exists():
-            _restore_item(item, target_dir / name)
+            _restore_item(item, target_dir / name, hardlink=hardlink)
     # Запись только что использована: время изменения обновляется, иначе
     # вытеснение по mtime удаляло бы её первой.
     _touch(source)
@@ -480,7 +507,7 @@ def _touch(directory):
         pass
 
 
-def _store(config, group, signature, names, source_dir):
+def _store(config, group, signature, names, source_dir, hardlink=True):
     target = _group_dir(config, group, signature)
     target.mkdir(parents=True, exist_ok=True)
     stored = False
@@ -493,12 +520,18 @@ def _store(config, group, signature, names, source_dir):
             stored = True
             continue
         # Ссылка вместо копии: файл только читается, а перед следующей
-        # записью terrain.py удаляет его из каталога проекта.
+        # записью terrain.py удаляет его из каталога проекта.  Для
+        # редактируемых векторных слоёв — копия, иначе правка в QGIS
+        # изменила бы и кэш.
         destination.unlink(missing_ok=True)
-        try:
-            os.link(item, destination)
-        except OSError:
-            shutil.copy2(item, destination)
+        if hardlink:
+            try:
+                os.link(item, destination)
+                stored = True
+                continue
+            except OSError:
+                pass
+        shutil.copy2(item, destination)
         stored = True
     if stored:
         _prune(target.parent)
@@ -573,9 +606,13 @@ def restore_isolines(config, signature):
         config, "isolines", signature,
         ISOLINES_FILES, config.vector_dir,
         ("isolines_regular.sqlite", "isolines_regular_overview.sqlite"),
+        hardlink=False,
     )
 
 
 def store_isolines(config, signature):
     """Сохраняет изолинии в кэш."""
-    return _store(config, "isolines", signature, ISOLINES_FILES, config.vector_dir)
+    return _store(
+        config, "isolines", signature, ISOLINES_FILES, config.vector_dir,
+        hardlink=False,
+    )

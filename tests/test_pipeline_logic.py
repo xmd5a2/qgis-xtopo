@@ -3530,6 +3530,42 @@ class StagingTest(unittest.TestCase):
             self.project.read_text(encoding="utf-8"), "new"
         )
 
+    def test_failed_commit_restores_previous_project(self):
+        """Сбой на втором шаге возвращает и слои, и старый .qgz."""
+        from unittest import mock
+
+        from qgis_xtopo.core import project as project_module
+
+        self.config.raster_dir.mkdir(parents=True, exist_ok=True)
+        raster = self.config.raster_dir / "slope.tif"
+        raster.write_text("old raster", encoding="utf-8")
+        stage = begin_staging(self.config)
+        (stage / "vector" / "rivers.sqlite").write_text("new", encoding="utf-8")
+        (stage / "raster" / "slope.tif").write_text(
+            "new raster", encoding="utf-8")
+        (stage / "demo.qgz").write_text("new", encoding="utf-8")
+
+        real_replace = project_module.os.replace
+
+        def failing(source, destination):
+            if (Path(source).parent == stage
+                    and Path(destination).name == "raster"):
+                raise OSError("simulated lock")
+            return real_replace(source, destination)
+
+        with mock.patch.object(
+            project_module.os, "replace", side_effect=failing,
+        ):
+            with self.assertRaises(OSError):
+                commit_staging(self.config)
+
+        self.assertEqual(self.vector.read_text(encoding="utf-8"), "old")
+        self.assertEqual(raster.read_text(encoding="utf-8"), "old raster")
+        self.assertEqual(self.project.read_text(encoding="utf-8"), "old")
+        self.assertFalse(
+            (self.config.project_dir / ".xtopo_old_vector").exists())
+        discard_staging(self.config)
+
     def test_discard_keeps_previous_layers(self):
         stage = begin_staging(self.config)
         (stage / "vector" / "rivers.sqlite").write_text("new", encoding="utf-8")
@@ -3847,6 +3883,36 @@ class PeakFilterTest(unittest.TestCase):
             self.assertTrue(
                 any("рельеф не подготовлен" in message for message in messages)
             )
+
+    def test_dem_height_uses_center_cell(self):
+        """Высота пика — центральная ячейка, а не юго-западный блок 2×2."""
+        import numpy as np
+
+        from qgis_xtopo.core import peak_filter, peak_placement
+
+        class OffsetDem:
+            def window(self, _lon, _lat, half_x, half_y):
+                array = np.full(
+                    (2 * half_y + 1, 2 * half_x + 1),
+                    10.0,
+                    dtype="float32",
+                )
+                array[half_y, half_x] = 100.0
+                array[half_y - 1, half_x - 1] = 0.0
+                return array
+
+        peak = peak_placement.PeakPoint(
+            osm_id="node/1", lon=30.005, lat=35.995,
+        )
+        metrics = peak_placement.measure(
+            peak, OffsetDem(), [1500],
+            peak_placement.thresholds_for_source("srtm"),
+        )
+        self.assertEqual(metrics.dem, 100.0)
+        values = peak_filter._sample_dem_values(
+            OffsetDem(), [peak], None, None,
+        )
+        self.assertEqual(values["node/1"], 100.0)
 
     def test_project_dem_window(self):
         from qgis_xtopo.core import peak_filter
@@ -5545,6 +5611,33 @@ class FieldSubsetTest(unittest.TestCase):
         self.assertIn("layer", selected)
         self.assertNotIn("addr:city", selected)
         self.assertNotIn("phone", selected)
+
+    def test_template_references_include_dd_and_subset_string(self):
+        """Поля из data-defined выражений и subsetString не вырезаются."""
+        import zipfile
+        from unittest import mock
+
+        block = (
+            '<maplayer type="vector">'
+            '<datasource>./vector/demo.sqlite|layerid=0</datasource>'
+            '<Option name="expression" value="&quot;population&quot; * 2"/>'
+            '<subsetString>hide = 1</subsetString>'
+            '</maplayer>'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "template.qgz"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("template.qgs", f"<qgis>{block}</qgis>")
+            field_subset._TEMPLATE_REFERENCES = None
+            try:
+                with mock.patch.object(
+                    field_subset, "template_path", return_value=str(path)
+                ):
+                    references = field_subset._read_template_references()
+            finally:
+                field_subset._TEMPLATE_REFERENCES = None
+        self.assertIn("population", references["demo"])
+        self.assertIn("hide", references["demo"])
 
     def test_template_references_are_parsed_once_from_threads(self):
         """Одновременный первый разбор шаблона не повторяется в потоках.
@@ -7392,6 +7485,30 @@ class PoiNameTest(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertIsNone(rows[0]["name"])
 
+    def test_dry_toponyms_keep_feature(self):
+        """«Сухой ручей» и «Dry Creek» — названия, а не описание воды."""
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "spring", [
+                {"name": "Сухой"},
+                {"name": "Сухой ручей"},
+                {"name": "Dry Creek"},
+                {"name:en": "Dry"},
+            ])
+            stats = poi_names.apply(directory)
+            self.assertEqual(stats["water_absent"], 0)
+            names = [row["name"] for row in self._rows(directory, "spring")]
+            self.assertEqual(names, ["Сухой", "Сухой ручей", "Dry Creek", None])
+
+    def test_dry_abbreviation_removes_feature(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "spring", [
+                {"name": "Сух."},
+                {"name": "Dry spring"},
+            ])
+            stats = poi_names.apply(directory)
+            self.assertEqual(stats["water_absent"], 2)
+            self.assertEqual(len(self._rows(directory, "spring")), 0)
+
     def test_capacity_moved_to_tag(self):
         with tempfile.TemporaryDirectory() as directory:
             self._layer(directory, "camp_site", [
@@ -7700,6 +7817,95 @@ class AreaFieldTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(
                 ensure_area_fields(Path(directory) / "missing"), [])
+
+
+class FieldCancelTest(unittest.TestCase):
+    """Отмена на финальных стадиях не оставляет частичные поля."""
+
+    @staticmethod
+    def _polygon_layer(root):
+        source = Path(root) / "polygon.geojson"
+        source.write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": [{
+                    "type": "Feature",
+                    "properties": {"id": 1},
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [[
+                            [7, 46], [7.001, 46],
+                            [7.001, 46.001], [7, 46.001], [7, 46],
+                        ]],
+                    },
+                }],
+            }),
+            encoding="utf-8",
+        )
+        destination = Path(root) / "farmyard.sqlite"
+        save_vector(source, destination, "farmyard")
+        return destination
+
+    @staticmethod
+    def _has_field(path, field):
+        from osgeo import gdal
+
+        gdal.UseExceptions()
+        dataset = gdal.OpenEx(str(path), gdal.OF_VECTOR)
+        try:
+            return dataset.GetLayer(0).GetLayerDefn().GetFieldIndex(
+                field) >= 0
+        finally:
+            dataset = None
+
+    def test_geodesic_area_stops_on_cancel(self):
+        from tests import qgis_app
+
+        qgis_app()
+        from qgis_xtopo.core.area_field import add_geodesic_area_field
+
+        event = threading.Event()
+        event.set()
+        with tempfile.TemporaryDirectory() as directory:
+            destination = self._polygon_layer(directory)
+            with self.assertRaises(InterruptedError):
+                add_geodesic_area_field(destination, cancel=event)
+            self.assertFalse(self._has_field(destination, "area_geodesic"))
+
+    def test_render_fields_stops_on_cancel(self):
+        from tests import qgis_app
+
+        qgis_app()
+        from qgis_xtopo.core import render_fields
+
+        event = threading.Event()
+        event.set()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "peak.geojson"
+            source.write_text(
+                json.dumps({
+                    "type": "FeatureCollection",
+                    "features": [{
+                        "type": "Feature",
+                        "properties": {"name": "P"},
+                        "geometry": {
+                            "type": "Point",
+                            "coordinates": [7, 46],
+                        },
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            destination = root / "vector" / "peak.sqlite"
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            save_vector(source, destination, "peak")
+            config = SimpleNamespace(
+                vector_dir=root / "vector", raster_dir=root / "raster")
+            with self.assertRaises(InterruptedError):
+                render_fields.ensure_render_fields(config, cancel=event)
+            self.assertFalse(
+                self._has_field(destination, render_fields.ELEVATION_FIELD))
 
 
 class RenderFieldsTest(unittest.TestCase):

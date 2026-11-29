@@ -26,6 +26,10 @@ def connect(path):
     return connection
 
 
+def _quote(name):
+    return '"' + str(name).replace('"', '""') + '"'
+
+
 def table_name(connection, path):
     """Имя таблицы слоя в файле Spatialite."""
     rows = connection.execute(
@@ -40,7 +44,7 @@ def table_name(connection, path):
 
 def primary_key(connection, table):
     """Имя первичного ключа таблицы."""
-    for row in connection.execute(f'PRAGMA table_info("{table}")'):
+    for row in connection.execute(f"PRAGMA table_info({_quote(table)})"):
         if row[5]:
             return row[1]
     return "fid"
@@ -55,7 +59,7 @@ def ensure_fields(connection, table, columns, names):
     for name in names:
         if name.lower() not in columns:
             connection.execute(
-                f'ALTER TABLE "{table}" ADD COLUMN "{name}" INTEGER'
+                f"ALTER TABLE {_quote(table)} ADD COLUMN {_quote(name)} INTEGER"
             )
             columns[name.lower()] = name
     return columns

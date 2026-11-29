@@ -593,6 +593,8 @@ class ProjectPanel(QWidget):
         self._atlas_layer = None
         self._layout_original_layers = None
         self._layout_scale_bar = None
+        self._layout_scale_bar_original = None
+        self._layout_snapshot = None
         self._scale_bar_geometry = None
         self._export_grid_item = None
         self._export_progress = None
@@ -612,8 +614,17 @@ class ProjectPanel(QWidget):
         self._connect_root()
         self._connect_measure_dialogs()
         self.destroyed.connect(
-            lambda *_args: self._dispose_canvas_scale_bar()
+            lambda *_args: self._dispose_canvas_items()
         )
+
+    def _dispose_canvas_items(self):
+        """Убирает с канвы всё, что плагин добавил поверх проекта."""
+        for item in getattr(self, "_sheet_items", []):
+            self._dispose_sheet_item(item)
+        self._sheet_items = []
+        self._dispose_sheet_tool()
+        self._dispose_edit_sheet_tool()
+        self._dispose_canvas_scale_bar()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1473,11 +1484,16 @@ class ProjectPanel(QWidget):
 
     def _dispose_sheet_item(self, item):
         band, marker, labels = item
-        band.reset(QgsWkbTypes.PolygonGeometry)
-        band.hide()
-        marker.hide()
-        labels.hide()
+        try:
+            band.reset(QgsWkbTypes.PolygonGeometry)
+            band.hide()
+        except Exception:
+            pass
         for graphics_item in (marker, labels, band):
+            try:
+                graphics_item.hide()
+            except Exception:
+                pass
             try:
                 scene = graphics_item.scene()
                 if scene is not None:
@@ -1560,9 +1576,16 @@ class ProjectPanel(QWidget):
             self._export_preview.close()
             self._export_preview = None
         self._sheets = []
+        for item in self._sheet_items:
+            self._dispose_sheet_item(item)
         self._sheet_items = []
         self._active_sheet_index = None
         self._atlas_layer = None
+        self._layout_original_layers = None
+        self._layout_scale_bar = None
+        self._layout_scale_bar_original = None
+        self._layout_snapshot = None
+        self._export_grid_item = None
         self._dispose_sheet_tool()
         self._dispose_edit_sheet_tool()
         self._update_sheet_controls()
@@ -1655,6 +1678,7 @@ class ProjectPanel(QWidget):
     def _restore_map_layers(self):
         self._restore_export_grid()
         self._restore_layout_scale_bar()
+        self._restore_layout_state()
         if self._layout_original_layers is None:
             return
         map_item, layers = self._layout_original_layers
@@ -1712,6 +1736,7 @@ class ProjectPanel(QWidget):
                 original.sizeWithUnits(),
                 page_height,
             )
+            self._layout_scale_bar_original = (layout, original)
             layout.removeLayoutItem(original)
         geometry = self._scale_bar_geometry
         if geometry is None:
@@ -1748,14 +1773,21 @@ class ProjectPanel(QWidget):
 
     def _restore_layout_scale_bar(self):
         state = self._layout_scale_bar
-        if state is None:
-            return
-        self._layout_scale_bar = None
-        layout, bar = state
-        try:
-            layout.removeLayoutItem(bar)
-        except Exception:
-            pass
+        if state is not None:
+            self._layout_scale_bar = None
+            layout, bar = state
+            try:
+                layout.removeLayoutItem(bar)
+            except Exception:
+                pass
+        original = self._layout_scale_bar_original
+        if original is not None:
+            self._layout_scale_bar_original = None
+            layout, bar = original
+            try:
+                layout.addLayoutItem(bar)
+            except Exception:
+                pass
 
     def _create_atlas_layer(self, map_crs):
         self._remove_atlas_layer()
@@ -1814,6 +1846,95 @@ class ProjectPanel(QWidget):
             item.adjustSizeToText()
         return item
 
+    def _snapshot_layout(self, layout):
+        """Запоминает макет до экспорта: предпросмотр и печать его меняют."""
+        if self._layout_snapshot is not None:
+            return
+        page = layout.pageCollection().page(0)
+        map_item = next(
+            (item for item in layout.items() if isinstance(item, QgsLayoutItemMap)),
+            None,
+        )
+        if map_item is None:
+            return
+        atlas = layout.atlas()
+        labels = []
+        for item in layout.items():
+            if not isinstance(item, QgsLayoutItemLabel):
+                continue
+            labels.append({
+                "item": item,
+                "text": item.text(),
+                "reference": item.referencePoint(),
+                "position": item.positionWithUnits(),
+                "halign": item.hAlign(),
+            })
+        self._layout_snapshot = {
+            "page": page,
+            "page_size": page.pageSize(),
+            "map": map_item,
+            "map_crs": map_item.crs(),
+            "map_position": map_item.positionWithUnits(),
+            "map_size": map_item.sizeWithUnits(),
+            "map_extent": QgsRectangle(map_item.extent()),
+            "map_atlas_driven": map_item.atlasDriven(),
+            "map_atlas_scaling": map_item.atlasScalingMode(),
+            "map_atlas_margin": map_item.atlasMargin(),
+            "labels": labels,
+            "atlas": atlas,
+            "atlas_enabled": atlas.enabled(),
+            "atlas_coverage": atlas.coverageLayer(),
+            "atlas_filename": atlas.filenameExpression(),
+            "atlas_hide": atlas.hideCoverage(),
+            "atlas_sort": atlas.sortExpression(),
+            "atlas_sort_ascending": atlas.sortAscending(),
+        }
+
+    def _restore_layout_state(self):
+        """Возвращает страницу, карту, подписи и атлас к состоянию до экспорта."""
+        snapshot = self._layout_snapshot
+        if snapshot is None:
+            return
+        self._layout_snapshot = None
+        try:
+            snapshot["page"].setPageSize(snapshot["page_size"])
+        except Exception:
+            pass
+        try:
+            map_item = snapshot["map"]
+            crs = snapshot["map_crs"]
+            if crs is not None and crs.isValid():
+                map_item.setCrs(crs)
+            map_item.attemptMove(snapshot["map_position"])
+            map_item.attemptResize(snapshot["map_size"])
+            extent = snapshot["map_extent"]
+            if extent is not None and not extent.isEmpty():
+                map_item.zoomToExtent(extent)
+            map_item.setAtlasDriven(snapshot["map_atlas_driven"])
+            map_item.setAtlasScalingMode(snapshot["map_atlas_scaling"])
+            map_item.setAtlasMargin(snapshot["map_atlas_margin"])
+        except Exception:
+            pass
+        for label in snapshot["labels"]:
+            try:
+                item = label["item"]
+                item.setText(label["text"])
+                item.setReferencePoint(label["reference"])
+                item.setHAlign(label["halign"])
+                item.attemptMove(label["position"])
+            except Exception:
+                pass
+        try:
+            atlas = snapshot["atlas"]
+            atlas.setEnabled(snapshot["atlas_enabled"])
+            atlas.setCoverageLayer(snapshot["atlas_coverage"])
+            atlas.setFilenameExpression(snapshot["atlas_filename"])
+            atlas.setHideCoverage(snapshot["atlas_hide"])
+            atlas.setSortExpression(snapshot["atlas_sort"])
+            atlas.setSortAscending(snapshot["atlas_sort_ascending"])
+        except Exception:
+            pass
+
     def _configure_layout(self, filename_prefix=None):
         layout = QgsProject.instance().layoutManager().layoutByName("Detailed")
         if layout is None:
@@ -1821,29 +1942,19 @@ class ProjectPanel(QWidget):
         width, height = self._page_size_mm()
         units = _enum(QgsUnitTypes, "LayoutUnit", "LayoutMillimeters")
         page = layout.pageCollection().page(0)
-        page.setPageSize(QgsLayoutSize(width, height, units))
         map_item = next(
             (item for item in layout.items() if isinstance(item, QgsLayoutItemMap)),
             None,
         )
         if map_item is None:
             raise RuntimeError("В макете «Detailed» нет карты")
+        self._snapshot_layout(layout)
+        page.setPageSize(QgsLayoutSize(width, height, units))
         project_crs = QgsProject.instance().crs()
         if project_crs.isValid():
             map_item.setCrs(project_crs)
         map_item.attemptMove(QgsLayoutPoint(0, 0, units))
         map_item.attemptResize(QgsLayoutSize(width, height, units))
-        scale_bar = next(
-            (
-                item for item in layout.items()
-                if isinstance(item, QgsLayoutItemScaleBar)
-            ),
-            None,
-        )
-        if scale_bar is not None:
-            scale_bar.attemptMove(
-                QgsLayoutPoint(max(0.0, 5.0), max(0.0, height - 5.589), units)
-            )
         number_item = next(
             (
                 item for item in layout.items()
@@ -2210,6 +2321,8 @@ class ProjectPanel(QWidget):
         try:
             layout, atlas = self._configure_layout(Path(path).stem)
         except Exception as exc:
+            self._remove_atlas_layer()
+            self._restore_map_layers()
             QMessageBox.warning(parent or self, "QGIS-xtopo", i18n.tr(str(exc)))
             return
         self._export_layout(layout, atlas, path, extension, parent)
@@ -2413,6 +2526,8 @@ class ProjectPanel(QWidget):
         try:
             layout, atlas = self._configure_layout()
         except Exception as exc:
+            self._remove_atlas_layer()
+            self._restore_map_layers()
             QMessageBox.warning(
                 parent or self, "QGIS-xtopo", i18n.tr(str(exc))
             )

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import osmium_prefilter, osmium_tool
-from .osm_convert import AREA_MAN_MADE, FieldNames
+from .osm_convert import AREA_MAN_MADE, AREA_POWER, FieldNames
 
 
 # Порядок слоёв драйвера OSM: драйвер читает файл потоково
@@ -68,14 +68,44 @@ def _gdal():
 
 
 # Запасной конфиг OSM-драйвера, если системный osmconf.ini не найден.
-# Главное отличие от стандартного — ele не исключается из other_tags:
-# без этого у пиков нет высоты, и подписи с отметками не работают.
+# Секции повторяют стандартный файл: без [lines]/[multipolygons] драйвер
+# не отдаёт osm_id/osm_way_id, и линии с полигонами теряются целиком.
 _FALLBACK_OSM_CONFIG = """[points]
 osm_id=yes
 attributes=name,barrier,highway,ref,address,is_in,place,man_made
 unsignificant=created_by,converted_by,source,time,ele,attribution
-ignore=created_by,converted_by,source,time,note,todo,openGeoDB:,fixme,FIXME
+ignore=created_by,converted_by,source,time,note,todo,openGeoDB
+other_tags=yes
+
+[lines]
+osm_id=yes
+attributes=name,highway,waterway,aerialway,barrier,man_made,railway
+ignore=created_by,converted_by,source,time,note,todo,openGeoDB
+other_tags=yes
+
+[multipolygons]
+osm_id=yes
+attributes=name,type,aeroway,amenity,admin_level,barrier,boundary,building,craft,geological,historic,land_area,landuse,leisure,man_made,military,natural,office,place,shop,sport,tourism
+ignore=created_by,converted_by,source,time,note,todo,openGeoDB
+other_tags=yes
+
+[multilinestrings]
+osm_id=yes
+attributes=name,type
+ignore=created_by,converted_by,source,time,note,todo,openGeoDB
+other_tags=yes
+
+[other_relations]
+osm_id=yes
+attributes=name,type
+ignore=created_by,converted_by,source,time,note,todo,openGeoDB
+other_tags=yes
 """
+
+# Ключи, которые должны попадать в other_tags: их читают запросы и
+# правила.  ``area`` и ``fixme`` стандартный osmconf.ini выбрасывает,
+# из-за чего условия area=yes и fixme!~".*" не срабатывали.
+_IGNORED_KEYS = frozenset({"ele", "area", "fixme"})
 
 # Стандартный список closed_ways_are_polygons из osmconf.ini.  Нужен,
 # только если строки в конфиге нет вовсе: создавать её надо целиком,
@@ -120,10 +150,12 @@ def _system_osm_config():
 def ensure_osm_config(config):
     """Готовит osmconf.ini для чтения PBF.
 
-    Копия системного конфига без ``ele`` в ``ignore`` возвращает высоту
-    в слой пиков.  В ``closed_ways_are_polygons`` дописываются площадные
-    ``man_made`` из ``AREA_MAN_MADE``: без них замкнутые резервуары и
-    силосы приходили линиями и пропадали в полигональных слоях.
+    Копия системного конфига без ``ele``/``area``/``fixme`` в ``ignore``
+    возвращает высоту пиков и теги, по которым фильтруют запросы.
+    В ``closed_ways_are_polygons`` дописываются площадные ``man_made``,
+    ``power`` и ``waterway``: без них замкнутые резервуары, силосы,
+    электростанции и речные русла приходили линиями и пропадали в
+    полигональных слоях.
     """
     source = _system_osm_config()
     if source is not None:
@@ -131,13 +163,16 @@ def ensure_osm_config(config):
     else:
         text = _FALLBACK_OSM_CONFIG
     additions = [f"man_made={value}" for value in sorted(AREA_MAN_MADE)]
+    additions.extend(f"power={value}" for value in sorted(AREA_POWER))
+    additions.extend((
+        "waterway=riverbank", "waterway=dock", "building:part",
+    ))
     present = any(
         line.strip().startswith("closed_ways_are_polygons=")
         for line in text.splitlines()
     )
     inserted = present
     lines = []
-    in_points = False
     for line in text.splitlines():
         stripped = line.strip()
         if stripped.startswith("[") and not inserted:
@@ -148,8 +183,6 @@ def ensure_osm_config(config):
                 + ",".join(_DEFAULT_POLYGON_KEYS + tuple(additions))
             )
             inserted = True
-        if stripped.startswith("["):
-            in_points = stripped == "[points]"
         if stripped.startswith("closed_ways_are_polygons="):
             tokens = [
                 token.strip()
@@ -161,10 +194,10 @@ def ensure_osm_config(config):
                     tokens.append(pair)
             line = "closed_ways_are_polygons=" + ",".join(tokens)
             inserted = True
-        if in_points and stripped.startswith("ignore="):
+        if stripped.startswith("ignore="):
             keys = [
                 key for key in stripped[len("ignore="):].split(",")
-                if key.strip() != "ele"
+                if key.strip().lower() not in _IGNORED_KEYS
             ]
             line = "ignore=" + ",".join(keys)
         lines.append(line)
@@ -496,10 +529,11 @@ def _kind_for_layer(layer_name, feature, internal=None):
         return "way"
     if layer_name == "multipolygons":
         index = None if internal is None else internal.get("osm_way_id")
-        way_id = (
-            feature.GetField(index) if index is not None
-            else feature.GetField("osm_way_id")
-        )
+        if index is None:
+            # Поле может отсутствовать в пользовательском osmconf.ini:
+            # GetField по имени тогда бросает KeyError.
+            index = feature.GetFieldIndex("osm_way_id")
+        way_id = feature.GetField(index) if index is not None and index >= 0 else None
         if way_id not in (None, "", 0, "0"):
             return "way"
         return "relation"
@@ -808,7 +842,10 @@ def _recover_relation_member_ways(config, index, handles, feature_files,
         ):
             continue
         for kind, ref, role in members:
-            if kind == "w" and role.lower() == "outer":
+            # Пустая роль у внешнего члена отношения — то же самое, что
+            # outer: GDAL включает его в геометрию отношения.  Без этого
+            # members-ways восстанавливались повторно и давали дубли.
+            if kind == "w" and role.lower() in ("", "outer"):
                 relation_layers.setdefault(ref, set()).update(layers)
 
     written = 0
@@ -885,7 +922,7 @@ def _internal_indexes(definition, cache=None):
     indexes = cache.get(key) if cache is not None else None
     if indexes is None:
         indexes = {}
-        for name in ("osm_id", "osm_way_id", "other_tags"):
+        for name in ("osm_id", "osm_way_id", "other_tags", "all_tags"):
             index = definition.GetFieldIndex(name)
             if index >= 0:
                 indexes[name] = index
@@ -914,9 +951,12 @@ def _feature_properties(feature, definition, kind, fields=None, internal=None):
         return {}
     properties["@id"] = f"{kind}/{osm_id}"
     properties["@type"] = kind
-    for key, value in parse_tags(
-        _field_at(feature, internal.get("other_tags"))
-    ).items():
+    # all_tags и other_tags взаимоисключающие: если в конфиге включён
+    # all_tags, читать other_tags бессмысленно.
+    raw_tags = _field_at(feature, internal.get("other_tags"))
+    if not raw_tags:
+        raw_tags = _field_at(feature, internal.get("all_tags"))
+    for key, value in parse_tags(raw_tags).items():
         if key not in properties:
             properties[key] = value
     return properties
@@ -1678,22 +1718,30 @@ def probe_dataset(config, bbox, query_names, query_texts=None, cancel=None,
     matched = 0
     seen = set()
     started = time.monotonic()
-
-    for position, original in enumerate(paths, 1):
-        stem = f"probe_{time.monotonic_ns()}_{position}"
-        source, temporary = _decompress(
-            original, config.temp_dir, stem=stem, cancel=cancel
-        )
-        try:
-            counts = _probe_source(
-                gdal, source, config.temp_dir, index, bbox_geometry, bbox,
-                cancel, progress, seen,
+    # Оценка должна идти по тому же конфигу, что и сборка: иначе area,
+    # fixme и площадные ключи в счётчиках расходятся с результатом.
+    previous = gdal.GetConfigOption("OSM_CONFIG_FILE")
+    osm_config = ensure_osm_config(config)
+    if osm_config is not None:
+        _set_osm_config(osm_config)
+    try:
+        for position, original in enumerate(paths, 1):
+            stem = f"probe_{time.monotonic_ns()}_{position}"
+            source, temporary = _decompress(
+                original, config.temp_dir, stem=stem, cancel=cancel
             )
-        finally:
-            for path in temporary:
-                Path(path).unlink(missing_ok=True)
-        total += counts[0]
-        in_bbox += counts[1]
-        matched += counts[2]
+            try:
+                counts = _probe_source(
+                    gdal, source, config.temp_dir, index, bbox_geometry, bbox,
+                    cancel, progress, seen,
+                )
+            finally:
+                for path in temporary:
+                    Path(path).unlink(missing_ok=True)
+            total += counts[0]
+            in_bbox += counts[1]
+            matched += counts[2]
+    finally:
+        _set_osm_config(previous)
 
     return PbfProbe(total, in_bbox, matched, time.monotonic() - started)

@@ -19,6 +19,7 @@ GDAL работает с маленьким файлом.
 
 import hashlib
 import os
+import re
 import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -93,18 +94,153 @@ def _merge_files(executable, paths, destination, cancel=None, progress=None):
     выгрузок: это поведение history-файла.  Драйвер GDAL OSM читает
     обычный файл и обрывается на повторяющихся id.  ``apply-changes``
     применяет выгрузки как изменения и оставляет последнюю версию
-    каждого объекта.
+    каждого объекта, но вместе с ней теряет членов отношения из другой
+    выгрузки: отношение, разрезанное границей стран, остаётся неполным.
+    Поэтому поверх результата применяется отдельный файл с отношениями,
+    у которых списки членов объединены.
     """
     if progress:
         progress("Склейка вырезанных областей…")
-    osmium_tool.run(
-        executable,
-        [
-            "apply-changes", "--overwrite", "-o", str(destination),
-            *[str(item) for item in paths],
-        ],
-        cancel=cancel,
+    directory = Path(destination).parent
+    base = directory / f"{Path(destination).name}.dedup.pbf"
+    base.unlink(missing_ok=True)
+    try:
+        osmium_tool.run(
+            executable,
+            [
+                "apply-changes", "--overwrite", "-f", "osm.pbf",
+                "-o", str(base), *[str(item) for item in paths],
+            ],
+            cancel=cancel,
+        )
+        try:
+            relations = _merged_relations_file(
+                executable, paths, directory, cancel=cancel,
+            )
+        except InterruptedError:
+            raise
+        except Exception:
+            # Не удалось собрать отношения: остаётся обычная склейка,
+            # данные без неё не теряются.
+            relations = None
+        if relations is None:
+            os.replace(base, destination)
+        else:
+            try:
+                osmium_tool.run(
+                    executable,
+                    [
+                        "apply-changes", "--overwrite", "-f", "osm.pbf",
+                        "-o", str(destination), str(base), str(relations),
+                    ],
+                    cancel=cancel,
+                )
+            except InterruptedError:
+                raise
+            except Exception:
+                os.replace(base, destination)
+            finally:
+                relations.unlink(missing_ok=True)
+    finally:
+        base.unlink(missing_ok=True)
+
+
+def _relation_members(line):
+    """Члены отношения из строки OPL: ``w1@outer`` и т. п."""
+    members = []
+    for token in line.split(" "):
+        if token.startswith("M"):
+            members.extend(
+                item for item in token[1:].split(",") if item
+            )
+    return members
+
+
+def _without_members(line):
+    """Строка OPL без списка членов отношения."""
+    return " ".join(
+        token for token in line.split(" ") if not token.startswith("M")
     )
+
+
+def _merge_relation_lines(lines):
+    """Объединяет строки OPL отношения из нескольких выгрузок.
+
+    За основу берётся версия с наибольшим числом членов: в ней сохранён
+    порядок обхода контура.  Недостающие члены из других выгрузок
+    дописываются в конец, поэтому отношение, разрезанное границей, снова
+    становится полным.
+    """
+    grouped = {}
+    order = []
+    for raw in lines:
+        line = raw.strip()
+        if not line.startswith("r"):
+            continue
+        match = re.match(r"r(\d+)", line)
+        if not match:
+            continue
+        key = int(match.group(1))
+        if key not in grouped:
+            grouped[key] = []
+            order.append(key)
+        grouped[key].append(line)
+    merged = []
+    for key in order:
+        variants = grouped[key]
+        base = max(variants, key=lambda item: len(_relation_members(item)))
+        members = list(_relation_members(base))
+        seen = set(members)
+        for variant in variants:
+            for member in _relation_members(variant):
+                if member not in seen:
+                    seen.add(member)
+                    members.append(member)
+        head = _without_members(base)
+        merged.append(f"{head} M{','.join(members)}" if members else head)
+    return merged
+
+
+def _merged_relations_file(executable, paths, directory, cancel=None):
+    """Файл PBF только с отношениями, у которых объединены члены."""
+    lines = []
+    for position, path in enumerate(paths, 1):
+        output = directory / f"relations_{os.getpid()}_{position}.opl"
+        output.unlink(missing_ok=True)
+        try:
+            osmium_tool.run(
+                executable,
+                [
+                    "cat", "-t", "relation", "-f", "opl",
+                    "-o", str(output), "--overwrite", str(path),
+                ],
+                cancel=cancel,
+            )
+            if output.exists():
+                lines.extend(
+                    output.read_text(encoding="utf-8").splitlines()
+                )
+        finally:
+            output.unlink(missing_ok=True)
+    merged = _merge_relation_lines(lines)
+    if not merged:
+        return None
+    opl = directory / f"merged_relations_{os.getpid()}.opl"
+    pbf = directory / f"merged_relations_{os.getpid()}.osm.pbf"
+    opl.write_text("\n".join(merged) + "\n", encoding="utf-8")
+    pbf.unlink(missing_ok=True)
+    try:
+        osmium_tool.run(
+            executable,
+            [
+                "cat", "-F", "opl", "-t", "relation", "-f", "osm.pbf",
+                "-o", str(pbf), "--overwrite", str(opl),
+            ],
+            cancel=cancel,
+        )
+    finally:
+        opl.unlink(missing_ok=True)
+    return pbf if pbf.exists() else None
 
 
 def _cache_key(source, bbox, executable):

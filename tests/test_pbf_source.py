@@ -56,12 +56,22 @@ class PbfSourceTest(unittest.TestCase):
             config.ensure_directories()
             path = ensure_osm_config(config)
             self.assertTrue(path.exists())
-            ignore = next(
-                line for line in path.read_text(encoding="utf-8").splitlines()
-                if line.startswith("ignore=")
-            )
-            keys = [item.strip() for item in ignore[len("ignore="):].split(",")]
-            self.assertNotIn("ele", keys)
+            lines = path.read_text(encoding="utf-8").splitlines()
+            ignore_lines = [
+                line for line in lines if line.startswith("ignore=")
+            ]
+            self.assertTrue(ignore_lines)
+            for ignore in ignore_lines:
+                keys = [
+                    item.strip()
+                    for item in ignore[len("ignore="):].split(",")
+                ]
+                lowered = {item.lower() for item in keys}
+                # area и fixme читают запросы: они не должны выпадать
+                # ни в одной секции, не только в [points].
+                self.assertNotIn("ele", lowered)
+                self.assertNotIn("area", lowered)
+                self.assertNotIn("fixme", lowered)
 
     def test_osm_config_adds_area_man_made(self):
         from qgis_xtopo.core.osm_convert import AREA_MAN_MADE
@@ -88,6 +98,9 @@ class PbfSourceTest(unittest.TestCase):
             self.assertIn("highway=platform", tokens)
             for value in AREA_MAN_MADE:
                 self.assertIn(f"man_made={value}", tokens)
+            self.assertIn("power=plant", tokens)
+            self.assertIn("waterway=riverbank", tokens)
+            self.assertIn("building:part", tokens)
             self.assertEqual(len(tokens), len(set(tokens)))
             # Повторный вызов не дублирует пары.
             self.assertEqual(
@@ -120,6 +133,49 @@ class PbfSourceTest(unittest.TestCase):
             self.assertIn("building", tokens)
             self.assertIn("man_made=storage_tank", tokens)
             self.assertIn("man_made=bunker_silo", tokens)
+            # Запасной конфиг обязан описывать все секции драйвера, иначе
+            # в lines/multipolygons нет osm_id/osm_way_id и объекты теряются.
+            for section in (
+                "[points]", "[lines]", "[multipolygons]",
+                "[multilinestrings]", "[other_relations]",
+            ):
+                self.assertIn(section, text)
+
+    def test_kind_without_osm_way_id_field(self):
+        """Отсутствие osm_way_id в конфиге не должно бросать KeyError."""
+        from osgeo import ogr
+
+        from qgis_xtopo.core.pbf_source import _kind_for_layer
+
+        dataset = ogr.GetDriverByName("Memory").CreateDataSource("x")
+        layer = dataset.CreateLayer("multipolygons", None, ogr.wkbPolygon)
+        feature = ogr.Feature(layer.GetLayerDefn())
+        self.assertEqual(
+            _kind_for_layer("multipolygons", feature, internal={}),
+            "relation",
+        )
+        dataset = None
+
+    def test_all_tags_is_read_without_other_tags(self):
+        """all_tags=yes в osmconf.ini не должен лишать объекты тегов."""
+        from osgeo import ogr
+
+        from qgis_xtopo.core.pbf_source import _feature_properties
+
+        dataset = ogr.GetDriverByName("Memory").CreateDataSource("x")
+        layer = dataset.CreateLayer("points", None, ogr.wkbPoint)
+        for name in ("osm_id", "all_tags"):
+            layer.CreateField(ogr.FieldDefn(name, ogr.OFTString))
+        feature = ogr.Feature(layer.GetLayerDefn())
+        feature.SetField("osm_id", "1")
+        feature.SetField(
+            "all_tags", '"natural"=>"peak","ele"=>"1234","name"=>"P"')
+        properties = _feature_properties(
+            feature, layer.GetLayerDefn(), "node")
+        self.assertEqual(properties["natural"], "peak")
+        self.assertEqual(properties["ele"], "1234")
+        self.assertEqual(properties["name"], "P")
+        dataset = None
 
     def test_query_index(self):
         index = QueryIndex({
@@ -1027,6 +1083,22 @@ class RelationMemberWaysTest(unittest.TestCase):
                 "r1 v1 dV c0 t i0 u "
                 "Tadmin_level=2,boundary=administrative,type=boundary "
                 "Mw1@outer"
+            ),
+        ])
+        written, _again, content, _warnings = self._run(
+            opl, names, index, field_sets, field_names
+        )
+        self.assertEqual(written, 0)
+        self.assertEqual(content, {})
+
+    def test_empty_outer_role_covers_way(self):
+        """Пустая роль — это outer: GDAL включает член в отношение."""
+        names, index, field_sets, field_names = self._admin_states()
+        opl = "\n".join(self.ADMIN_RING + [
+            (
+                "r1 v1 dV c0 t i0 u "
+                "Tadmin_level=2,boundary=administrative,type=boundary "
+                "Mw1@"
             ),
         ])
         written, _again, content, _warnings = self._run(

@@ -444,12 +444,15 @@ CAPACITY_OPEN = "2+"
 # вместе с подписью: источник, из которого нельзя набрать воды, на карте
 # только мешает.
 WATER_NOT_DRY_RE = re.compile(r"не\s+пересыха\w*", re.IGNORECASE)
+# Одиночные «сухой»/«dry»/«empty» сюда не входят: это могут быть
+# настоящие топонимы («Сухой ручей», «Dry Creek»), и удалять по ним
+# родник нельзя.  Убираются только явные описания состояния воды.
 WATER_ABSENT_RE = re.compile(
-    r"нет\s+(?:воды|вод)\b|воды\s+нет\b|без\s+воды\b|\bсух(?:ой|ая|ое|ие|о)?\b"
-    r"|пересох\w*|пересыха\w*|высох\w*|не\s+теч\w*|не\s+работа\w*|недейств\w*"
+    r"нет\s+(?:воды|вод)\b|воды\s+нет\b|без\s+воды\b|\bсух\."
+    r"|пересох\w*|высох\w*|не\s+теч\w*|не\s+работа\w*|недейств\w*"
     r"|плоха\w*\s+вод\w*|вод\w*\s+плоха\w*|грязн\w*\s+вод\w*|не\s*питьев\w*"
-    r"|no\s+water\b|\bdry\b|\bdried\b|\bempty\b|bad\s+water\b"
-    r"|\bnot\s+drinkable\b",
+    r"|no\s+water\b|\bdry\s+(?:spring|well|water|source)\b|\bdried\b"
+    r"|bad\s+water\b|\bnot\s+drinkable\b",
     re.IGNORECASE,
 )
 WATER_PRESENT_RE = re.compile(

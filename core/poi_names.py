@@ -23,7 +23,7 @@ from pathlib import Path
 
 from osgeo import ogr
 
-from . import gdal_log, sqlite_fields
+from . import sqlite_fields
 from .poi_name_rules import (
     WATER_KINDS, clean_name, clean_name_and_capacity, water_state,
 )

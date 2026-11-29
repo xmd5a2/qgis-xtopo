@@ -3,7 +3,6 @@ import json
 import os
 import re
 import shutil
-import struct
 import threading
 import time
 import urllib.error
@@ -548,32 +547,10 @@ def local_maps(config, maps):
 
 
 def _looks_like_pbf(path):
-    """Похож ли файл на PBF: блок заголовка и данные после него.
+    """Целый ли PBF: заголовок и все блоки сходятся по длине."""
+    from .pbf_valid import looks_like_pbf
 
-    Одного заголовка мало: файл из 13 байт с одним заголовком без
-    данных — это оборванная загрузка, а не карта.
-    """
-    path = Path(path)
-    try:
-        size = path.stat().st_size
-        with path.open("rb") as handle:
-            raw = handle.read(4)
-            if len(raw) < 4:
-                return False
-            length = struct.unpack(">I", raw)[0]
-            if not 0 < length < 1000000:
-                return False
-            header = handle.read(length)
-            if len(header) < length or b"OSMHeader" not in header[:200]:
-                return False
-            if size < 4 + length + 4:
-                return False
-            raw = handle.read(4)
-            if len(raw) < 4:
-                return False
-            return struct.unpack(">I", raw)[0] > 0
-    except OSError:
-        return False
+    return looks_like_pbf(path)
 
 
 def _format_mb(value):
@@ -695,28 +672,67 @@ def _expected_size(headers, code, status):
     return status.size if status is not None else 0
 
 
+def _strong_validator(headers):
+    """ETag или Last-Modified для If-Range.
+
+    Слабый ETag для If-Range не годится: сервер обязан его игнорировать,
+    и докачка смешала бы две версии файла.
+    """
+    etag = str(headers.get("ETag") or "").strip()
+    if etag and not etag.startswith("W/"):
+        return etag
+    return str(headers.get("Last-Modified") or "").strip()
+
+
+def _read_validator(path):
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _write_validator(path, value):
+    path = Path(path)
+    if not value:
+        path.unlink(missing_ok=True)
+        return
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(value, encoding="utf-8")
+    os.replace(temporary, path)
+
+
 def _download_one(config, item, status, transfer, progress, cancel,
                   guard=None):
     destination = local_path(config, item)
     temporary = destination.with_suffix(destination.suffix + ".part")
+    meta = temporary.with_name(temporary.name + ".meta")
     destination.parent.mkdir(parents=True, exist_ok=True)
     start = temporary.stat().st_size if temporary.exists() else 0
+    validator = _read_validator(meta) if start else ""
     remote = status.size if status is not None else 0
     if remote and start >= remote:
         start = 0
+        validator = ""
         temporary.unlink(missing_ok=True)
+        meta.unlink(missing_ok=True)
 
     headers = {"User-Agent": USER_AGENT}
     if start:
         headers["Range"] = f"bytes={start}-"
+        if validator:
+            headers["If-Range"] = validator
     request = urllib.request.Request(item.url, headers=headers)
     with _urlopen(request, timeout=DOWNLOAD_TIMEOUT) as response:
         code = getattr(response, "status", 200)
         if code == 200 and start:
             start = 0
+            validator = ""
             temporary.unlink(missing_ok=True)
+            meta.unlink(missing_ok=True)
         elif start:
             transfer.add(start)
+        validator = _strong_validator(response.headers)
+        _write_validator(meta, validator)
         expected = _expected_size(response.headers, code, status)
         mode = "ab" if start else "wb"
         with temporary.open(mode) as handle:
@@ -735,14 +751,17 @@ def _download_one(config, item, status, transfer, progress, cancel,
         # Файл неполный: публиковать его нельзя, иначе карта будет
         # считаться готовой навсегда.
         temporary.unlink(missing_ok=True)
+        meta.unlink(missing_ok=True)
         raise GeofabrikError(
             f"Файл {item.id} скачан не полностью: "
             f"{received} из {expected} байт"
         )
     if not _looks_like_pbf(temporary):
         temporary.unlink(missing_ok=True)
+        meta.unlink(missing_ok=True)
         raise GeofabrikError(f"Файл {item.id} не похож на PBF")
     os.replace(temporary, destination)
+    meta.unlink(missing_ok=True)
     transfer.map_done()
     if progress:
         size = destination.stat().st_size / 1048576

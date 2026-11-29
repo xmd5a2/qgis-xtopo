@@ -84,11 +84,17 @@ def _measure_fields(vector_dir, cancel):
 
     def run(job):
         if cancel is not None and cancel.is_set():
-            return None
+            raise InterruptedError("Preparation cancelled")
+        from . import gdal_log
+
         path, field, measure = job
-        if length_field.add_measured_field(path, field, measure):
-            return path.stem
-        return None
+        gdal_log.LOG.install()
+        try:
+            if length_field.add_measured_field(path, field, measure):
+                return path.stem
+            return None
+        finally:
+            gdal_log.LOG.restore()
 
     changed = []
     workers = min(cpu.cpu_workers(limit=4), len(jobs))
@@ -120,7 +126,7 @@ def _elevation_fields(config, cancel):
     changed = []
     for name in targets:
         if cancel is not None and cancel.is_set():
-            break
+            raise InterruptedError("Preparation cancelled")
         path = vector_dir / f"{name}.sqlite"
         layer = QgsVectorLayer(str(path), name, "ogr")
         if not layer.isValid():
@@ -190,7 +196,7 @@ def _evaluate(layer, store, expression, cancel=None):
     values = []
     for feature in layer.getFeatures():
         if cancel is not None and cancel.is_set():
-            break
+            raise InterruptedError("Preparation cancelled")
         context.setFeature(feature)
         value = expr.evaluate(context)
         if expr.hasEvalError():

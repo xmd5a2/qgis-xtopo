@@ -59,12 +59,31 @@ NESTED_PAYLOAD = {
 }
 
 
+def _varint(value):
+    out = bytearray()
+    while value >= 0x80:
+        out.append((value & 0x7F) | 0x80)
+        value >>= 7
+    out.append(value)
+    return bytes(out)
+
+
+def _blob_header(blob_type, datasize):
+    name = blob_type.encode("ascii")
+    return (
+        b"\x0a" + _varint(len(name)) + name
+        + b"\x18" + _varint(datasize)
+    )
+
+
 def _pbf_bytes(body_size=32):
     """Минимальный корректный PBF: блок заголовка и блок данных."""
-    header = b"\x0a\x09OSMHeader"
+    header = _blob_header("OSMHeader", 0)
+    data_header = _blob_header("OSMData", body_size)
     body = b"\x00" * body_size
     return (
-        struct.pack(">I", len(header)) + header
+        struct.pack(">I", len(header)) + header + struct.pack(">I", 0)
+        + struct.pack(">I", len(data_header)) + data_header
         + struct.pack(">I", len(body)) + body
     )
 
@@ -346,6 +365,11 @@ class GeofabrikDownloadTest(unittest.TestCase):
         path = Path(self.directory.name) / "broken.osm.pbf"
         header = b"\x0a\x09OSMHeader"
         path.write_bytes(struct.pack(">I", len(header)) + header)
+        self.assertFalse(geofabrik._looks_like_pbf(path))
+        # Объявленная длина блока не спасает: самих данных нет.
+        path.write_bytes(
+            struct.pack(">I", len(header)) + header + struct.pack(">I", 5000)
+        )
         self.assertFalse(geofabrik._looks_like_pbf(path))
         self.assertFalse(geofabrik.local_ready(self.config, self.first))
 

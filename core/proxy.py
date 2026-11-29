@@ -53,6 +53,15 @@ def _settings(store=None):
     return store if store is not None else QSettings(*i18n.SETTINGS_GROUP)
 
 
+def _port(value, default=1080):
+    """Порт из настроек: некорректное значение не роняет плагин."""
+    try:
+        port = int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+    return port if 0 < port < 65536 else default
+
+
 def load(store=None):
     """Конфигурация прокси из настроек."""
     settings = _settings(store)
@@ -60,7 +69,7 @@ def load(store=None):
         enabled=settings.value("proxy/enabled", False, type=bool),
         ptype=settings.value("proxy/type", "socks5"),
         host=settings.value("proxy/host", ""),
-        port=int(settings.value("proxy/port", 1080)),
+        port=_port(settings.value("proxy/port", 1080)),
         login=settings.value("proxy/login", ""),
         password=settings.value("proxy/password", ""),
     )
@@ -238,13 +247,28 @@ def _handlers(config):
     return []
 
 
+# Прежние настройки прокси, которые плагин поставил сам: при выключении
+# их надо вернуть, иначе QGIS продолжит ходить через старый прокси.
+_qt_proxy_saved = None
+_qt_proxy_active = False
+_gdal_proxy_saved = None
+_gdal_proxy_active = False
+
+
 def _apply_qt_proxy(config):
     """Тот же прокси для сокетов Qt (слои WMS и прочие запросы QGIS)."""
+    global _qt_proxy_saved, _qt_proxy_active
     from qgis.PyQt.QtNetwork import QNetworkProxy
     if not config.enabled:
-        # Штатную настройку прокси QGIS не трогаем: иначе плагин сбросил
-        # бы её у всего приложения, а при выгрузке плагина её не
-        # вернуть.
+        if _qt_proxy_active:
+            QNetworkProxy.setApplicationProxy(
+                _qt_proxy_saved if _qt_proxy_saved is not None
+                else QNetworkProxy()
+            )
+            _qt_proxy_saved = None
+            _qt_proxy_active = False
+        # Штатную настройку прокси QGIS не трогаем, если плагин её не
+        # менял: иначе сбросили бы настройку пользователя.
         return
     kinds = {
         "http": QNetworkProxy.HttpProxy,
@@ -253,6 +277,9 @@ def _apply_qt_proxy(config):
     kind = kinds.get(config.ptype)
     if kind is None:
         return
+    if not _qt_proxy_active:
+        _qt_proxy_saved = QNetworkProxy.applicationProxy()
+        _qt_proxy_active = True
     proxy = QNetworkProxy(kind, config.host, int(config.port),
                           config.login, config.password)
     QNetworkProxy.setApplicationProxy(proxy)
@@ -281,19 +308,39 @@ def _apply_gdal_proxy(config):
     """Прокси для GDAL: DEM читается через /vsicurl/ мимо urllib.
 
     Без этой настройки чтение DEM идёт напрямую, и при выходе только
-    через прокси скачивание рельефа падает.
+    через прокси скачивание рельефа падает.  Прежнее значение
+    сохраняется: при выключении прокси настройка пользователя или
+    другого плагина возвращается.
     """
+    global _gdal_proxy_saved, _gdal_proxy_active
     url = gdal_proxy_url(config)
-    if url:
-        os.environ["GDAL_HTTP_PROXY"] = url
-    else:
-        os.environ.pop("GDAL_HTTP_PROXY", None)
     try:
         from osgeo import gdal
-
-        gdal.SetConfigOption("GDAL_HTTP_PROXY", url or None)
     except Exception:  # noqa: BLE001 - GDAL может быть недоступен
-        pass
+        gdal = None
+    if url:
+        if not _gdal_proxy_active:
+            _gdal_proxy_saved = (
+                os.environ.get("GDAL_HTTP_PROXY"),
+                gdal.GetConfigOption("GDAL_HTTP_PROXY") if gdal else None,
+            )
+            _gdal_proxy_active = True
+        os.environ["GDAL_HTTP_PROXY"] = url
+    else:
+        if _gdal_proxy_active:
+            environment, option = _gdal_proxy_saved or (None, None)
+            if environment is None:
+                os.environ.pop("GDAL_HTTP_PROXY", None)
+            else:
+                os.environ["GDAL_HTTP_PROXY"] = environment
+            if gdal is not None:
+                gdal.SetConfigOption("GDAL_HTTP_PROXY", option)
+            _gdal_proxy_saved = None
+            _gdal_proxy_active = False
+        # Прокси не наш — чужую настройку не трогаем.
+        return
+    if gdal is not None:
+        gdal.SetConfigOption("GDAL_HTTP_PROXY", url)
 
 
 def apply(config=None):

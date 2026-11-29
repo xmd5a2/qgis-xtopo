@@ -667,12 +667,10 @@ def measure(peak, dem, radii, thresholds):
     row_center = rows // 2
     column_center = columns // 2
 
-    # Точка попадает в угол четырёх ячеек DEM, поэтому высота в точке —
-    # среднее этих четырёх ячеек (билинейная интерполяция).
-    corner = window[
-        row_center - 1:row_center + 1, column_center - 1:column_center + 1
-    ]
-    metrics.dem = float(np.mean(corner))
+    # Окно центрировано на точке пика, поэтому её высота — центральная
+    # ячейка.  Среднее юго-западного блока 2×2 систематически занижало
+    # высоту и портило ele при проверке пиков.
+    metrics.dem = float(window[row_center, column_center])
     metrics.min3 = float(np.min(
         window[
             row_center - 1:row_center + 2, column_center - 1:column_center + 2

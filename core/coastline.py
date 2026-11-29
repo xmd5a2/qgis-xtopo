@@ -748,12 +748,18 @@ def _write_water_parts(parts, spatial_ref, destination):
 
 
 def _write_polygons(source, destination):
-    """Записать только полигональные объекты, сохранив поля.
+    """Записать только полигональные объекты.
 
     ``water_dissolved`` в прежних сборках мог содержать линии и точки:
     они попадали туда после ошибочного определения океана.  Растворение
     и вычитание с таким слоем работают непредсказуемо, поэтому перед
     объединением и сохранением оставляем только площадные объекты.
+
+    Поля не переносятся: итоговый слой после ``dissolve_water`` всё
+    равно остаётся без атрибутов (объединённой геометрии нельзя
+    приписать имя одного из слитых водоёмов), а названия подписывает
+    отдельный слой ``water names continental`` из ``water.sqlite``.
+    Площади для фильтров добавляет ``area_field.ensure_area_fields``.
     """
     from osgeo import ogr
 
@@ -771,15 +777,10 @@ def _write_polygons(source, destination):
         source_layer = dataset.GetLayer(0)
         if source_layer is None:
             return None
-        source_definition = source_layer.GetLayerDefn()
         layer = output.CreateLayer(
             "water", source_layer.GetSpatialRef(), geom_type=ogr.wkbMultiPolygon
         )
         definition = layer.GetLayerDefn()
-        fields = [
-            (index, source_definition.GetFieldDefn(index).GetName())
-            for index in range(source_definition.GetFieldCount())
-        ]
         written = 0
         for feature in source_layer:
             geometry = feature.GetGeometryRef()
@@ -791,10 +792,6 @@ def _write_polygons(source, destination):
                 geometry = ogr.ForceToMultiPolygon(geometry)
             item = ogr.Feature(definition)
             item.SetGeometry(geometry)
-            for source_index, name in fields:
-                target_index = definition.GetFieldIndex(name)
-                if target_index >= 0:
-                    item.SetField(target_index, feature.GetField(source_index))
             layer.CreateFeature(item)
             written += 1
         if not written:

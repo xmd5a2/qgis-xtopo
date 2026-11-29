@@ -2013,9 +2013,10 @@ class PipelineIntegrationTest(unittest.TestCase):
                     max(image.width(), image.height()),
                     projectpanel.PREVIEW_LONG_SIDE,
                 )
-            # Старая шкала удаляется из макета, новая снимается после рендера.
+            # Штатная шкала возвращается после рендера: она не должна
+            # исчезать из проекта из-за предпросмотра.
             self.assertIsNotNone(panel._scale_bar_geometry)
-            self.assertFalse(
+            self.assertTrue(
                 any(
                     isinstance(item, QgsLayoutItemScaleBar)
                     for item in layout.items()

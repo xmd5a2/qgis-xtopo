@@ -2367,6 +2367,37 @@ class AutoMosaicTest(unittest.TestCase):
         self.assertLessEqual(width * height, terrain.MAX_DEM_PIXELS)
         self.assertGreater(resolution, 1 / 3600.0)
 
+    def test_sonny_finest_dataset_reaches_mosaic_grid(self):
+        """Sonny 0,5″ влияет на сетку мозаики, а не только на загрузку."""
+        from unittest import mock
+
+        from qgis_xtopo.core import dem_sources, sonny, terrain
+
+        captured = {}
+
+        def fake_grid(span_x, span_y, resolutions):
+            captured["resolutions"] = list(resolutions)
+            raise RuntimeError("stop")
+
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(
+                dem_sources, "auto_plan", return_value={(46, 7): "sonny"}
+            ), mock.patch.object(
+                sonny, "load_catalogue",
+                return_value={"at-05s": {"N46E007.zip": "id"}},
+            ), mock.patch.object(
+                sonny, "catalogue_tiles",
+                return_value={(46, 7): "at-05s"},
+            ), mock.patch.object(
+                terrain, "_mosaic_grid", side_effect=fake_grid
+            ):
+                with self.assertRaises(RuntimeError):
+                    terrain.download_auto_dem(
+                        BBox(7.0, 46.0, 8.0, 47.0),
+                        Path(directory) / "out", availability={},
+                    )
+        self.assertIn(0.5 / 3600.0, captured["resolutions"])
+
     def test_cells_window_covers_tiles(self):
         from qgis_xtopo.core import terrain
 
@@ -2734,6 +2765,145 @@ class AutoMosaicTest(unittest.TestCase):
             line.startswith("WARNING:") and "соединени" in line
             for line in messages
         ))
+
+    def test_manual_dem_error_keeps_project_without_terrain(self):
+        """Ошибка явного источника DEM не отменяет сборку проекта."""
+        from unittest import mock
+
+        from qgis_xtopo.core import terrain
+        from qgis_xtopo.core.config import Config
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(qgis_projects_dir=directory)
+            config.ensure_directories()
+            config.generate_terrain = True
+            config.generate_terrain_isolines = False
+            config.terrain_source = "manual"
+            config.terrain_src_dir = Path(directory) / "dem"
+            config.terrain_src_dir.mkdir()
+            messages = []
+            with mock.patch.object(
+                terrain, "copy_dem_tiles",
+                side_effect=RuntimeError("no space left"),
+            ):
+                key = terrain.prepare_terrain_raster(
+                    config, BBox(0.0, 0.0, 1.0, 1.0), messages.append,
+                )
+        self.assertIsNone(key)
+        self.assertTrue(any(
+            line.startswith("WARNING:") and "no space left" in line
+            for line in messages
+        ))
+
+    def test_build_dem_error_keeps_project_without_terrain(self):
+        """Ошибка GDAL при сборке DEM тоже не валит подготовку."""
+        from unittest import mock
+
+        from qgis_xtopo.core import terrain
+        from qgis_xtopo.core.config import Config
+
+        def copy_tiles(_bbox, _source, destination, progress=None):
+            Path(destination).mkdir(parents=True, exist_ok=True)
+            (Path(destination) / "N00E000.tif").write_bytes(b"tif")
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(qgis_projects_dir=directory)
+            config.ensure_directories()
+            config.generate_terrain = True
+            config.generate_terrain_isolines = False
+            config.terrain_source = "manual"
+            config.terrain_src_dir = Path(directory) / "dem"
+            config.terrain_src_dir.mkdir()
+            messages = []
+            with mock.patch.object(
+                terrain, "copy_dem_tiles", side_effect=copy_tiles,
+            ), mock.patch.object(
+                terrain, "build_dem",
+                side_effect=RuntimeError("corrupt tile"),
+            ):
+                key = terrain.prepare_terrain_raster(
+                    config, BBox(0.0, 0.0, 1.0, 1.0), messages.append,
+                )
+        self.assertIsNone(key)
+        self.assertTrue(any(
+            line.startswith("WARNING:") and "corrupt tile" in line
+            for line in messages
+        ))
+
+    def test_clear_terrain_input_removes_temporary_files(self):
+        from qgis_xtopo.core import terrain
+        from qgis_xtopo.core.config import Config
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(qgis_projects_dir=directory)
+            config.ensure_directories()
+            for name in ("N00E000.hgt.gz", "N00E000.tif.part"):
+                (config.terrain_input_dir / name).write_bytes(b"x")
+            terrain._clear_terrain_input(config)
+            self.assertEqual(
+                list(config.terrain_input_dir.iterdir()), [])
+
+    def test_truncated_raster_is_not_valid(self):
+        """Обрезанный TIFF открывается, но прочитать хвост нельзя."""
+        import numpy as np
+        from osgeo import gdal
+
+        from qgis_xtopo.core import terrain
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            full = root / "full.tif"
+            dataset = gdal.GetDriverByName("GTiff").Create(
+                str(full), 2000, 2000, 1, gdal.GDT_Float32)
+            dataset.GetRasterBand(1).WriteArray(
+                np.arange(2000 * 2000, dtype=np.float32).reshape(
+                    2000, 2000))
+            dataset = None
+            self.assertTrue(terrain._valid_raster(full))
+            truncated = root / "truncated.tif"
+            size = full.stat().st_size
+            truncated.write_bytes(full.read_bytes()[:size // 10])
+            self.assertFalse(terrain._valid_raster(truncated))
+
+    def test_incomplete_srtm_is_not_cached(self):
+        """Квадрат nodata не должен оставаться в кэше навсегда."""
+        from unittest import mock
+
+        from qgis_xtopo.core import terrain
+        from qgis_xtopo.core.config import Config
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(qgis_projects_dir=directory)
+            config.ensure_directories()
+            config.generate_terrain = True
+            config.generate_terrain_isolines = False
+            config.download_terrain_tiles = True
+            config.terrain_source = "srtm"
+            messages = []
+
+            def fake_download(_key, _bbox, destination, **_kwargs):
+                Path(destination).mkdir(parents=True, exist_ok=True)
+                (Path(destination) / "N00E000.tif").write_bytes(b"tif")
+
+            def fake_build(config_object, _bbox, **_kwargs):
+                (config_object.raster_dir / "merged_dem.tif").write_bytes(
+                    b"tif")
+
+            with mock.patch.object(
+                terrain, "download_dem", side_effect=fake_download,
+            ), mock.patch.object(
+                terrain, "build_dem", side_effect=fake_build,
+            ):
+                key = terrain.prepare_terrain_raster(
+                    config, BBox(0.0, 0.0, 1.0, 1.0), messages.append,
+                    required_tiles=frozenset({(0, 0), (0, 1)}),
+                )
+        self.assertIsNotNone(key)
+        self.assertTrue(any(
+            line.startswith("WARNING:") and "не скачано" in line
+            for line in messages
+        ))
+        self.assertFalse((config.terrain_result_cache_dir / "dem").exists())
 
 
 class CogDownloadTest(unittest.TestCase):

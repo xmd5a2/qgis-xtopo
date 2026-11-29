@@ -137,13 +137,16 @@ class ProjectDem:
         """Прямое чтение, когда растр уже в сетке 1″."""
         width = 2 * half_x + 1
         height = 2 * half_y + 1
-        lon_min = lon - half_x * peak_placement.PIXEL_DEGREES
-        lat_min = lat - half_y * peak_placement.PIXEL_DEGREES
-        lat_max = lat_min + (height - 1) * peak_placement.PIXEL_DEGREES
         out = np.full((height, width), np.nan, dtype="float32")
 
-        x0 = int(round((lon_min - self.transform[0]) / self.step_x))
-        y0 = int(round((self.transform[3] - lat_max) / self.step_y))
+        # Центр окна — ячейка, в которой лежит точка: QGIS raster_value
+        # берёт именно её.  Округление к ближайшему узлу сетки давало
+        # соседнюю ячейку, и высота в точке расходилась с ele_calc_dem
+        # на крутых склонах.
+        column = int(math.floor((lon - self.transform[0]) / self.step_x))
+        row = int(math.floor((self.transform[3] - lat) / self.step_y))
+        x0 = column - half_x
+        y0 = row - half_y
         x1 = x0 + width
         y1 = y0 + height
         sx0, sy0 = max(0, x0), max(0, y0)
@@ -412,7 +415,10 @@ def _sample_dem_values(dem, peaks, cancel, fraction):
             values[peak.osm_id] = float("nan")
         else:
             window = peak_placement.fill_nan(window)
-            values[peak.osm_id] = float(np.mean(window[0:2, 0:2]))
+            # Окно 3×3 центрировано на точке: её высота — центральная
+            # ячейка.  Среднее блока [0:2, 0:2] брало юго-западные
+            # соседние ячейки и занижало высоту.
+            values[peak.osm_id] = float(window[1, 1])
         if fraction is not None and (index % 100 == 0 or index == total):
             fraction(0.3 * index / total)
     return values
@@ -499,7 +505,14 @@ def _prune_peak_cache(directory):
         entries = [item for item in directory.iterdir() if item.is_file()]
     except OSError:
         return
-    entries.sort(key=lambda item: item.stat().st_mtime, reverse=True)
+
+    def mtime(item):
+        try:
+            return item.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    entries.sort(key=mtime, reverse=True)
     for item in entries[PEAK_CACHE_KEEP:]:
         item.unlink(missing_ok=True)
 

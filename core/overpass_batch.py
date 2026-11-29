@@ -121,7 +121,14 @@ def _read_elements(path, cancel=None):
     nodes = {}
     ways = {}
     relations = {}
-    for _event, element in ET.iterparse(str(path), events=("end",)):
+    context = ET.iterparse(str(path), events=("start", "end"))
+    try:
+        _event, root = next(context)
+    except StopIteration:
+        return nodes, ways, relations
+    for event, element in context:
+        if event != "end":
+            continue
         if cancel is not None and cancel.is_set():
             raise InterruptedError("Overpass batch cancelled")
         if element.tag == "node":
@@ -135,7 +142,6 @@ def _read_elements(path, cancel=None):
                     float(element.get("lat")),
                     tags or (existing[2] if existing else None),
                 )
-            element.clear()
         elif element.tag == "way":
             way_id = int(element.get("id"))
             refs = [int(nd.get("ref")) for nd in element.findall("nd")]
@@ -148,7 +154,6 @@ def _read_elements(path, cancel=None):
                     existing["refs"] = refs
                 if tags and not existing["tags"]:
                     existing["tags"] = tags
-            element.clear()
         elif element.tag == "relation":
             relation_id = int(element.get("id"))
             members = [
@@ -164,7 +169,13 @@ def _read_elements(path, cancel=None):
                     existing["members"] = members
                 if tags and not existing["tags"]:
                     existing["tags"] = tags
-            element.clear()
+        else:
+            continue
+        element.clear()
+        # element.clear() чистит только сам объект, а корень держит
+        # ссылки на все разобранные узлы: без этого дерево растёт на
+        # весь ответ и съедает сотни мегабайт.
+        root.clear()
     return nodes, ways, relations
 
 

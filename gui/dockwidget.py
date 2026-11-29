@@ -37,7 +37,7 @@ from ..core.pbf_fast import UnsupportedPbf, probe_fast
 from ..core.pbf_source import probe_dataset
 from ..core.pipeline import run_project
 from ..core.project import (
-    fit_project_extent, open_project, project_file, project_file_path,
+    fit_project_extent, open_project, project_file_path,
     set_canvas_magnification,
 )
 from ..core.resources import (
@@ -878,6 +878,8 @@ class XtopoDockWidget(QDockWidget):
     def _sonny_catalogue_updated(self, count):
         """Список тайлов обновлён — проверку доступности надо повторить."""
         self._dem_sonny_tiles = set(sonny.catalogue_tiles())
+        if self._shutting_down:
+            return
         if self.bbox.text().strip():
             self._schedule_dem_availability()
 
@@ -949,6 +951,7 @@ class XtopoDockWidget(QDockWidget):
         # Ждём потоки в общем пределе времени: иначе закрытие панели
         # растягивается на полторы минуты.
         deadline = time.monotonic() + self.SHUTDOWN_WAIT_MS / 1000.0
+        forced = set()
         timeouts = {
             # Поток подготовки дописывает файлы проекта: ему отдаём
             # больше времени, остальным хватает проверки отмены.
@@ -979,6 +982,7 @@ class XtopoDockWidget(QDockWidget):
                     "принудительное завершение"
                 )
                 worker.terminate()
+                forced.add(name)
                 worker.wait(1000)
             except RuntimeError:
                 pass
@@ -993,6 +997,14 @@ class XtopoDockWidget(QDockWidget):
                 "dem_availability_worker", "sonny_catalogue_worker",
                 "proxy_check"):
             setattr(self, name, None)
+        if "worker" in forced and not final:
+            # terminate() не присылает сигнал cancelled: без сброса
+            # панель после повторного открытия остаётся заблокированной.
+            try:
+                self._set_running(False)
+                self._set_status("Отмена")
+            except RuntimeError:
+                pass
         if not final:
             self._shutting_down = False
 
@@ -3674,6 +3686,9 @@ class XtopoDockWidget(QDockWidget):
         server_index = self.overpass_server.findData(saved_server) if saved_server else -1
         if server_index < 0 and saved_value:
             server_index = self.overpass_server.findData(saved_value)
+        if server_index < 0 and saved_value:
+            # URL нет среди стандартных серверов: это пункт «Свой URL…».
+            server_index = self.overpass_server.findData("")
         self.overpass_server.setCurrentIndex(max(0, server_index))
         saved_mode = str(
             self.settings.value("source_mode", "slice") or "slice"
@@ -4005,6 +4020,8 @@ class XtopoDockWidget(QDockWidget):
     def _proxy_check_done(self, worker):
         if worker is self.proxy_check:
             self.proxy_check = None
+        if self._shutting_down:
+            return
         if self._proxy_recheck:
             self._proxy_recheck = False
             self._check_proxy()
@@ -4169,7 +4186,9 @@ class XtopoDockWidget(QDockWidget):
                     f"Указанный путь не является каталогом: {dem_path}"
                 )
         config = Config(
-            qgis_projects_dir=self.projects_dir.text().strip(),
+            qgis_projects_dir=(
+                self.projects_dir.text().strip() or default_projects_dir()
+            ),
             project_name=project_name,
             bbox=self.bbox.text().strip(),
             array_queries=self._selected_queries(),
@@ -4351,12 +4370,18 @@ class XtopoDockWidget(QDockWidget):
         # полный остаётся в журнале и в подсказке.
         self._set_status("Готово")
         try:
-            open_project(path, self.iface, repair=False)
+            opened = open_project(path, self.iface, repair=False)
         except Exception as exc:
             QMessageBox.warning(
                 self, "QGIS-xtopo",
                 i18n.trf("Проект создан, но не открылся: {}", exc),
             )
+        else:
+            if opened is False:
+                self._append_log(i18n.tr(
+                    "Проект подготовлен, но не открыт: сохранение "
+                    "текущего проекта отменено"
+                ))
         if self.source_mode.currentData() in FILE_MODES:
             self._schedule_map_index()
 
@@ -4406,8 +4431,12 @@ class XtopoDockWidget(QDockWidget):
 
     def _open_project(self):
         try:
-            config = self._build_config()
-            path = project_file(config)
+            path = self._project_file_path()
+            if path is None:
+                raise ValueError(
+                    project_name_error(self.project_name.text())
+                    or "Недопустимое имя проекта"
+                )
             if not path.exists():
                 QMessageBox.warning(
                     self, "QGIS-xtopo",

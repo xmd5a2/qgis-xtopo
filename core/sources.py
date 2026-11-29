@@ -129,76 +129,84 @@ def _validate_osm(path):
     return valid_osm(path)
 
 
-def _fetch_local(config, query_name, query_text, destination, cancel):
-    command = shlex.split(config.overpass_endpoint_local)
+def _fetch_command(config, query_name, query_text, destination, cancel,
+                   command, label):
+    """Запускает локальный или SSH Overpass, следя за отменой."""
     if not command:
-        raise SourceError("overpass_endpoint_local is empty")
+        raise SourceError(f"{label} is empty")
     if cancel is not None and cancel.is_set():
         raise InterruptedError("Download cancelled")
     temporary = destination.with_suffix(destination.suffix + ".part")
-    with temporary.open("wb") as handle:
-        try:
-            process = subprocess.run(
+    error_path = destination.with_name(
+        f"{destination.name}.{os.getpid()}.{threading.get_ident()}.err"
+    )
+    try:
+        with temporary.open("wb") as handle, error_path.open("w+b") as errors:
+            process = subprocess.Popen(
                 command,
-                input=query_text.encode("utf-8"),
+                stdin=subprocess.PIPE,
                 stdout=handle,
-                stderr=subprocess.PIPE,
-                check=False,
-                timeout=OVERPASS_PROCESS_TIMEOUT,
+                stderr=errors,
             )
-        except subprocess.TimeoutExpired as exc:
-            temporary.unlink(missing_ok=True)
+            try:
+                process.stdin.write(query_text.encode("utf-8"))
+                process.stdin.close()
+            except (BrokenPipeError, OSError):
+                pass
+            deadline = time.monotonic() + OVERPASS_PROCESS_TIMEOUT
+            while process.poll() is None:
+                if cancel is not None and cancel.is_set():
+                    process.terminate()
+                    try:
+                        process.wait(5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+                    raise InterruptedError("Download cancelled")
+                if time.monotonic() >= deadline:
+                    process.kill()
+                    process.wait()
+                    raise SourceError(
+                        f"{query_name}: {label} не ответил за "
+                        f"{OVERPASS_PROCESS_TIMEOUT} с"
+                    )
+                time.sleep(0.2)
+            errors.seek(0)
+            message = errors.read().decode(
+                "utf-8", errors="replace").strip()
+        if process.returncode != 0:
             raise SourceError(
-                f"{query_name}: локальный Overpass не ответил за "
-                f"{OVERPASS_PROCESS_TIMEOUT} с"
-            ) from exc
-    if cancel is not None and cancel.is_set():
+                f"{query_name}: {label} failed: {message}")
+        if not _validate_osm(temporary):
+            raise SourceError(
+                f"{query_name}: {label} returned an empty or "
+                "incomplete response"
+            )
+        os.replace(temporary, destination)
+    finally:
         temporary.unlink(missing_ok=True)
-        raise InterruptedError("Download cancelled")
-    if process.returncode != 0:
-        temporary.unlink(missing_ok=True)
-        message = process.stderr.decode("utf-8", errors="replace").strip()
-        raise SourceError(f"{query_name}: local Overpass failed: {message}")
-    if not _validate_osm(temporary):
-        temporary.unlink(missing_ok=True)
-        raise SourceError(f"{query_name}: local Overpass returned an empty or incomplete response")
-    os.replace(temporary, destination)
+        error_path.unlink(missing_ok=True)
+
+
+def _fetch_local(config, query_name, query_text, destination, cancel):
+    command = shlex.split(config.overpass_endpoint_local)
+    _fetch_command(
+        config, query_name, query_text, destination, cancel,
+        command, "локальный Overpass",
+    )
 
 
 def _fetch_ssh(config, query_name, query_text, destination, cancel):
     if not config.overpass_endpoint_ssh:
         raise SourceError("overpass_endpoint_ssh is empty")
-    if cancel is not None and cancel.is_set():
-        raise InterruptedError("Download cancelled")
-    temporary = destination.with_suffix(destination.suffix + ".part")
-    with temporary.open("wb") as handle:
-        try:
-            process = subprocess.run(
-                config.overpass_endpoint_ssh,
-                input=query_text.encode("utf-8"),
-                stdout=handle,
-                stderr=subprocess.PIPE,
-                shell=True,
-                check=False,
-                timeout=OVERPASS_PROCESS_TIMEOUT,
-            )
-        except subprocess.TimeoutExpired as exc:
-            temporary.unlink(missing_ok=True)
-            raise SourceError(
-                f"{query_name}: SSH Overpass не ответил за "
-                f"{OVERPASS_PROCESS_TIMEOUT} с"
-            ) from exc
-    if cancel is not None and cancel.is_set():
-        temporary.unlink(missing_ok=True)
-        raise InterruptedError("Download cancelled")
-    if process.returncode != 0:
-        temporary.unlink(missing_ok=True)
-        message = process.stderr.decode("utf-8", errors="replace").strip()
-        raise SourceError(f"{query_name}: SSH Overpass failed: {message}")
-    if not _validate_osm(temporary):
-        temporary.unlink(missing_ok=True)
-        raise SourceError(f"{query_name}: SSH Overpass returned an empty or incomplete response")
-    os.replace(temporary, destination)
+    # Без shell=True: строка настройки не должна выполнять произвольные
+    # команды.  Кавычки в аргументах разбирает shlex, как у локального
+    # Overpass.
+    command = shlex.split(config.overpass_endpoint_ssh)
+    _fetch_command(
+        config, query_name, query_text, destination, cancel,
+        command, "SSH Overpass",
+    )
 
 
 def _selected_maps(index, config, bbox):

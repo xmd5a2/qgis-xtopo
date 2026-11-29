@@ -291,16 +291,20 @@
   отношений. Поэтому `_apply_spatial_filter` ставит фильтр на все слои, кроме
   `points`; точная отсечка — при разборе. Цена — примерно в 4 раза больше
   времени на чтение PBF.
-- **`ele` у точек сохраняется только с `osmconf.ini` без `ele` в `ignore`**
-  (`pbf_source.ensure_osm_config`): стандартный конфиг GDAL выбрасывает тег,
-  и подписи высот не работают.
-- **Площадные `man_made` дописываются в `closed_ways_are_polygons`**
-  (`pbf_source.ensure_osm_config`): GDAL по умолчанию не считает площадями
-  `storage_tank`, `bunker_silo` и остальные значения из
-  `osm_convert.AREA_MAN_MADE`. Без этого замкнутый силос приходил линией и
-  не отображался в слое зданий, который читается с
-  `geometrytype=Polygon`. Тег `area=no` по-прежнему оставляет way линией,
-  а линейные `man_made` (pipeline, cutline, embankment) в список не входят.
+- **`ele`, `area` и `fixme` сохраняются только с `osmconf.ini` без них в
+  `ignore`** (`pbf_source.ensure_osm_config`): стандартный конфиг GDAL
+  выбрасывает эти теги, и подписи высот, площадные дороги
+  (`area=yes`) и фильтры `fixme!~".*"` не работают.  Запасной конфиг
+  содержит все секции драйвера, иначе в `lines`/`multipolygons` нет
+  `osm_id`/`osm_way_id` и объекты теряются.
+- **Площадные `man_made`, `power` и `waterway` дописываются в
+  `closed_ways_are_polygons`** (`pbf_source.ensure_osm_config`): GDAL по
+  умолчанию не считает площадями `storage_tank`, `bunker_silo`,
+  `power=plant/substation/generator`, `waterway=riverbank/dock` и
+  `building:part`. Без этого замкнутый объект приходил линией и не
+  отображался в полигональном слое. Тег `area=no` по-прежнему оставляет
+  way линией, а линейные `man_made` (pipeline, cutline, embankment) в
+  список не входят.
 
 ## Потерянные way-члены отношений
 

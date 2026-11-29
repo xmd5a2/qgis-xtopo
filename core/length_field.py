@@ -144,9 +144,23 @@ def add_measured_field(path, field, measure):
             return False
         index = layer.GetLayerDefn().GetFieldIndex(field)
         if index >= 0:
+            # У точек метрики нет по определению, поэтому «поле есть у
+            # всех» проверяется только для линий (длина) и полигонов
+            # (периметр).  Иначе частично заполненное поле после
+            # прерванной сборки никогда не досчитается.
+            missing = 0
             for feature in layer:
-                if feature.IsFieldSetAndNotNull(index):
-                    return False
+                geometry = feature.GetGeometryRef()
+                if geometry is None:
+                    continue
+                dimension = geometry.GetDimension()
+                wanted = 1 if field == LENGTH_FIELD else 2
+                if dimension != wanted:
+                    continue
+                if not feature.IsFieldSetAndNotNull(index):
+                    missing += 1
+            if not missing:
+                return False
         else:
             create_field(layer, field)
             index = layer.GetLayerDefn().GetFieldIndex(field)

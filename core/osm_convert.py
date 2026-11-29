@@ -294,7 +294,14 @@ def _iter_features(source, progress=None, cancel=None, field_names=None):
     relations = []
     count = 0
 
-    for event, element in ET.iterparse(str(source), events=("end",)):
+    context = ET.iterparse(str(source), events=("start", "end"))
+    try:
+        _event, root = next(context)
+    except StopIteration:
+        root = None
+    for event, element in (context if root is not None else ()):
+        if event != "end":
+            continue
         if cancel is not None and cancel.is_set():
             raise InterruptedError("Conversion cancelled")
         if element.tag == "node":
@@ -306,12 +313,10 @@ def _iter_features(source, progress=None, cancel=None, field_names=None):
             tags = _tags(element)
             if tags:
                 node_tags[node_id] = tags
-            element.clear()
         elif element.tag == "way":
             way_id = int(element.get("id"))
             refs = [int(nd.get("ref")) for nd in element.findall("nd")]
             ways[way_id] = {"refs": refs, "tags": _tags(element)}
-            element.clear()
         elif element.tag == "relation":
             relation_id = int(element.get("id"))
             members = [
@@ -319,7 +324,12 @@ def _iter_features(source, progress=None, cancel=None, field_names=None):
                 for member in element.findall("member")
             ]
             relations.append((relation_id, members, _tags(element)))
-            element.clear()
+        else:
+            continue
+        element.clear()
+        # Корень держит ссылки на все разобранные элементы, поэтому его
+        # тоже чистим: иначе дерево вырастает на весь файл.
+        root.clear()
         count += 1
         if progress is not None and count % 10000 == 0:
             progress(f"Parsed {count} objects")

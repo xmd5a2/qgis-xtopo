@@ -131,6 +131,28 @@ class OverpassDocumentTest(unittest.TestCase):
             # Файл не тронут: недописанный ответ не публикуется.
             self.assertEqual(destination.read_bytes(), GOOD_DOCUMENT)
 
+    def test_incomplete_read_tries_next_endpoint(self):
+        """Обрыв chunked-ответа — повод для другого сервера, а не сбой."""
+        import http.client
+
+        client = OverpassClient(
+            ["http://one.test", "http://two.test"], retries=0)
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "layer.osm"
+
+            def fake_urlopen(request, timeout=None):
+                if "one.test" in request.full_url:
+                    raise http.client.IncompleteRead(b"partial")
+                return FakeResponse(GOOD_DOCUMENT)
+
+            with patch(
+                "qgis_xtopo.core.overpass_client.urllib.request.urlopen",
+                side_effect=fake_urlopen,
+            ):
+                client.fetch_raw(
+                    "layer", "data", destination, use_cache=False)
+            self.assertEqual(destination.read_bytes(), GOOD_DOCUMENT)
+
 
 if __name__ == "__main__":
     unittest.main()

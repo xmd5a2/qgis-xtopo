@@ -182,7 +182,12 @@ def _hgt_size_ok(path):
 
 
 def _valid_raster(path):
-    """Открывается ли растровый файл и есть ли в нём данные."""
+    """Открывается ли растровый файл и есть ли в нём данные.
+
+    Проверяется и последний пиксель: обрезанный TIFF открывается и
+    отдаёт размеры, но чтение хвоста падает.  Без этого недокачанный
+    растр из кэша считался готовым.
+    """
     try:
         if Path(path).stat().st_size <= 0:
             return False
@@ -196,11 +201,18 @@ def _valid_raster(path):
     if dataset is None:
         return False
     try:
-        return (
-            dataset.RasterCount > 0
-            and dataset.RasterXSize > 0
-            and dataset.RasterYSize > 0
-        )
+        if (
+            dataset.RasterCount <= 0
+            or dataset.RasterXSize <= 0
+            or dataset.RasterYSize <= 0
+        ):
+            return False
+        try:
+            dataset.GetRasterBand(1).ReadAsArray(
+                dataset.RasterXSize - 1, dataset.RasterYSize - 1, 1, 1)
+        except Exception:  # noqa: BLE001 - обрезанные блоки
+            return False
+        return True
     finally:
         dataset = None
 
@@ -1150,7 +1162,11 @@ def download_auto_dem(bbox, destination, progress=None, cancel=None,
     span_y = padded.lat_max - padded.lat_min
     sonny_datasets = set()
     if groups.get("sonny"):
-        sonny_datasets = set(sonny.assign_datasets(catalogue, groups["sonny"]))
+        # assign_datasets возвращает {тайл: ключ набора}: для разрешения
+        # мозаики нужны именно ключи наборов, а не кортежи тайлов.
+        sonny_datasets = set(
+            sonny.assign_datasets(catalogue, groups["sonny"]).values()
+        )
     resolution_groups = dict(groups)
     resolution_groups["sonny"] = sonny_datasets
     resolution, width, height = _mosaic_grid(
@@ -1368,7 +1384,8 @@ def _clear_terrain_input(config):
     except OSError:
         return
     for path in entries:
-        if path.is_file() and path.suffix.lower() in (".tif", ".hgt", ".zip", ".vrt"):
+        if path.is_file() and path.suffix.lower() in (
+                ".tif", ".hgt", ".zip", ".vrt", ".gz", ".part"):
             path.unlink(missing_ok=True)
 
 
@@ -2110,8 +2127,8 @@ def snapshot_isolines_layers(config):
     меняет.
     """
     directory = _isolines_snapshot_dir(config)
-    if directory.is_dir() and any(directory.iterdir()):
-        return
+    if directory.is_dir():
+        shutil.rmtree(directory, ignore_errors=True)
     directory.mkdir(parents=True, exist_ok=True)
     paths = list(_water_mask_paths(config))
     glacier = Path(config.vector_dir) / "glacier.sqlite"
@@ -2119,9 +2136,13 @@ def snapshot_isolines_layers(config):
         paths.append(glacier)
     copied = False
     for path in paths:
+        target = directory / path.name
+        temporary = target.with_name(target.name + ".part")
         try:
-            shutil.copy2(path, directory / path.name)
+            shutil.copy2(path, temporary)
+            os.replace(temporary, target)
         except OSError:
+            temporary.unlink(missing_ok=True)
             continue
         copied = True
     if not copied:
@@ -3418,12 +3439,15 @@ def _merge_isolines_parallel(config, results, split_results, simplify, progress,
     if not glacier_available:
         # Ледников нет: все линии остаются обычными, как в
         # _finish_isoline_set.
-        shutil.copy2(destination, config.vector_dir / "isolines_regular.sqlite")
+        _copy_replacing(
+            destination,
+            config.vector_dir / "isolines_regular.sqlite",
+        )
         (config.vector_dir / "isolines_glacier.sqlite").unlink(
             missing_ok=True
         )
         if simplify > 0:
-            shutil.copy2(
+            _copy_replacing(
                 overview_destination,
                 config.vector_dir / "isolines_regular_overview.sqlite",
             )
@@ -3640,6 +3664,13 @@ def _generate_isolines_processes(config, source, progress, cancel):
                 path.unlink(missing_ok=True)
 
 
+def _copy_replacing(source, destination):
+    """Копирует файл, разрывая возможную жёсткую ссылку на кэш."""
+    destination = Path(destination)
+    destination.unlink(missing_ok=True)
+    shutil.copy2(source, destination)
+
+
 def _finish_isoline_set(config, shape_path, suffix, progress,
                         touched_out=None, only_keys=None):
     """Вода, SQLite и ледники для одного набора контуров."""
@@ -3703,7 +3734,7 @@ def _finish_isoline_set(config, shape_path, suffix, progress,
         # Без ледников длина считается здесь: при разрезании по ледникам
         # её считает сам разрез.
         length_field.add_length_field(destination)
-        shutil.copy2(destination, regular_destination)
+        _copy_replacing(destination, regular_destination)
     return destination
 
 
@@ -4083,20 +4114,46 @@ def prepare_terrain_raster(config, bbox, progress=None, cancel=None,
                     status=status,
                     required_tiles=required_tiles,
                 )
+    except InterruptedError:
+        raise
     except TerrainUnavailable as exc:
         # Сеть или покрытие не дали DEM: карта собирается без рельефа,
         # а в журнале остаётся понятная причина вместо «нет суши».
         if progress:
             progress(f"WARNING: {exc}")
         return None
+    except Exception as exc:  # noqa: BLE001 - карта должна собраться
+        # Явно выбранный набор тоже может не ответить: недоступен STAC,
+        # истекла подпись, оборвалась сеть.  Это не повод терять всю
+        # подготовку — проект собирается без рельефа.
+        if progress:
+            progress(
+                f"WARNING: рельеф не получен: {exc}; "
+                "проект будет собран без рельефа"
+            )
+        return None
     if used:
         _extend_used(used_out, used)
 
     for archive in list(config.terrain_input_dir.glob("*.zip")):
-        shutil.unpack_archive(str(archive), str(config.terrain_input_dir))
-        archive.unlink(missing_ok=True)
+        try:
+            shutil.unpack_archive(
+                str(archive), str(config.terrain_input_dir))
+        except (shutil.ReadError, OSError) as exc:
+            if progress:
+                progress(
+                    f"WARNING: архив рельефа не распакован: "
+                    f"{archive.name}: {exc}"
+                )
+        finally:
+            archive.unlink(missing_ok=True)
 
-    if not any(path.is_file() for path in config.terrain_input_dir.iterdir()):
+    def _input_tile(item):
+        return item.is_file() and item.suffix.lower() in (".tif", ".hgt")
+
+    if not any(
+        _input_tile(path) for path in config.terrain_input_dir.iterdir()
+    ):
         if required_tiles is not None and not required_tiles:
             message = i18n.tr(
                 "Рельеф: в охвате нет суши, тайлы DEM не нужны"
@@ -4112,6 +4169,25 @@ def prepare_terrain_raster(config, bbox, progress=None, cancel=None,
         if progress:
             progress(f"WARNING: {message}")
         return None
+
+    # Неполный набор тайлов нельзя класть в кэш: иначе квадрат nodata
+    # останется навсегда, и следующий запуск не попробует скачать тайл.
+    missing_tiles = []
+    if (source_key == "srtm" and config.download_terrain_tiles
+            and required_tiles is not None):
+        expected = {
+            dem_sources.tile_name(lat, lon) for lat, lon in required_tiles
+        }
+        present = {
+            path.stem for path in config.terrain_input_dir.iterdir()
+            if path.is_file() and path.suffix.lower() in (".hgt", ".tif")
+        }
+        missing_tiles = sorted(expected - present)
+        if missing_tiles and progress:
+            progress(
+                f"WARNING: не скачано тайлов рельефа: "
+                f"{len(missing_tiles)}; кэш не сохраняется"
+            )
 
     # Хест исходных тайлов считаем до конвертации: содержимое .hgt
     # стабильно, а результат конвертации может отличаться от запуска
@@ -4136,8 +4212,21 @@ def prepare_terrain_raster(config, bbox, progress=None, cancel=None,
         if progress:
             progress("Использован кэш рельефа: повторная обработка не требуется")
     else:
-        build_dem(config, bbox, progress=progress, cancel=cancel)
-        if terrain_cache.store_dem(config, dem_key):
+        try:
+            build_dem(config, bbox, progress=progress, cancel=cancel)
+        except InterruptedError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - карта должна собраться
+            # Битый тайл, нехватка места или ошибка GDAL: проект без
+            # рельефа лучше, чем потерянная многочасовая подготовка.
+            (config.raster_dir / "merged_dem.tif").unlink(missing_ok=True)
+            if progress:
+                progress(
+                    f"WARNING: рельеф не собран: {exc}; "
+                    "проект будет собран без рельефа"
+                )
+            return None
+        if not missing_tiles and terrain_cache.store_dem(config, dem_key):
             terrain_cache.store_dem_hint(
                 config, hint, dem_key, used=used,
                 fallback=config.terrain_fallback,

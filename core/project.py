@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import sqlite3
+import time
 import zipfile
 from pathlib import Path
 
@@ -126,6 +127,47 @@ def staging_dir(config):
     return config.project_dir / STAGE_DIRNAME
 
 
+def _remove_tree(path):
+    """Удаляет каталог, снимая защиту с файлов (Windows).
+
+    ``shutil.rmtree`` с ``ignore_errors=True`` молча оставлял часть
+    файлов, и следующая сборка подхватывала их как свои.
+    """
+    def retry(function, name, _error):
+        try:
+            os.chmod(name, 0o700)
+            function(name)
+        except OSError:
+            pass
+
+    shutil.rmtree(path, onerror=retry)
+
+
+def _remove_path(path):
+    """Удаляет файл, ссылку или каталог."""
+    path = Path(path)
+    if path.is_dir() and not path.is_symlink():
+        _remove_tree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _trash_path(destination):
+    return destination.with_name(f"{OLD_DIRNAME}_{destination.name}")
+
+
+def _recover_trash(destination):
+    """Возвращает старую копию, оставшуюся от прерванного коммита."""
+    trash = _trash_path(destination)
+    if not trash.exists():
+        return
+    if destination.exists():
+        # Новая копия уже на месте: старая больше не нужна.
+        _remove_path(trash)
+    else:
+        os.replace(trash, destination)
+
+
 def begin_staging(config):
     """Готовит отдельный каталог для слоёв новой сборки.
 
@@ -134,8 +176,24 @@ def begin_staging(config):
     проект остаётся целым и открывается.
     """
     stage = staging_dir(config)
+    # Остатки прошлых сборок не должны попасть в новую: иначе готовый
+    # проект получит чужие слои.
+    for stale in config.project_dir.glob(f"{STAGE_DIRNAME}_stale_*"):
+        _remove_tree(stale)
     if stage.exists():
-        shutil.rmtree(stage, ignore_errors=True)
+        _remove_tree(stage)
+    if stage.exists():
+        # Каталог не удалился (файл занят на Windows): убираем его с
+        # дороги, а не смешиваем со свежей сборкой.
+        stale = stage.with_name(
+            f"{STAGE_DIRNAME}_stale_{os.getpid()}_{int(time.time())}"
+        )
+        try:
+            os.replace(stage, stale)
+        except OSError as exc:
+            raise RuntimeError(
+                f"Cannot clear staging directory: {stage}"
+            ) from exc
     (stage / "vector").mkdir(parents=True, exist_ok=True)
     (stage / "raster").mkdir(parents=True, exist_ok=True)
     config.stage_dir = str(stage)
@@ -147,48 +205,60 @@ def discard_staging(config):
     stage = staging_dir(config)
     config.stage_dir = ""
     if stage.exists():
-        shutil.rmtree(stage, ignore_errors=True)
-
-
-def _swap(source, destination):
-    """Подменяет файл или каталог, прежний убирает в корзину."""
-    trash = destination.with_name(f"{OLD_DIRNAME}_{destination.name}")
-    if trash.exists():
-        if trash.is_dir():
-            shutil.rmtree(trash, ignore_errors=True)
-        else:
-            trash.unlink(missing_ok=True)
-    if destination.exists():
-        os.replace(destination, trash)
-    try:
-        os.replace(source, destination)
-    except OSError:
-        # Не перенелось — возвращаем прежнее на место.
-        if trash.exists() and not destination.exists():
-            os.replace(trash, destination)
-        raise
-    if trash.is_dir():
-        shutil.rmtree(trash, ignore_errors=True)
-    else:
-        trash.unlink(missing_ok=True)
+        _remove_tree(stage)
 
 
 def commit_staging(config):
-    """Подменяет прежние слои и файл проекта подготовленными."""
+    """Подменяет прежние слои и файл проекта подготовленными.
+
+    Подмена идёт одной транзакцией: если перенос не удался на любом
+    шаге, уже подменённые каталоги и файлы возвращаются на место, а
+    прежний проект остаётся целым.
+    """
     stage = staging_dir(config)
     config.stage_dir = ""
     if not stage.exists():
         return None
     project_dir = config.project_dir
+    items = []
     for name in ("vector", "raster"):
         source = stage / name
         if source.exists():
-            _swap(source, project_dir / name)
+            items.append((source, project_dir / name))
     for name in (f"{config.project_name}.qgz", "crop.geojson"):
         source = stage / name
         if source.exists():
-            _swap(source, project_dir / name)
-    shutil.rmtree(stage, ignore_errors=True)
+            items.append((source, project_dir / name))
+    done = []
+    try:
+        for source, destination in items:
+            _recover_trash(destination)
+            trash = _trash_path(destination)
+            if destination.exists():
+                os.replace(destination, trash)
+            try:
+                os.replace(source, destination)
+            except OSError:
+                # Не перенеслось — возвращаем прежнее на место.
+                if trash.exists() and not destination.exists():
+                    os.replace(trash, destination)
+                raise
+            done.append((destination, trash))
+    except Exception:
+        # Откат в обратном порядке: новая копия уходит назад в stage,
+        # старая возвращается на своё место.
+        for destination, trash in reversed(done):
+            try:
+                if destination.exists():
+                    os.replace(destination, stage / destination.name)
+                if trash.exists():
+                    os.replace(trash, destination)
+            except OSError:
+                pass
+        raise
+    for _destination, trash in done:
+        _remove_path(trash)
+    _remove_tree(stage)
     return project_file(config)
 
 
@@ -1012,6 +1082,18 @@ def open_project(path, iface=None, repair=True):
         except Exception:
             pass
     if iface is not None and hasattr(iface, "addProject"):
+        # addProject в QGIS закрывает текущий проект, не спрашивая о
+        # несохранённых изменениях.  Сначала сохраняем их; отказ от
+        # сохранения — повод не открывать новый проект.
+        try:
+            from qgis.core import QgsProject
+
+            if QgsProject.instance().isDirty():
+                save = getattr(iface, "saveProject", None)
+                if callable(save) and not save():
+                    return False
+        except Exception:
+            pass
         iface.addProject(path)
         # Увеличение меняет видимый охват, поэтому сначала задаём 150%,
         # а затем вписываем BBOX с учётом этого множителя.
@@ -1021,7 +1103,7 @@ def open_project(path, iface=None, repair=True):
                 iface.zoomFull()
             except Exception:
                 pass
-        return
+        return True
     from qgis.core import QgsProject
 
-    QgsProject.instance().read(path)
+    return bool(QgsProject.instance().read(path))
