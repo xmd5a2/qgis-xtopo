@@ -961,6 +961,17 @@ class ExtentPanel(QWidget):
         self._estimate_blocked = False
         self._wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
         self._mercator = QgsCoordinateReferenceSystem("EPSG:3857")
+        # QgsMapCanvas сам подписан на чтение и запись проекта: при
+        # открытии проекта он переезжает на сохранённый в проекте вид
+        # (в шаблоне это DefaultViewExtent), а при сохранении пишет в
+        # файл свой узел mapcanvas.  Панель выбора охвата к проекту не
+        # относится, поэтому её вид запоминается до чтения проекта и
+        # возвращается после, а свой узел она из проекта убирает.
+        # «Запомнить» подключается до создания холста: слоты вызываются
+        # в порядке подключения, иначе QgsMapCanvas успел бы переехать.
+        self._canvas_view = None
+        project = QgsProject.instance()
+        project.readProject.connect(self._remember_canvas_view)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
@@ -1044,9 +1055,14 @@ class ExtentPanel(QWidget):
         layout.addLayout(tools)
 
         self.canvas = MeasuredCanvas(self)
+        self.canvas.setObjectName("QgisXtopoExtentCanvas")
         self.canvas.setCanvasColor(QColor("white"))
         self.canvas.enableAntiAliasing(True)
         self.canvas.setDestinationCrs(self._mercator)
+        # Вид панели возвращается после чтения проекта, а её узел
+        # mapcanvas убирается из сохраняемого проекта.
+        project.readProject.connect(self._restore_canvas_view)
+        project.writeProject.connect(self._drop_project_canvas)
         self.layer = None
         self._basemap_changed(0)
         self._draw_tool = RectangleMapTool(self.canvas)
@@ -1141,6 +1157,64 @@ class ExtentPanel(QWidget):
         # запускает поиск.
         self.canvas.setFocus()
         super().showEvent(event)
+
+    def _remember_canvas_view(self, *_args):
+        """Запомнить вид панели перед чтением проекта."""
+        canvas = getattr(self, "canvas", None)
+        if canvas is None:
+            return
+        self._canvas_view = (
+            QgsRectangle(canvas.extent()),
+            canvas.mapSettings().destinationCrs(),
+            canvas.rotation(),
+            list(canvas.layers()),
+        )
+
+    def _restore_canvas_view(self, *_args):
+        """Вернуть вид панели после чтения проекта.
+
+        QgsMapCanvas подписан на сигнал проекта и при открытии проекта
+        переезжает на сохранённый в нём вид (обычно DefaultViewExtent
+        шаблона).  Панель выбора охвата показывает свой вид, поэтому
+        после чтения проекта он возвращается: карта не должна
+        смещаться при подготовке и закрытии проекта.
+        """
+        state = self._canvas_view
+        self._canvas_view = None
+        canvas = getattr(self, "canvas", None)
+        if state is None or canvas is None:
+            return
+        extent, crs, rotation, layers = state
+        canvas.setDestinationCrs(crs)
+        canvas.setRotation(rotation)
+        canvas.setExtent(extent)
+        if [layer.id() for layer in canvas.layers()] != [
+            layer.id() for layer in layers
+        ]:
+            canvas.setLayers(layers)
+        canvas.refresh()
+
+    def _drop_project_canvas(self, doc):
+        """Убрать узел панели из сохраняемого проекта.
+
+        QgsMapCanvas при сохранении проекта добавляет узел mapcanvas со
+        своим видом.  Панель выбора охвата не часть проекта, и её узел
+        там не нужен.
+        """
+        canvas = getattr(self, "canvas", None)
+        if canvas is None:
+            return
+        name = canvas.objectName()
+        nodes = doc.elementsByTagName("mapcanvas")
+        doomed = []
+        for index in range(nodes.count()):
+            element = nodes.item(index).toElement()
+            if element.attribute("name") == name:
+                doomed.append(element)
+        for element in doomed:
+            parent = element.parentNode()
+            if not parent.isNull():
+                parent.removeChild(element)
 
     def _toggle_draw(self, active):
         self.canvas.setMapTool(

@@ -3877,6 +3877,65 @@ class PipelineIntegrationTest(unittest.TestCase):
         self.assertFalse(dialog.reset_button.isEnabled())
         dialog.done(0)
 
+    def test_extent_panel_keeps_view_across_project_events(self):
+        """Открытие проекта не двигает карту панели выбора охвата."""
+        from qgis.core import (
+            QgsCoordinateReferenceSystem, QgsProject, QgsRectangle,
+            QgsReferencedRectangle,
+        )
+        from qgis.PyQt.QtXml import QDomDocument
+
+        from qgis_xtopo.gui.extentdialog import ExtentDialog
+
+        dialog = ExtentDialog("37.5,55.7,37.7,55.8")
+        try:
+            before = QgsRectangle(dialog.canvas.extent())
+            crs_before = dialog.canvas.mapSettings().destinationCrs()
+            project = QgsProject.instance()
+            previous = project.viewSettings().defaultViewExtent()
+            project.viewSettings().setDefaultViewExtent(
+                QgsReferencedRectangle(
+                    QgsRectangle(-100000, -200000, -90000, -190000),
+                    QgsCoordinateReferenceSystem("EPSG:3857"),
+                )
+            )
+            try:
+                # У подготовленного проекта нет узла mapcanvas: QGIS
+                # применяет DefaultViewExtent из шаблона.
+                project.readProject.emit(QDomDocument())
+            finally:
+                project.viewSettings().setDefaultViewExtent(previous)
+            after = dialog.canvas.extent()
+            self.assertAlmostEqual(
+                after.xMinimum(), before.xMinimum(), places=3
+            )
+            self.assertAlmostEqual(
+                after.yMinimum(), before.yMinimum(), places=3
+            )
+            self.assertAlmostEqual(
+                after.xMaximum(), before.xMaximum(), places=3
+            )
+            self.assertAlmostEqual(
+                after.yMaximum(), before.yMaximum(), places=3
+            )
+            self.assertEqual(
+                dialog.canvas.mapSettings().destinationCrs(), crs_before
+            )
+
+            # Свой узел mapcanvas панель в проект не пишет.
+            doc = QDomDocument()
+            doc.appendChild(doc.createElement("qgis"))
+            project.writeProject.emit(doc)
+            nodes = doc.elementsByTagName("mapcanvas")
+            names = [
+                nodes.item(index).toElement().attribute("name")
+                for index in range(nodes.count())
+            ]
+            self.assertNotIn(dialog.canvas.objectName(), names)
+        finally:
+            dialog.done(0)
+            self.app.processEvents()
+
     def test_extent_dialog_right_button_pans_while_drawing(self):
         from qgis.PyQt.QtCore import QPoint
         from qgis_xtopo.gui.extentdialog import (
