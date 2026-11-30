@@ -372,7 +372,9 @@ class _FakeResponse:
         self.status = status
         self.cut = cut
         self.offset = 0
-        self.headers = headers or {"Content-Length": str(len(payload))}
+        if headers is None:
+            headers = {"Content-Length": str(len(payload))}
+        self.headers = headers
 
     def read1(self, size):
         if self.offset >= len(self.payload):
@@ -457,6 +459,78 @@ class DownloadTest(unittest.TestCase):
         self.assertTrue(all(
             span is None or span.endswith("-") for span in calls
         ), calls)
+
+    def test_resumes_when_partial_answer_declares_range(self):
+        """Длина ответа 206 берётся из Content-Range, а не теряется.
+
+        Сервер присылает ``bytes 16384-39999/40000`` и обрывает ответ.
+        Пока размер ответа не читался, обрыв принимался за конец файла,
+        и вырез публиковался обрезанным (PBF-валидатор потом отказывал).
+        """
+        payload = self._pbf(40000)
+        calls = []
+
+        def fake_urlopen(request, timeout=None):
+            span = request.headers.get("Range")
+            calls.append(span)
+            start = int(span.split("=")[1].split("-")[0]) if span else 0
+            chunk = payload[start:start + 16384]
+            headers = {"Content-Length": str(len(chunk))}
+            if span:
+                headers["Content-Range"] = (
+                    f"bytes {start}-{start + len(chunk) - 1}/{len(payload)}"
+                )
+            response = _FakeResponse(chunk, cut=True, headers=headers)
+            if span:
+                response.status = 206
+            return response
+
+        with mock.patch.object(
+            extracts, "_urlopen", side_effect=fake_urlopen
+        ), mock.patch.object(
+            extracts, "head_size", return_value=(True, len(payload), "")
+        ):
+            result = extracts.download_file(
+                "http://example.org/map.osm.pbf", self.destination
+            )
+        self.assertEqual(result.read_bytes(), payload)
+        self.assertGreater(len(calls), 1)
+
+    def test_stalled_answer_without_length_is_not_complete(self):
+        """Ответ без Content-Length, оборванный таймаутом, — не весь файл."""
+        payload = self._pbf(40000)
+        calls = []
+
+        def fake_urlopen(request, timeout=None):
+            calls.append(request.headers.get("Range"))
+            if len(calls) == 1:
+                return _FakeResponse(
+                    payload[:16384], cut=True, headers={},
+                )
+            return _FakeResponse(payload)
+
+        with mock.patch.object(
+            extracts, "_urlopen", side_effect=fake_urlopen
+        ), mock.patch.object(
+            extracts, "head_size", return_value=(False, 0, "")
+        ):
+            result = extracts.download_file(
+                "http://example.org/map.osm.pbf", self.destination
+            )
+        self.assertEqual(result.read_bytes(), payload)
+        self.assertGreater(len(calls), 1)
+
+    def test_content_range_is_parsed_with_unit(self):
+        """Единица ``bytes`` в Content-Range не мешает разбору границ."""
+        response = _FakeResponse(
+            b"",
+            headers={
+                "Content-Range": "bytes 16384-32767/40000",
+                "Content-Length": "16384",
+            },
+        )
+        self.assertEqual(extracts._expected_body(response, 206), 16384)
+        self.assertEqual(extracts._response_total(response), 40000)
 
     def test_retries_with_closed_range_after_416(self):
         """Сервер не принимает открытый диапазон: повторяем закрытым."""

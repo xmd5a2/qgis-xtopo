@@ -275,6 +275,7 @@ def _download_file(url, destination, progress=None, cancel=None,
             raise ExtractError(f"{url}: слишком много попыток загрузки")
         body_read = 0
         body_expected = 0
+        stalled = False
         try:
             with _open(url, headers=headers, timeout=idle) as response:
                 code = getattr(response, "status", 200)
@@ -285,6 +286,22 @@ def _download_file(url, destination, progress=None, cancel=None,
                     validator = ""
                     temporary.unlink(missing_ok=True)
                     validator_path.unlink(missing_ok=True)
+                if code == 206 and received:
+                    parsed = _content_range(response.headers)
+                    if parsed is not None and parsed[0] != received:
+                        # Ответ начался не с того байта, с которого
+                        # просили: склеивать его с уже скачанным нельзя.
+                        received = 0
+                        reported = 0
+                        validator = ""
+                        temporary.unlink(missing_ok=True)
+                        validator_path.unlink(missing_ok=True)
+                        stall += 1
+                        if stall > 20:
+                            raise ExtractError(
+                                f"{url}: сервер отдаёт не тот диапазон"
+                            )
+                        continue
                 body_expected = _expected_body(response, code)
                 whole = _response_total(response)
                 if whole:
@@ -308,7 +325,11 @@ def _download_file(url, destination, progress=None, cancel=None,
                         try:
                             chunk = response.read1(READ_CHUNK)
                         except (socket.timeout, TimeoutError):
-                            chunk = b""
+                            # Обрыв по таймауту — не конец файла: даже
+                            # без названного размера такой ответ нельзя
+                            # считать полным.
+                            stalled = True
+                            break
                         except AttributeError:
                             chunk = response.read(READ_CHUNK)
                         if not chunk:
@@ -371,17 +392,6 @@ def _download_file(url, destination, progress=None, cancel=None,
                 raise ExtractError(f"{url}: загрузка прерывается ({exc})") from exc
             idle = IDLE_TIMEOUT_SHORT
             continue
-        complete = not body_expected or body_read >= body_expected
-        if body_read and complete:
-            # Данные пришли: счётчик обрывов относится к неудачным
-            # попыткам подряд, а не ко всему файлу.
-            stall = 0
-        if body_read and not body_expected:
-            # Сервер не назвал размер ответа.  Считать такой ответ
-            # частью файла не из чего: принимаем его как полный, иначе
-            # загрузка повторялась бы до предела попыток.  Целостность
-            # дальше проверяет PBF-валидатор или разбор JSON.
-            break
         if body_expected and body_read < body_expected:
             # Сервер обещал больше, чем прислал: файл неполный.
             stall += 1
@@ -389,7 +399,26 @@ def _download_file(url, destination, progress=None, cancel=None,
                 raise ExtractError(f"{url}: загрузка прерывается")
             idle = IDLE_TIMEOUT_SHORT
             continue
+        if stalled:
+            # Размер ответа неизвестен, а поток оборвался по таймауту:
+            # это не конец файла, иначе обрубок считался бы целым.
+            stall += 1
+            if stall > 20:
+                raise ExtractError(f"{url}: загрузка прерывается")
+            idle = IDLE_TIMEOUT_SHORT
+            continue
+        if body_read:
+            # Данные пришли: счётчик обрывов относится к неудачным
+            # попыткам подряд, а не ко всему файлу.
+            stall = 0
         if total and received >= total:
+            break
+        if not total:
+            # Сервер не назвал размер файла, а поток закончился сам:
+            # считать такой ответ частью файла не из чего.  Принимаем
+            # его как полный, иначе загрузка повторялась бы до предела
+            # попыток.  Целостность дальше проверяет PBF-валидатор или
+            # разбор JSON.
             break
         if received == 0:
             stall += 1
@@ -409,29 +438,53 @@ def _download_file(url, destination, progress=None, cancel=None,
     return destination
 
 
+def _content_range(headers):
+    """Границы ответа из Content-Range: (первый, последний, всего).
+
+    Формат по RFC 7233 — ``bytes 100-199/1000``; вместо общего размера
+    сервер может прислать ``*``.  ``None`` — заголовка нет или он не
+    разобрался.
+    """
+    value = str((headers or {}).get("Content-Range") or "").strip()
+    if not value:
+        return None
+    unit, _, span = value.partition(" ")
+    if unit.lower() != "bytes" or "/" not in span:
+        return None
+    span, _, whole = span.partition("/")
+    first, _, last = span.partition("-")
+    try:
+        first_value = int(first)
+        last_value = int(last)
+    except ValueError:
+        return None
+    if last_value < first_value:
+        return None
+    try:
+        total = int(whole)
+    except ValueError:
+        total = 0
+    return first_value, last_value, total
+
+
 def _response_total(response):
     """Общий размер файла из Content-Range (0 — сервер его не назвал)."""
     headers = getattr(response, "headers", None) or {}
-    content_range = headers.get("Content-Range") or ""
-    if "/" not in content_range:
-        return 0
-    try:
-        return int(content_range.rsplit("/", 1)[-1])
-    except ValueError:
-        return 0
+    parsed = _content_range(headers)
+    return parsed[2] if parsed else 0
 
 
 def _expected_body(response, code):
-    """Сколько байт сервер обещал прислать в этом ответе."""
+    """Сколько байт сервер обещал прислать в этом ответе.
+
+    У ответа 206 длина берётся из Content-Range, а не из Content-Length:
+    там может стоять размер всего файла или отсутствовать общий размер.
+    """
     headers = getattr(response, "headers", None) or {}
-    content_range = headers.get("Content-Range") or ""
-    if code == 206 and "/" in content_range:
-        span, _, _whole = content_range.partition("/")
-        first, _, last = span.partition("-")
-        try:
-            return int(last) - int(first) + 1
-        except ValueError:
-            return 0
+    if code == 206:
+        parsed = _content_range(headers)
+        if parsed is not None:
+            return parsed[1] - parsed[0] + 1
     length = headers.get("Content-Length")
     if length:
         try:
