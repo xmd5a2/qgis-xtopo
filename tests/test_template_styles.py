@@ -1187,6 +1187,53 @@ class CliffStyleTest(unittest.TestCase):
                 checked += 1
         self.assertGreater(checked, 0)
 
+    def test_ring_offset_follows_orientation(self):
+        """На замкнутом кольце смещение должно идти наружу.
+
+        offsetCurve на внутренней стороне кольца обрывается, поэтому для
+        CCW-кольца смещение отрицательное, для CW — нулевое (симметричные
+        штрихи), для открытой линии — обычное положительное.
+        """
+        from qgis.core import (
+            QgsExpression, QgsExpressionContext, QgsFeature, QgsGeometry,
+        )
+
+        hash_layer = _hash_layers(self.layer)[0]
+        properties = _find_option(
+            hash_layer.find("data_defined_properties"), "properties"
+        )
+        offset_option = _find_option(properties, "offset")
+        self.assertIsNotNone(offset_option)
+        self.assertEqual(_option_value(offset_option, "active"), "true")
+        expression_text = _option_value(offset_option, "expression") or ""
+        self.assertIn("is_closed($geometry)", expression_text)
+        self.assertIn("array_sum", expression_text)
+
+        static = float(_options(hash_layer)["offset"])
+        ccw = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]
+        cw = list(reversed(ccw))
+        open_line = ccw[:-1]
+
+        def evaluate(coords):
+            feature = QgsFeature()
+            feature.setGeometry(QgsGeometry.fromWkt(
+                "LINESTRING("
+                + ", ".join(f"{x} {y}" for x, y in coords)
+                + ")"
+            ))
+            context = QgsExpressionContext()
+            context.setFeature(feature)
+            expression = QgsExpression(expression_text)
+            value = expression.evaluate(context)
+            self.assertFalse(
+                expression.hasEvalError(), expression.evalErrorString()
+            )
+            return value
+
+        self.assertAlmostEqual(evaluate(ccw), -static, places=6)
+        self.assertAlmostEqual(evaluate(cw), 0.0, places=6)
+        self.assertAlmostEqual(evaluate(open_line), static, places=6)
+
 
 class IsolinesSchemeTest(unittest.TestCase):
     """Видимость изолиний, подписи и штриховка по масштабам.
