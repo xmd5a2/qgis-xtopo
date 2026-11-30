@@ -23,6 +23,12 @@ QGIS предупреждает, если разные источники мас
 (``pass=0``) и штриховку туннеля, иначе под значком остаётся
 невыкрашенный клин.
 
+У ``highway raceway`` маска режет только тёмную обводку: светлая
+поверхность (``pass > 0``) остаётся целой, как у дороги Highway main.
+Обводка и поверхность разнесены по rendering pass ещё и для того, чтобы
+на стыке двух линий поверхность второго сегмента ложилась поверх
+обводки первого: иначе в месте стыка виден тёмный «зуб».
+
 Фиолетовая обводка административных границ тоже не режется: широкая
 полупрозрачная полоса под значком не должна разрываться.  В слоях
 ``admin level`` маска режет только чёрные элементы — метки границы.
@@ -81,6 +87,10 @@ PEDESTRIAN_FILTERS = ("highway = 'pedestrian'", "highway='pedestrian'")
 # Слои мостов и туннелей: поверхность рисуется белым (у туннеля — белой
 # полупрозрачной плёнкой поверх цвета дороги) и маской не режется.
 BRIDGE_LAYERS = ("highway main bridge", "highway main tunnel")
+
+# Гоночная трасса: обводка и поверхность разнесены по rendering pass,
+# поэтому поверхность (pass > 0) легко отличить от обводки.
+RACEWAY_LAYER = "highway raceway"
 
 
 def pedestrian_surface_layers(layer):
@@ -180,6 +190,29 @@ def bridge_surface_layers(layer):
     ``pass=0``) и штриховка туннеля остаются в целях.
     """
     if (layer.findtext("layername") or "") not in BRIDGE_LAYERS:
+        return set()
+    result = set()
+    for symbol_layer in renderer_layers(layer):
+        if symbol_layer.get("class") != "SimpleLine":
+            continue
+        try:
+            passing = int(symbol_layer.get("pass") or 0)
+        except ValueError:
+            continue
+        if passing > 0 and symbol_layer.get("id"):
+            result.add(symbol_layer.get("id"))
+    return result
+
+
+def raceway_surface_layers(layer):
+    """Светлая поверхность гоночной трассы: маска режет только обводку.
+
+    Обводка и поверхность ``highway raceway`` разнесены по rendering
+    pass: обводка идёт в ``pass=0``, поверхность — в ``pass=10``.  В цели
+    масок попадает только обводка, иначе светлая полоса под значком
+    разрывается.
+    """
+    if (layer.findtext("layername") or "") != RACEWAY_LAYER:
         return set()
     result = set()
     for symbol_layer in renderer_layers(layer):
@@ -341,6 +374,7 @@ def update(root, dry_run=False):
         integrity = integrity_symbol_layers(layer)
         pedestrian = pedestrian_surface_layers(layer)
         bridge = bridge_surface_layers(layer)
+        raceway = raceway_surface_layers(layer)
         admin = admin_border_layers(layer)
         borders = {
             symbol_layer.get("id")
@@ -350,7 +384,7 @@ def update(root, dry_run=False):
         } - integrity - bridge
         ids[layer_id] = sorted(
             ((existing.get(layer_id, set()) & renderer) | borders)
-            - integrity - pedestrian - bridge - admin
+            - integrity - pedestrian - bridge - raceway - admin
         )
     parts = []
     for layer in targets:
@@ -411,7 +445,9 @@ def main():
             if info.filename.endswith(".qgs"):
                 data = ElementTree.tostring(
                     root, encoding="utf-8", xml_declaration=True)
-            archive.writestr(info, data)
+            # У готовой ZipInfo свой уровень сжатия не задаётся: его
+            # нужно передать в writestr, иначе zlib сжимает по умолчанию.
+            archive.writestr(info, data, compresslevel=9)
     os.replace(temporary, output)
     print(f"записан {output}")
 

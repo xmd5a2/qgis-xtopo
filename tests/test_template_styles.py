@@ -3117,6 +3117,8 @@ class IconMaskReferencesTest(unittest.TestCase):
             borders -= _pedestrian_surface_layers(renderer)
             # Белая поверхность мостов и плёнка туннелей не режется.
             borders -= _bridge_surface_layers(layer)
+            # Светлая поверхность гоночной трассы тоже остаётся целой.
+            borders -= _icon_mask_rules().raceway_surface_layers(layer)
             # Фиолетовая обводка admin level тоже остаётся целой.
             borders -= _icon_mask_rules().admin_border_layers(layer)
             self.assertLessEqual(
@@ -3173,6 +3175,61 @@ class IconMaskReferencesTest(unittest.TestCase):
                 )
                 found += 1
         self.assertGreater(found, 0, "поверхность мостов и туннелей не найдена")
+
+    def test_raceway_surface_is_not_masked(self):
+        """Светлая поверхность гоночной трассы под значком остаётся.
+
+        У ``highway raceway`` обводка и поверхность разнесены по
+        rendering pass: если резать поверхность, светлая полоса под
+        значком разрывается, как у дороги Highway main без исключения по
+        ``highway_integrity``.  Маска режет только тёмную обводку.
+        """
+        option = _find_option(self.masks[0][1], "mask_symbollayers")
+        parts = (option.get("value") or "").split(";")
+        masked = {
+            (parts[index], parts[index + 1])
+            for index in range(0, len(parts) - 1, 2)
+        }
+        rules = _icon_mask_rules()
+        found = 0
+        for layer_id, layer in self.layers.items():
+            for symbol_layer_id in rules.raceway_surface_layers(layer):
+                self.assertNotIn(
+                    (layer_id, symbol_layer_id), masked,
+                    layer.findtext("layername"),
+                )
+                found += 1
+        self.assertGreater(found, 0, "поверхность гоночной трассы не найдена")
+
+    def test_raceway_casing_is_masked(self):
+        """Тёмная обводка гоночной трассы под значком режется.
+
+        Трасса не входила в цели масок, и её тёмная обводка проходила
+        поверх значка.  В цели должны попасть все обводки трёх
+        масштабных символов.
+        """
+        layer = next(
+            item for item in self.layers.values()
+            if item.findtext("layername") == "highway raceway")
+        layer_id = layer.findtext("id")
+        renderer = layer.find("renderer-v2")
+        surfaces = _icon_mask_rules().raceway_surface_layers(layer)
+        casings = {
+            symbol_layer.get("id")
+            for symbol_layer in renderer.iter("layer")
+            if symbol_layer.get("id")
+            and symbol_layer.get("id") not in surfaces
+            and symbol_layer.get("class") == "SimpleLine"
+        }
+        self.assertEqual(len(casings), 3, "обводки трёх символов трассы")
+        option = _find_option(self.masks[0][1], "mask_symbollayers")
+        parts = (option.get("value") or "").split(";")
+        masked = {
+            (parts[index], parts[index + 1])
+            for index in range(0, len(parts) - 1, 2)
+        }
+        for symbol_layer_id in casings:
+            self.assertIn((layer_id, symbol_layer_id), masked)
 
     def test_road_surface_is_not_masked(self):
         """Поверхность дороги под значком не вырезается.
@@ -3282,6 +3339,76 @@ class IconMaskReferencesTest(unittest.TestCase):
             borders, masked,
             "highway main overview: обводка дороги не вырезается под значком",
         )
+
+
+class RacewayStyleTest(unittest.TestCase):
+    """Гоночная трасса: масштабная линейка, pass и уникальные id."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layer = next(
+            layer for layer in _template_root().iter("maplayer")
+            if layer.findtext("layername") == "highway raceway"
+        )
+        cls.renderer = cls.layer.find("renderer-v2")
+
+    def _symbol(self, name):
+        return self.renderer.find(f"symbols/symbol[@name='{name}']")
+
+    def test_scale_rules_split_at_25000(self):
+        rules = [
+            (rule.get("label"), rule.get("scalemindenom"),
+             rule.get("scalemaxdenom"), rule.get("symbol"))
+            for rule in self.renderer.find("rules").findall("rule")
+        ]
+        self.assertEqual(
+            rules,
+            [
+                ("0 - 25000", None, "25000", "0"),
+                ("25000 - 35000", "25000", "35000", "2"),
+                ("35000 - 70000", "35000", "70000", "1"),
+            ],
+        )
+
+    def test_surface_is_thinner_from_25000(self):
+        """С 1:25000 трасса тоньше, но ещё толще обзорного символа."""
+        widths = []
+        for name in ("0", "2", "1"):
+            widths.append(tuple(
+                float(_options(layer)["line_width"])
+                for layer in self._symbol(name).findall("layer")
+            ))
+        self.assertEqual(widths, [(1.8, 1.0), (1.5, 0.8), (1.3, 0.7)])
+
+    def test_casing_and_surface_use_different_passes(self):
+        """Обводка и поверхность разнесены по pass — иначе виден шов.
+
+        В одном pass каждый объект рисуется целиком («обводка → поверхность»),
+        и на стыке двух линий трассы обводка следующего сегмента ложится
+        поверх поверхности предыдущего.  Обводка идёт в pass 0, поверхность
+        — в pass 10, поэтому поверхность всех сегментов рисуется последней.
+        """
+        ids = set()
+        for symbol in self.renderer.find("symbols").findall("symbol"):
+            layers = symbol.findall("layer")
+            self.assertEqual(
+                [layer.get("pass") for layer in layers], ["0", "10"],
+                symbol.get("name"))
+            casing, surface = layers
+            self.assertTrue(
+                _options(casing)["line_color"].startswith("122,90,68"),
+                symbol.get("name"))
+            self.assertTrue(
+                _options(surface)["line_color"].startswith("232,220,200"),
+                symbol.get("name"))
+            self.assertGreater(
+                float(_options(casing)["line_width"]),
+                float(_options(surface)["line_width"]),
+                symbol.get("name"))
+            for layer in layers:
+                self.assertNotIn(layer.get("id"), ids, symbol.get("name"))
+                ids.add(layer.get("id"))
+        self.assertEqual(len(ids), 6)
 
 
 class BridgeIconMaskTest(unittest.TestCase):
