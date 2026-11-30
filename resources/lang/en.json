@@ -23,7 +23,7 @@
   "Подготовка отменена": "Preparation cancelled",
   "Охват не выбран": "Extent not selected",
   "Панели": "Panels",
-  "Скрыть или показать стандартные панели и панели инструментов QGIS, а также строку уведомлений. При открытии проекта всё это скрывается автоматически.": "Hide or show the standard QGIS panels and toolbars, as well as the message bar. All of this is hidden automatically when a project is opened.",
+  "Скрыть или показать стандартные панели и панели инструментов QGIS, а также строку уведомлений. При запуске из ярлыка «QGIS-xtopo» при открытии проекта всё это скрывается автоматически.": "Hide or show the standard QGIS panels and toolbars, as well as the message bar. When QGIS is started from the QGIS-xtopo shortcut, all of this is hidden automatically when a project is opened.",
   "Отметка включает эту кратность и все кратные ей. Снятие убирает одну галочку — набор можно уточнять по одной. Контуры строятся с минимальной из отмеченных; последнюю галочку снять нельзя.": "Ticking enables this interval and all its multiples. Unticking removes a single tick, so the set can be refined one by one. Contours are built with the smallest ticked interval; the last tick cannot be removed.",
   "Язык интерфейса": "Interface language",
   "Подготовка OSM и рельефа для топографической карты": "Prepare OSM data and terrain for a topographic map",

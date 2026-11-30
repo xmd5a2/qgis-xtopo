@@ -1574,8 +1574,9 @@ class XtopoDockWidget(QDockWidget):
         self.show_panels_button.setFixedSize(24, 24)
         self.show_panels_button.setToolTip(
             "Скрыть или показать стандартные панели и панели инструментов "
-            "QGIS, а также строку уведомлений. При открытии проекта всё это "
-            "скрывается автоматически."
+            "QGIS, а также строку уведомлений. При запуске из ярлыка "
+            "«QGIS-xtopo» при открытии проекта всё это скрывается "
+            "автоматически."
         )
         self.show_panels_button.clicked.connect(self._show_panels)
         status_row = QHBoxLayout()
@@ -3318,9 +3319,9 @@ class XtopoDockWidget(QDockWidget):
             # выбор охвата должен появиться так же.
             QTimer.singleShot(0, self.enter_extent_mode)
         elif self._own_project_open and not self._running:
-            # Открыт подготовленный проект: лишние элементы интерфейса
-            # QGIS снова не нужны.
-            self._hide_panels()
+            # Открыт подготовленный проект: при внешнем запуске лишние
+            # элементы интерфейса QGIS снова не нужны.
+            self._apply_panel_visibility()
 
     def enable_extent_mode_on_show(self, enabled=True):
         """Разрешить автоматический показ выбора охвата при открытии."""
@@ -3331,13 +3332,20 @@ class XtopoDockWidget(QDockWidget):
 
         В этом режиме выбор охвата показывается отдельной рабочей
         областью слева, охват применяется сразу, а кнопка «Выбрать…»
-        в панели плагина не нужна.  При запуске из самого QGIS
+        в панели плагина не нужна.  При открытии проекта плагин также
+        прячет стандартные панели QGIS.  При запуске из самого QGIS
         остаётся прежний интерфейс: окно выбора охвата и кнопка
         «Выбрать…».
+
+        При переходе в обычный режим возвращаются панели, скрытые
+        плагином в прошлой внешней сессии: QGIS сохраняет их видимость
+        в ``UI/state``, и иначе обычный запуск унаследовал бы чистый вид.
         """
         self._external_mode = bool(enabled)
         self.enable_extent_mode_on_show(self._external_mode)
         self.choose_extent.setVisible(not self._external_mode)
+        if not self._external_mode:
+            self.restore_panels()
 
     def _terrain_changed(self, enabled):
         manual = self.dem_source.currentData() == dem_sources.MANUAL_SOURCE
@@ -4032,10 +4040,13 @@ class XtopoDockWidget(QDockWidget):
     def _apply_panel_visibility(self):
         """Прячет стандартные панели QGIS при открытии проекта.
 
-        Пока панель плагина закрыта, интерфейс QGIS остаётся обычным:
-        чистый вид нужен только вместе с панелью плагина.
+        Чистый интерфейс нужен только при запуске извне (ярлык или
+        инсталлятор), как и рабочая область выбора охвата.  При запуске
+        из самого QGIS панели, панели инструментов и строка уведомлений
+        остаются на месте.  Пока панель плагина закрыта, интерфейс QGIS
+        тоже не трогаем: чистый вид нужен только вместе с ней.
         """
-        if not self.isVisible():
+        if not self._external_mode or not self.isVisible():
             return []
         return self._hide_panels()
 
@@ -4248,7 +4259,7 @@ class XtopoDockWidget(QDockWidget):
     def _show_panels(self):
         # Кнопка переключает видимость: скрытые панели возвращает,
         # видимые скрывает. Автоматическое скрытие при открытии проекта
-        # при этом не отключается: оно всегда включено.
+        # работает только при запуске извне и кнопкой не отключается.
         if self._hidden_panels:
             self.restore_panels()
         else:

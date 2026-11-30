@@ -143,6 +143,9 @@ QT_QPA_PLATFORM=offscreen python3 tools/check_pbf_coverage.py       # сверк
   потоке. В каждом рабочем потоке с OGR/GDAL нужен
   `gdal_log.LOG.install()`. `docs/agents/ui.md`,
   `docs/agents/performance.md`.
+- **Чистый интерфейс — только при запуске извне.** `QGIS_XTOPO_OPEN`
+  включает скрытие панелей QGIS при открытии проекта; при обычном запуске
+  панели не трогаются. `docs/agents/ui.md`.
 - **Параллелизм ограничен ядрами и памятью**: 3/4 ядер с потолком 8, на
   малых машинах меньше слоёв и процессов osmium; тяжёлые слои запускаются
   первыми. `docs/agents/performance.md`.

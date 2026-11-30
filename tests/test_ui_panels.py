@@ -113,10 +113,18 @@ class PanelVisibilityTest(unittest.TestCase):
         self.assertEqual(hide_docks(None), [])
         self.assertEqual(show_docks(None, ["Layers"]), [])
 
-    def test_dock_hides_panels_when_project_opens(self):
+    def test_project_open_keeps_panels_inside_qgis(self):
+        """При запуске из QGIS открытие проекта не прячет интерфейс."""
+        from qgis.PyQt.QtWidgets import QToolBar
+
         from qgis_xtopo.gui.dockwidget import XtopoDockWidget
 
         window = self._window()
+        toolbar = QToolBar("Файл", window)
+        toolbar.setObjectName("mFileToolBar")
+        window.addToolBar(toolbar)
+        toolbar.show()
+        self.app.processEvents()
 
         class Iface:
             def mainWindow(self):
@@ -125,31 +133,95 @@ class PanelVisibilityTest(unittest.TestCase):
         dock = XtopoDockWidget(Iface())
         self.addCleanup(dock.deleteLater)
         try:
-            # Панель плагина открыта: только в этом состоянии QGIS
-            # показывает чистый интерфейс.
             dock.show()
             self.app.processEvents()
 
             # Кнопка — переключатель, она всегда доступна.
             self.assertTrue(dock.show_panels_button.isEnabled())
 
-            # Проект открыт: стандартные панели скрываются.
+            # Проект открыт: стандартные панели остаются на месте.
             dock._own_marker = True
             dock._refresh_project_state()
-            self.assertTrue(self.docks["Layers"].isHidden())
-            self.assertTrue(self.docks["Browser"].isHidden())
-            self.assertFalse(self.docks["QgisXtopoDockWidget"].isHidden())
-
-            # Проект закрыт: панели возвращаются.
-            dock._project_closed()
             self.assertFalse(self.docks["Layers"].isHidden())
             self.assertFalse(self.docks["Browser"].isHidden())
+            self.assertFalse(toolbar.isHidden())
+            self.assertFalse(self.docks["QgisXtopoDockWidget"].isHidden())
+
+            # Кнопка по-прежнему скрывает и показывает панели вручную.
+            dock._show_panels()
+            self.assertTrue(self.docks["Layers"].isHidden())
+            self.assertTrue(toolbar.isHidden())
+            dock._show_panels()
+            self.assertFalse(self.docks["Layers"].isHidden())
+            self.assertFalse(toolbar.isHidden())
+
+            # Обновление состояния проекта не прячет их снова.
+            dock._refresh_project_state()
+            self.assertFalse(self.docks["Layers"].isHidden())
+            self.assertFalse(toolbar.isHidden())
+
+            # Проект закрыт: интерфейс остаётся обычным.
+            dock._project_closed()
+            self.assertFalse(self.docks["Layers"].isHidden())
+            self.assertFalse(toolbar.isHidden())
         finally:
             dock.restore_panels()
             dock.hide()
             dock.deleteLater()
 
-    def test_show_panels_button_toggles(self):
+    def test_project_open_hides_panels_in_external_mode(self):
+        """При запуске из ярлыка открытие проекта оставляет чистый вид."""
+        from qgis.PyQt.QtWidgets import QToolBar
+
+        from qgis_xtopo.gui.dockwidget import XtopoDockWidget
+
+        window = self._window()
+        toolbar = QToolBar("Файл", window)
+        toolbar.setObjectName("mFileToolBar")
+        window.addToolBar(toolbar)
+        toolbar.show()
+        self.app.processEvents()
+
+        class Iface:
+            def mainWindow(self):
+                return window
+
+        dock = XtopoDockWidget(Iface())
+        self.addCleanup(dock.deleteLater)
+        try:
+            dock.show()
+            dock.set_external_mode(True)
+            self.app.processEvents()
+
+            # Проект открыт: стандартные панели скрываются.
+            dock._own_marker = True
+            dock._refresh_project_state()
+            self.assertTrue(self.docks["Layers"].isHidden())
+            self.assertTrue(self.docks["Browser"].isHidden())
+            self.assertTrue(toolbar.isHidden())
+            self.assertFalse(self.docks["QgisXtopoDockWidget"].isHidden())
+
+            # Кнопка возвращает панели, но обновление состояния проекта
+            # снова оставляет чистый вид.
+            dock._show_panels()
+            self.assertFalse(self.docks["Layers"].isHidden())
+            self.assertFalse(toolbar.isHidden())
+            dock._refresh_project_state()
+            self.assertTrue(self.docks["Layers"].isHidden())
+            self.assertTrue(toolbar.isHidden())
+
+            # Проект закрыт: панели возвращаются.
+            dock._project_closed()
+            self.assertFalse(self.docks["Layers"].isHidden())
+            self.assertFalse(self.docks["Browser"].isHidden())
+            self.assertFalse(toolbar.isHidden())
+        finally:
+            dock.restore_panels()
+            dock.hide()
+            dock.deleteLater()
+
+    def test_show_event_hides_panels_only_in_external_mode(self):
+        """Повторное открытие панели прячет интерфейс только извне."""
         from qgis_xtopo.gui.dockwidget import XtopoDockWidget
 
         window = self._window()
@@ -165,22 +237,62 @@ class PanelVisibilityTest(unittest.TestCase):
             self.app.processEvents()
             dock._own_marker = True
             dock._refresh_project_state()
-            self.assertTrue(self.docks["Layers"].isHidden())
-
-            # Кнопка возвращает панели, но не отключает автоматическое
-            # скрытие при открытии проекта.
-            dock._show_panels()
             self.assertFalse(self.docks["Layers"].isHidden())
 
-            # Повторное нажатие скрывает панели снова.
-            dock._show_panels()
+            # Обычный запуск: повторное открытие панели ничего не меняет.
+            dock.hide()
+            dock.show()
+            self.app.processEvents()
+            self.assertFalse(self.docks["Layers"].isHidden())
+
+            # Внешний запуск: панель снова оставляет чистый вид.
+            dock.set_external_mode(True)
+            dock.hide()
+            dock.show()
+            self.app.processEvents()
+            self.assertTrue(self.docks["Layers"].isHidden())
+            self.assertTrue(self.docks["Browser"].isHidden())
+        finally:
+            dock.restore_panels()
+            dock.hide()
+            dock.deleteLater()
+
+    def test_normal_start_restores_panels_hidden_in_external_session(self):
+        """Обычный запуск возвращает панели прошлой внешней сессии."""
+        from qgis.PyQt.QtWidgets import QToolBar
+
+        from qgis_xtopo.gui.dockwidget import XtopoDockWidget
+
+        window = self._window()
+        toolbar = QToolBar("Файл", window)
+        toolbar.setObjectName("mFileToolBar")
+        window.addToolBar(toolbar)
+        toolbar.show()
+        self.app.processEvents()
+
+        class Iface:
+            def mainWindow(self):
+                return window
+
+        dock = XtopoDockWidget(Iface())
+        self.addCleanup(dock.deleteLater)
+        try:
+            dock.show()
+            self.app.processEvents()
+            # QGIS восстановил панели скрытыми, а плагин знает их имена
+            # из настроек прошлой внешней сессии.
+            dock._hidden_panels = ["Layers", "Browser", "mFileToolBar"]
+            for widget in (
+                self.docks["Layers"], self.docks["Browser"], toolbar,
+            ):
+                widget.hide()
             self.assertTrue(self.docks["Layers"].isHidden())
 
-            # При следующем обновлении состояния проекта панели
-            # скрываются снова.
-            dock._show_panels()
-            dock._refresh_project_state()
-            self.assertTrue(self.docks["Layers"].isHidden())
+            dock.set_external_mode(False)
+            self.assertFalse(self.docks["Layers"].isHidden())
+            self.assertFalse(self.docks["Browser"].isHidden())
+            self.assertFalse(toolbar.isHidden())
+            self.assertEqual(dock._hidden_panels, [])
         finally:
             dock.restore_panels()
             dock.hide()
