@@ -1096,6 +1096,98 @@ class IsolinesHachureTest(unittest.TestCase):
                     self.assertNotEqual(option.get("name"), DD_PROPERTY)
 
 
+class CliffStyleTest(unittest.TestCase):
+    """Короткие обрывы не получают одиночный штрих на средних масштабах.
+
+    До 1:15 000 рисуются все обрывы со штриховкой. Дальше штриховка
+    остаётся только у линий, где помещается 2-3 штриха; короткие идут
+    простой линией.  Один символ не может использоваться двумя правилами:
+    QGIS забирает его из карты при загрузке, и второе правило остаётся
+    без символа.
+    """
+
+    LAYER = "cliff"
+    LONG_RULES = {
+        "15000 - 30000 long": "> 90",
+        "30000 - 50000 long": "> 120",
+        "50000 - 100000 long": "> 250",
+    }
+    SHORT_RULES = {
+        "15000 - 30000 short": "> 90",
+        "30000 - 50000 short": "> 120",
+        "50000 - 100000 short": "> 250",
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
+        }
+        cls.layer = layers[cls.LAYER]
+        cls.rules = {
+            rule.get("label"): rule
+            for rule in cls.layer.findall("renderer-v2/rules/rule")
+        }
+        cls.symbols = {
+            symbol.get("name"): symbol
+            for symbol in cls.layer.findall("renderer-v2/symbols/symbol")
+        }
+
+    def test_symbols_are_not_reused(self):
+        references = [rule.get("symbol") for rule in self.rules.values()]
+        self.assertEqual(
+            len(references), len(set(references)),
+            "один символ на несколько правил: QGIS оставит правила без символа",
+        )
+
+    def test_all_rule_symbols_exist(self):
+        for label, rule in self.rules.items():
+            self.assertIn(rule.get("symbol"), self.symbols, label)
+
+    def test_long_cliffs_keep_hachures(self):
+        for label, threshold in self.LONG_RULES.items():
+            rule = self.rules.get(label)
+            self.assertIsNotNone(rule, label)
+            self.assertIn(threshold, rule.get("filter") or "", label)
+            symbol = self.symbols[rule.get("symbol")]
+            self.assertTrue(_hash_layers(symbol), label)
+
+    def test_short_cliffs_are_plain_lines(self):
+        for label, threshold in self.SHORT_RULES.items():
+            rule = self.rules.get(label)
+            self.assertIsNotNone(rule, label)
+            self.assertIn(threshold, rule.get("filter") or "", label)
+            self.assertIn("NOT (", rule.get("filter") or "", label)
+            symbol = self.symbols[rule.get("symbol")]
+            self.assertFalse(_hash_layers(symbol), label)
+
+    def test_close_scale_keeps_all_cliffs(self):
+        rule = self.rules.get("1 - 15000")
+        self.assertIsNotNone(rule)
+        self.assertFalse(rule.get("filter"))
+        self.assertTrue(_hash_layers(self.symbols[rule.get("symbol")]))
+
+    def test_hashes_start_half_interval_along_line(self):
+        expected = {"1.5": "0.75", "1.3": "0.65"}
+        used = {
+            self.symbols[rule.get("symbol")]
+            for rule in self.rules.values()
+        }
+        checked = 0
+        for symbol in used:
+            for hash_layer in _hash_layers(symbol):
+                options = _options(hash_layer)
+                interval = options.get("interval")
+                self.assertIn(interval, expected)
+                self.assertEqual(
+                    options.get("offset_along_line"), expected[interval],
+                    "штрих должен начинаться с половины интервала",
+                )
+                checked += 1
+        self.assertGreater(checked, 0)
+
+
 class IsolinesSchemeTest(unittest.TestCase):
     """Видимость изолиний, подписи и штриховка по масштабам.
 
