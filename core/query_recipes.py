@@ -354,6 +354,14 @@ RECIPES = {
         # и предупредил о полигонах.
         fix(extension="geojson"), save(), polygonstolines(), save("_lines"),
     ]),
+    "cliff": Recipe([
+        # Замкнутое кольцо natural=cliff GDAL/OSM отдаёт полигоном, а
+        # обрыв — линейный объект: контур кольца должен попасть в слой
+        # линий и получить штриховку по всему периметру. Точки обрывов
+        # остаются в cliff.sqlite для отдельного слоя «cliff point».
+        # Слой смешанный, поэтому промежуточный файл — GeoJSON.
+        fix(extension="geojson"), save(), polygonstolines(), save("_lines"),
+    ]),
     "railway_halt_icons": Recipe([
         fix(), buffer(0.004), dissolve("name"), centroid(),
         save("_buffered_dissolved_centroids"),

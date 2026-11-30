@@ -521,6 +521,31 @@ class BarrierRecipeTest(unittest.TestCase):
         self.assertIn("barrier_lines.sqlite", text)
 
 
+class CliffRecipeTest(unittest.TestCase):
+    def test_closed_cliffs_become_lines(self):
+        """Замкнутое кольцо обрыва GDAL отдаёт полигоном, а нужен контур."""
+        self.assertIn("cliff", RECIPES)
+        operations = [operation for operation, _ in recipe_for("cliff").steps]
+        self.assertIn("polygonstolines", operations)
+
+    def test_cliff_layers_read_lines_and_points_separately(self):
+        source = template_path()
+        with zipfile.ZipFile(source) as archive:
+            text = archive.read("automap.qgs").decode("utf-8")
+        self.assertIn(
+            "./vector/cliff_lines.sqlite|layerid=0|geometrytype=LineString",
+            text,
+        )
+        self.assertIn(
+            "./vector/cliff.sqlite|layerid=0|geometrytype=Point", text,
+        )
+
+    def test_cliff_lines_get_length_field(self):
+        from qgis_xtopo.core import render_fields
+
+        self.assertIn("cliff_lines", render_fields.LENGTH_LAYERS)
+
+
 class NatureReserveLabelingTest(unittest.TestCase):
     def test_labels_use_names_and_are_disabled_by_default(self):
         from xml.etree import ElementTree

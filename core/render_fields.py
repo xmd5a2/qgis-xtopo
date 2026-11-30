@@ -23,6 +23,7 @@ from . import cpu, length_field
 LENGTH_LAYERS = (
     "power_line_dissolved",
     "cliff",
+    "cliff_lines",
     "stream_smoothed",
     "river_smoothed",
     "river_intermittent_smoothed",
