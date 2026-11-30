@@ -975,12 +975,19 @@ class MudLayerTest(unittest.TestCase):
 
 
 class TourismLabelTextStyleTest(unittest.TestCase):
-    """Подписи туризма и памятников повторяют текст picnic site."""
+    """Подписи туризма и памятников: общий вид, курсив, отдельные шрифты."""
 
     PICNIC_STYLE_LAYERS = (
-        "guidepost", "information", "viewpoint", "museum", "hotel",
-        "hostel", "guest house", "motel", "apartment", "caravan site",
-        "camp pitch", "memorial", "monument", "artwork",
+        "hotel", "hostel", "guest house", "motel", "apartment",
+        "caravan site", "camp pitch",
+    )
+    ITALIC_LAYERS = (
+        "guidepost", "information", "viewpoint", "museum", "zoo",
+        "aquarium", "theme park", "memorial", "monument", "artwork",
+    )
+    UPRIGHT_LAYERS = (
+        "picnic site point", "camp site point", "trailhead", "bus station",
+        "wilderness hut", "alpine hut",
     )
     STYLE_ATTRIBUTES = (
         "fontSize", "textColor", "fontFamily", "fontWeight", "namedStyle",
@@ -1020,6 +1027,19 @@ class TourismLabelTextStyleTest(unittest.TestCase):
     def test_text_matches_picnic_site(self):
         for name in self.PICNIC_STYLE_LAYERS:
             self._assert_same_style(name, "picnic site point")
+
+    def test_italic_layers(self):
+        """Курсивные подписи: как у остальных курсивных подписей карты."""
+        for name in self.ITALIC_LAYERS:
+            style = self._text_style(name)
+            self.assertEqual(style.get("fontItalic"), "1", name)
+            self.assertEqual(style.get("namedStyle"), "Italic", name)
+            self.assertEqual(style.get("fontWeight"), "50", name)
+
+    def test_other_layers_stay_upright(self):
+        for name in self.UPRIGHT_LAYERS:
+            style = self._text_style(name)
+            self.assertEqual(style.get("fontItalic"), "0", name)
 
     def test_wilderness_hut_matches_alpine_hut(self):
         self._assert_same_style("wilderness hut", "alpine hut")

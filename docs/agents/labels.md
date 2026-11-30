@@ -620,12 +620,19 @@
   `zoo`, `aquarium`, `theme park` — 30000/30000; `artwork` — 15000/15000.
   Подписи включаются не позже значка.
 - **Подписи туризма и памятников — 6 pt и цвет `#2e2e2e`, как у
-  `picnic site`.** Так подписаны `guidepost`, `information`, `viewpoint`,
-  `museum`, `hotel`, `hostel`, `guest house`, `motel`, `apartment`,
-  `caravan site`, `camp pitch`, `memorial`, `monument` и `artwork`
-  (Ubuntu Roman). У `wilderness hut` шрифт как у `alpine hut` — Noto Sans
-  Regular 7 pt. `camp site` уже был 6 pt, его цвет не менялся. Проверка —
+  `picnic site`.** Так подписаны `hotel`, `hostel`, `guest house`,
+  `motel`, `apartment`, `caravan site` и `camp pitch` (Ubuntu Roman).
+  У `wilderness hut` шрифт как у `alpine hut` — Noto Sans Regular 7 pt.
+  `camp site` уже был 6 pt, его цвет не менялся. Проверка —
   `TourismLabelTextStyleTest`.
+- **Курсив у части туристических подписей.** `guidepost`, `information`,
+  `viewpoint`, `museum`, `zoo`, `aquarium`, `theme park`, `memorial`,
+  `monument` и `artwork` набраны курсивом: `fontItalic="1"`,
+  `namedStyle="Italic"`, вес 50 — как у других курсивных подписей карты
+  (`stream`, `allotments outline`). Размер и цвет прежние: 6 pt и
+  `#2e2e2e` у `guidepost`, `information`, `viewpoint`, `museum`,
+  `memorial`, `monument`, `artwork`; 7 pt и чёрный у `zoo`, `aquarium`,
+  `theme park`. Проверка — `TourismLabelTextStyleTest.test_italic_layers`.
 - **Приоритет в дереве.** `bus station` стоит сразу под `places main`
   (ниже населённых пунктов от hamlet и крупнее), но выше остальных POI;
   `viewpoint` и `information` уступают всем туристическим значкам.
