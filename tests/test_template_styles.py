@@ -12,6 +12,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 from xml.etree import ElementTree
+import importlib.util
 
 from qgis_xtopo.core import poi_icons
 from qgis_xtopo.core.area_field import (
@@ -165,6 +166,28 @@ def _bridge_surface_layers(layer):
         if int(symbol_layer.get("pass") or 0) > 0 and symbol_layer.get("id"):
             result.add(symbol_layer.get("id"))
     return result
+
+
+_ICON_MASK_RULES = []
+
+
+def _icon_mask_rules():
+    """Правила исключений из ``tools/update_icon_masks.py``.
+
+    Скрипт — единственный источник правды: маска и её проверка должны
+    считать одни и те же symbol layer.
+    """
+    if not _ICON_MASK_RULES:
+        path = (
+            Path(__file__).resolve().parent.parent
+            / "tools" / "update_icon_masks.py"
+        )
+        spec = importlib.util.spec_from_file_location(
+            "update_icon_masks", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _ICON_MASK_RULES.append(module)
+    return _ICON_MASK_RULES[0]
 
 
 def _icon_masks():
@@ -2908,6 +2931,8 @@ class IconMaskReferencesTest(unittest.TestCase):
             borders -= _pedestrian_surface_layers(renderer)
             # Белая поверхность мостов и плёнка туннелей не режется.
             borders -= _bridge_surface_layers(layer)
+            # Фиолетовая обводка admin level тоже остаётся целой.
+            borders -= _icon_mask_rules().admin_border_layers(layer)
             self.assertLessEqual(
                 borders, masked,
                 f"{name}: маска должна резать все границы слоя")
@@ -2986,6 +3011,58 @@ class IconMaskReferencesTest(unittest.TestCase):
                 )
                 found += 1
         self.assertTrue(found, "в шаблоне нет слоёв по highway_integrity")
+
+    def test_admin_border_outline_is_not_masked(self):
+        """Фиолетовая обводка admin level под значком остаётся.
+
+        Граница рисуется широкой полупрозрачной фиолетовой полосой: если
+        её резать маской значка, под значком появляется разрыв полосы.
+        Режутся только чёрные элементы слоя — метки границы.
+        """
+        option = _find_option(self.masks[0][1], "mask_symbollayers")
+        parts = (option.get("value") or "").split(";")
+        masked = {
+            (parts[index], parts[index + 1])
+            for index in range(0, len(parts) - 1, 2)
+        }
+        rules = _icon_mask_rules()
+        found = 0
+        for layer_id, layer in self.layers.items():
+            for symbol_layer_id in rules.admin_border_layers(layer):
+                self.assertNotIn(
+                    (layer_id, symbol_layer_id), masked,
+                    layer.findtext("layername"),
+                )
+                found += 1
+        self.assertGreater(found, 0, "фиолетовая обводка admin level не найдена")
+
+    def test_admin_border_marks_are_masked(self):
+        """Чёрные метки границы под значком режутся.
+
+        Фиолетовая обводка не режется, а чёрные метки границы (HashLine с
+        чёрным значком) — режутся: иначе они шли бы поверх значка.
+        """
+        option = _find_option(self.masks[0][1], "mask_symbollayers")
+        parts = (option.get("value") or "").split(";")
+        masked = {
+            (parts[index], parts[index + 1])
+            for index in range(0, len(parts) - 1, 2)
+        }
+        rules = _icon_mask_rules()
+        found = 0
+        for layer_id, layer in self.layers.items():
+            name = layer.findtext("layername") or ""
+            if not name.startswith("admin level"):
+                continue
+            for symbol_layer in layer.find("renderer-v2").iter("layer"):
+                if symbol_layer.get("class") != "HashLine":
+                    continue
+                if not symbol_layer.get("id"):
+                    continue
+                self.assertIn(
+                    (layer_id, symbol_layer.get("id")), masked, name)
+                found += 1
+        self.assertGreater(found, 0, "метки границы admin level не найдены")
 
     def test_overview_road_layer_is_a_mask_target(self):
         """На 1:200000 дорогу рисует overview-слой: он тоже в масках.

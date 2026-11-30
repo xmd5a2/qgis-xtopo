@@ -23,6 +23,10 @@ QGIS предупреждает, если разные источники мас
 (``pass=0``) и штриховку туннеля, иначе под значком остаётся
 невыкрашенный клин.
 
+Фиолетовая обводка административных границ тоже не режется: широкая
+полупрозрачная полоса под значком не должна разрываться.  В слоях
+``admin level`` маска режет только чёрные элементы — метки границы.
+
 Скрипт читает цели из существующих масок (устаревшие и точечные слои
 отбрасываются), при необходимости добавляет отсутствующие линейные
 symbol layer id и записывает одинаковый список во все MaskMarker. Проект
@@ -45,6 +49,16 @@ DEFAULT_TEMPLATE = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "automap.qgz",
 )
+
+# Каталог значков плагина: SVG-файлы нужны, чтобы понять, подставляет ли
+# значок цвет символа.
+ICONS_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "resources", "icons",
+)
+
+# Цвет фиолетовой обводки административных границ.
+ADMIN_BORDER_COLOR = "207,91,235"
 
 
 # Symbol layer, рисующие границы. Заливки в маски не добавляются:
@@ -187,6 +201,68 @@ def mask_option(symbol_layer):
     return None
 
 
+def symbol_options(symbol_layer):
+    """Свойства symbol layer в виде словаря."""
+    return {
+        option.get("name"): option.get("value")
+        for option in symbol_layer.findall("Option/Option")
+    }
+
+
+def symbol_color(symbol_layer):
+    """Цвет symbol layer или пустая строка."""
+    options = symbol_options(symbol_layer)
+    for name in ("line_color", "color", "stroke_color"):
+        value = options.get(name)
+        if value:
+            return value
+    return ""
+
+
+def svg_uses_symbol_color(symbol_layer):
+    """Подставляет ли значок SVG цвет символа.
+
+    QGIS меняет цвет только в подстановках ``param(fill)`` и
+    ``param(outline)``.  Если в файле их нет, значок остаётся
+    собственным: метки границы нарисованы чёрным, и маска их режет.
+    """
+    name = symbol_options(symbol_layer).get("name") or ""
+    if not name:
+        return False
+    path = os.path.join(ICONS_DIR, os.path.basename(name))
+    try:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError:
+        return False
+    return "param(fill)" in text or "param(outline)" in text
+
+
+def admin_border_layers(layer):
+    """Фиолетовая обводка admin level: маской значка она не режется.
+
+    Граница рисуется широкой полупрозрачной фиолетовой линией, и под
+    значком в ней не должно быть разрыва.  Режутся только чёрные
+    элементы слоя — метки границы (HashLine с чёрным значком).
+    """
+    if not (layer.findtext("layername") or "").startswith("admin level"):
+        return set()
+    result = set()
+    for symbol_layer in renderer_layers(layer):
+        symbol_layer_id = symbol_layer.get("id")
+        if not symbol_layer_id:
+            continue
+        if (
+            symbol_layer.get("class") == "SvgMarker"
+            and not svg_uses_symbol_color(symbol_layer)
+        ):
+            # Значок нарисован своим цветом: он чёрный, его режём.
+            continue
+        if symbol_color(symbol_layer).startswith(ADMIN_BORDER_COLOR):
+            result.add(symbol_layer_id)
+    return result
+
+
 def collect_targets(layers, mask_layers):
     target_ids = set()
     for symbol_layer in mask_layers:
@@ -265,6 +341,7 @@ def update(root, dry_run=False):
         integrity = integrity_symbol_layers(layer)
         pedestrian = pedestrian_surface_layers(layer)
         bridge = bridge_surface_layers(layer)
+        admin = admin_border_layers(layer)
         borders = {
             symbol_layer.get("id")
             for symbol_layer in renderer_layers(layer)
@@ -273,7 +350,7 @@ def update(root, dry_run=False):
         } - integrity - bridge
         ids[layer_id] = sorted(
             ((existing.get(layer_id, set()) & renderer) | borders)
-            - integrity - pedestrian - bridge
+            - integrity - pedestrian - bridge - admin
         )
     parts = []
     for layer in targets:
