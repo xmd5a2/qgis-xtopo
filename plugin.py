@@ -50,8 +50,11 @@ class QgisXtopoPlugin:
         i18n.add_listener(self._language_changed)
         self.dock = XtopoDockWidget(self.iface, self.iface.mainWindow())
         self.iface.addDockWidget(_right_dock_area(), self.dock)
-        self.dock.hide()
-        self.dock.enable_extent_mode_on_show()
+        self.dock.hide_panel()
+        # Плагин запустили извне (ярлык или скрипт): выбор охвата
+        # показывается отдельной рабочей областью.  При запуке из самого
+        # QGIS остаётся прежний интерфейс с окном выбора охвата.
+        self.dock.set_external_mode(bool(os.environ.get("QGIS_XTOPO_OPEN")))
         # Список тайлов Sonny DTM лежит в сети: обновляем его в фоне,
         # чтобы старт плагина не ждал ответа Google Drive.
         self.dock.refresh_sonny_catalogue()
@@ -93,8 +96,12 @@ class QgisXtopoPlugin:
         if self.dock is not None:
             self.dock.show()
             self.dock.raise_()
-            # При первом открытии плагина показываем выбор охвата вместо
-            # карты.  Если проект уже подготовлен или идёт подготовка,
-            # карту не прячем.
-            if not self.dock._own_project_open and not self.dock._running:
+            # При запуске извне показываем выбор охвата вместо карты.
+            # Если проект уже подготовлен или идёт подготовка, карту не
+            # прячем.
+            if (
+                self.dock._external_mode
+                and not self.dock._own_project_open
+                and not self.dock._running
+            ):
                 self.dock.enter_extent_mode()

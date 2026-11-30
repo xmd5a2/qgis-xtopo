@@ -117,6 +117,61 @@ def hide_docks(iface, keep=(PLUGIN_DOCK_NAME,)):
     return hidden
 
 
+def interface_state(iface, keep=(PLUGIN_DOCK_NAME,)):
+    """Снимок видимости элементов интерфейса QGIS.
+
+    Возвращает словарь «имя элемента → виден ли он».  Снимок нужен,
+    чтобы после работы плагина вернуть интерфейс ровно в том виде, в
+    каком он был до неё.  Элементы из keep в снимок не попадают.
+    """
+    state = {}
+    for widget in _widgets(iface):
+        name = widget.objectName()
+        if not name or name in keep:
+            continue
+        state[name] = not widget.isHidden()
+    bar = _message_bar(iface)
+    state[MESSAGE_BAR_NAME] = bar is not None and not bar.isHidden()
+    return state
+
+
+def apply_interface_state(iface, state, keep=(PLUGIN_DOCK_NAME,)):
+    """Возвращает видимость элементов интерфейса по снимку.
+
+    Панели и панели инструментов возвращаются к состоянию из снимка.
+    Строка уведомлений только показывается: скрывать её обратно нельзя,
+    иначе уведомления QGIS, пришедшие во время работы плагина, были бы
+    потеряны.
+
+    Возвращает имена элементов, изменивших видимость.
+    """
+    if not state:
+        return []
+    changed = []
+    bar = _message_bar(iface)
+    for widget in _widgets(iface):
+        name = widget.objectName()
+        if not name or name in keep or name not in state:
+            continue
+        want = state[name]
+        if (not widget.isHidden()) == want:
+            continue
+        try:
+            widget.setVisible(want)
+        except Exception:
+            continue
+        if (not widget.isHidden()) == want:
+            changed.append(name)
+    if bar is not None and state.get(MESSAGE_BAR_NAME) and bar.isHidden():
+        try:
+            bar.setVisible(True)
+        except Exception:
+            pass
+        if not bar.isHidden():
+            changed.append(MESSAGE_BAR_NAME)
+    return changed
+
+
 def show_docks(iface, names):
     """Показывает элементы с указанными именами.
 

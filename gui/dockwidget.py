@@ -44,7 +44,10 @@ from ..core.resources import (
     plugin_build_date, plugin_version, query_names, read_query,
 )
 from ..core.transliteration import functions_available, patch_project_labeling
-from ..core.ui import PLUGIN_DOCK_NAME, hide_docks, show_docks
+from ..core.ui import (
+    PLUGIN_DOCK_NAME, apply_interface_state, hide_docks, interface_state,
+    show_docks,
+)
 from .extentdialog import ExtentDialog
 from .extentworkspace import ExtentWorkspace
 from .projecticons import panels_icon
@@ -796,6 +799,12 @@ class XtopoDockWidget(QDockWidget):
         self._own_project_open = False
         self._own_marker = False
         self._hidden_panels = []
+        # Снимок видимости интерфейса QGIS до работы плагина: по нему
+        # интерфейс возвращается, когда панель плагина закрывают.
+        self._interface_state = None
+        # Панель прячет сам плагин: её скрытие не должно возвращать
+        # интерфейс QGIS.
+        self._self_hidden = False
         # Рабочая область выбора охвата — страница центрального стека
         # QGIS.  Она показывается при активации плагина и закрывается
         # только после успешной подготовки данных.
@@ -804,6 +813,16 @@ class XtopoDockWidget(QDockWidget):
         self._extent_previous_page = None
         self._extent_mode = False
         self._extent_on_show = False
+        # Сохранение настроек после изменения рамки: движение мышью
+        # даёт много событий подряд.
+        self._extent_save_timer = QTimer(self)
+        self._extent_save_timer.setSingleShot(True)
+        self._extent_save_timer.setInterval(800)
+        self._extent_save_timer.timeout.connect(self._save_settings)
+        # Плагин запущен извне (ярлык или скрипт): тогда выбор охвата
+        # показывается отдельной рабочей областью.  При запуске из
+        # самого QGIS остаётся прежний интерфейс с окном выбора охвата.
+        self._external_mode = False
         self._running = False
         self._narrowed = False
         self._minimum_width = 0
@@ -897,11 +916,20 @@ class XtopoDockWidget(QDockWidget):
 
     def hideEvent(self, event):
         self._proxy_timer.stop()
-        if self._extent_mode:
-            # Панель плагина скрыли (в том числе через меню «Панели»):
-            # выбор охвата больше не нужен, возвращаем карту и панели.
+        if self._self_hidden:
+            # Панель спрятал сам плагин: интерфейс QGIS не трогаем.
+            self._self_hidden = False
+        else:
+            # Панель закрыл пользователь (кнопка закрытия или меню
+            # «Панели»): возвращаем карту и интерфейс, который был до
+            # плагина.
             self.leave_extent_mode(restore_panels=True)
         super().hideEvent(event)
+
+    def hide_panel(self):
+        """Прячет панель плагина, не меняя интерфейс QGIS."""
+        self._self_hidden = True
+        self.hide()
 
     def shutdown_workers(self, final=True):
         """Останавливает фоновые потоки до удаления панели.
@@ -929,7 +957,8 @@ class XtopoDockWidget(QDockWidget):
                 self._pbf_probe_timer, self._map_index_timer,
                 self._slice_estimate_timer, self._dem_check_timer,
                 self._project_timer, self._proxy_timer,
-                self._disk_info_timer, self._exists_timer):
+                self._disk_info_timer, self._exists_timer,
+                self._extent_save_timer):
             try:
                 timer.stop()
             except RuntimeError:
@@ -1700,11 +1729,12 @@ class XtopoDockWidget(QDockWidget):
     def _bbox_from_picker(self):
         """Показать выбор охвата. True, если охват уже выбран.
 
-        В обычном QGIS используется рабочая область выбора охвата; она
-        остаётся открытой до успешной подготовки.  Модальное окно —
-        только запасной вариант, если центральный стек QGIS недоступен.
+        При запуске плагина извне выбор охвата открывается рабочей
+        областью слева и остаётся открытым до успешной подготовки.
+        При запуске из самого QGIS открывается прежнее окно выбора
+        охвата.
         """
-        if self.iface is not None:
+        if self._external_mode and self.iface is not None:
             if self._extent_mode and self._extent_workspace is not None:
                 self._extent_workspace.canvas.setFocus()
                 return False
@@ -3277,6 +3307,7 @@ class XtopoDockWidget(QDockWidget):
             self._schedule_map_index()
         elif mode == "slice":
             self._schedule_slice_estimate()
+        self._self_hidden = False
         if (
             self._extent_on_show
             and not self._own_project_open
@@ -3286,10 +3317,27 @@ class XtopoDockWidget(QDockWidget):
             # Панель открыли через меню «Панели», а не действием плагина:
             # выбор охвата должен появиться так же.
             QTimer.singleShot(0, self.enter_extent_mode)
+        elif self._own_project_open and not self._running:
+            # Открыт подготовленный проект: лишние элементы интерфейса
+            # QGIS снова не нужны.
+            self._hide_panels()
 
     def enable_extent_mode_on_show(self, enabled=True):
         """Разрешить автоматический показ выбора охвата при открытии."""
         self._extent_on_show = bool(enabled)
+
+    def set_external_mode(self, enabled=True):
+        """Включить режим запуска извне.
+
+        В этом режиме выбор охвата показывается отдельной рабочей
+        областью слева, охват применяется сразу, а кнопка «Выбрать…»
+        в панели плагина не нужна.  При запуске из самого QGIS
+        остаётся прежний интерфейс: окно выбора охвата и кнопка
+        «Выбрать…».
+        """
+        self._external_mode = bool(enabled)
+        self.enable_extent_mode_on_show(self._external_mode)
+        self.choose_extent.setVisible(not self._external_mode)
 
     def _terrain_changed(self, enabled):
         manual = self.dem_source.currentData() == dem_sources.MANUAL_SOURCE
@@ -3982,12 +4030,24 @@ class XtopoDockWidget(QDockWidget):
         self._project_timer.start()
 
     def _apply_panel_visibility(self):
-        """Прячет стандартные панели QGIS при открытии проекта."""
+        """Прячет стандартные панели QGIS при открытии проекта.
+
+        Пока панель плагина закрыта, интерфейс QGIS остаётся обычным:
+        чистый вид нужен только вместе с панелью плагина.
+        """
+        if not self.isVisible():
+            return []
         return self._hide_panels()
 
     def _hide_panels(self, keep=None):
         """Прячет стандартные панели QGIS и запоминает их имена."""
         keep_names = (PLUGIN_DOCK_NAME,) + tuple(keep or ())
+        if self._interface_state is None:
+            # Снимок берём до первого скрытия: по нему интерфейс
+            # вернётся к тому виду, в каком был до плагина.
+            self._interface_state = interface_state(
+                self.iface, keep=keep_names
+            )
         hidden = hide_docks(self.iface, keep=keep_names)
         if hidden:
             self._hidden_panels = sorted(set(self._hidden_panels) | set(hidden))
@@ -4034,11 +4094,12 @@ class XtopoDockWidget(QDockWidget):
         stack = self._extent_stack()
         if stack is None:
             return None
-        workspace = ExtentWorkspace(
-            self.bbox.text().strip(), stack, self._extent_estimate
-        )
+        # Оценка в рабочей области не нужна: охват применяется сразу,
+        # а время подготовки показывает панель плагина.
+        workspace = ExtentWorkspace(self.bbox.text().strip(), stack)
         translate_tree(workspace)
         workspace.extentApplied.connect(self._extent_applied)
+        workspace.extentChanged.connect(self._extent_changed)
         stack.addWidget(workspace)
         self._extent_stack_widget = stack
         self._extent_workspace = workspace
@@ -4050,7 +4111,11 @@ class XtopoDockWidget(QDockWidget):
         Стандартные панели QGIS скрываются, а центральная область
         переключается на выбор охвата.  Режим живёт до успешной
         подготовки данных, закрытия панели плагина или выгрузки плагина.
+        Работает только при запуске плагина извне: при запуске из
+        самого QGIS выбор охвата открывается отдельным окном.
         """
+        if not self._external_mode:
+            return False
         if self._extent_mode or self.iface is None:
             return False
         if not self.isVisible():
@@ -4144,11 +4209,36 @@ class XtopoDockWidget(QDockWidget):
             self.bbox.setText(bbox)
             self._save_settings()
 
+    def _extent_changed(self):
+        """Рамка охвата изменилась — берём её как охват подготовки."""
+        if self._extent_workspace is None:
+            return
+        text = self._extent_workspace.current_bbox_text()
+        if self.bbox.text() == text:
+            return
+        self.bbox.setText(text)
+        # Рамку двигают мышью, и движение идёт по каждому пикселю:
+        # настройки сохраняем не сразу, а когда движение закончилось.
+        self._extent_save_timer.start()
+
     def restore_panels(self):
-        """Возвращает панели QGIS, скрытые плагином."""
-        names = list(self._hidden_panels)
-        restored = show_docks(self.iface, names) if names else []
-        if names:
+        """Возвращает интерфейс QGIS к виду до работы плагина.
+
+        Если плагин прятал панели, они возвращаются по снимку: так
+        восстанавливается именно тот интерфейс, который был до плагина.
+        Снимка нет — значит, прятать было нечего, и остаётся стандартный
+        вид QGIS.
+        """
+        state = self._interface_state
+        self._interface_state = None
+        restored = []
+        if state:
+            restored = apply_interface_state(
+                self.iface, state, keep=(PLUGIN_DOCK_NAME,)
+            )
+        elif self._hidden_panels:
+            restored = show_docks(self.iface, list(self._hidden_panels))
+        if self._hidden_panels:
             self._hidden_panels = []
             self._save_settings()
         return restored

@@ -73,6 +73,10 @@
 - Панель открывается при `QGIS_XTOPO_OPEN=1`; показ — по
   `iface.initializationCompleted`, иначе восстановление окон перезапишет
   `show()`.
+- `QGIS_XTOPO_OPEN=1` — признак запуска извне: только в этом режиме
+  плагин показывает рабочую область выбора охвата вместо карты
+  (`XtopoDockWidget.set_external_mode()`). При запуске из самого QGIS
+  интерфейс прежний: окно выбора охвата и кнопка «Выбрать…».
 - Плагин включается секцией `[PythonPlugins]` в `QGIS/QGIS3.ini` профиля (не
   `[Plugins]`). В `qgis.utils` QGIS 3.44 нет `enabled_plugins`.
 

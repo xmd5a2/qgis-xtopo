@@ -943,6 +943,7 @@ class ExtentPanel(QWidget):
 
     extentApplied = pyqtSignal()
     cancelled = pyqtSignal()
+    extentChanged = pyqtSignal()
 
     def __init__(self, bbox_text="", parent=None, estimate_provider=None,
                  embedded=False):
@@ -1079,8 +1080,9 @@ class ExtentPanel(QWidget):
                 "Перетаскивайте карту мышью левой или правой кнопкой, "
                 "колесом меняйте масштаб. Готовую рамку можно тянуть прямо "
                 "за неё, а за угловые маркеры — менять размер. Кнопка с "
-                "иконкой прямоугольника рисует новую рамку. Затем нажмите "
-                "«Подготовить данные» в панели плагина."
+                "иконкой прямоугольника рисует новую рамку. Охват применяется "
+                "сразу; для подготовки данных нажмите «Подготовить данные» "
+                "в панели плагина."
             )
         else:
             hint_text = (
@@ -1113,6 +1115,10 @@ class ExtentPanel(QWidget):
         self.cancel_button = QPushButton("Отмена")
         self.cancel_button.clicked.connect(self.cancel)
         if embedded:
+            # Во встроенной панели охват применяется сам, а оценка
+            # времени здесь не нужна: она есть в панели плагина.
+            self.use_button.hide()
+            self.estimate.hide()
             self.cancel_button.hide()
         bottom.addWidget(self.use_button)
         bottom.addWidget(self.cancel_button)
@@ -1336,6 +1342,7 @@ class ExtentPanel(QWidget):
         self._update_coords()
         self._update_measurement()
         self._schedule_estimate()
+        self.extentChanged.emit()
 
     def _rectangle_changed(self, rectangle):
         """Рамка меняется прямо во время рисования — обновляем подписи."""
@@ -1348,6 +1355,7 @@ class ExtentPanel(QWidget):
         self._update_coords()
         self._update_measurement()
         self._clear_estimate()
+        self.extentChanged.emit()
 
     def _reset_drawn(self):
         self._drawn_extent = None
@@ -1358,6 +1366,7 @@ class ExtentPanel(QWidget):
         self._update_coords()
         self._update_measurement()
         self._clear_estimate()
+        self.extentChanged.emit()
 
     def _show_notice(self, text):
         """Немодальное уведомление в нижней строке."""

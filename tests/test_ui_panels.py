@@ -125,6 +125,11 @@ class PanelVisibilityTest(unittest.TestCase):
         dock = XtopoDockWidget(Iface())
         self.addCleanup(dock.deleteLater)
         try:
+            # Панель плагина открыта: только в этом состоянии QGIS
+            # показывает чистый интерфейс.
+            dock.show()
+            self.app.processEvents()
+
             # Кнопка — переключатель, она всегда доступна.
             self.assertTrue(dock.show_panels_button.isEnabled())
 
@@ -141,6 +146,7 @@ class PanelVisibilityTest(unittest.TestCase):
             self.assertFalse(self.docks["Browser"].isHidden())
         finally:
             dock.restore_panels()
+            dock.hide()
             dock.deleteLater()
 
     def test_show_panels_button_toggles(self):
@@ -155,6 +161,8 @@ class PanelVisibilityTest(unittest.TestCase):
         dock = XtopoDockWidget(Iface())
         self.addCleanup(dock.deleteLater)
         try:
+            dock.show()
+            self.app.processEvents()
             dock._own_marker = True
             dock._refresh_project_state()
             self.assertTrue(self.docks["Layers"].isHidden())
@@ -175,6 +183,7 @@ class PanelVisibilityTest(unittest.TestCase):
             self.assertTrue(self.docks["Layers"].isHidden())
         finally:
             dock.restore_panels()
+            dock.hide()
             dock.deleteLater()
 
     def test_extent_mode_hides_map_and_restores_it(self):
@@ -225,6 +234,7 @@ class PanelVisibilityTest(unittest.TestCase):
         window.show()
         self.app.processEvents()
         try:
+            dock.set_external_mode(True)
             self.assertTrue(dock.enter_extent_mode())
             self.app.processEvents()
             workspace = dock._extent_workspace
@@ -266,6 +276,170 @@ class PanelVisibilityTest(unittest.TestCase):
             self.assertFalse(dock._extent_mode)
             self.assertIs(stack.currentWidget(), canvas)
             self.assertIsNone(dock.worker)
+        finally:
+            dock.remove_extent_workspace()
+            dock.deleteLater()
+            window.deleteLater()
+
+    def test_closing_plugin_panel_restores_interface(self):
+        """Закрытие панели плагина возвращает интерфейс QGIS."""
+        from qgis_xtopo.gui.dockwidget import XtopoDockWidget
+
+        window = self._window()
+
+        class Iface:
+            def mainWindow(self):
+                return window
+
+        dock = XtopoDockWidget(Iface())
+        self.addCleanup(dock.deleteLater)
+        try:
+            dock.show()
+            self.app.processEvents()
+
+            # Плагин прячет стандартные панели QGIS.
+            dock._hide_panels()
+            self.assertTrue(self.docks["Layers"].isHidden())
+            self.assertTrue(self.docks["Browser"].isHidden())
+
+            # Пользователь закрывает панель плагина.
+            dock.hide()
+            self.app.processEvents()
+            self.assertFalse(self.docks["Layers"].isHidden())
+            self.assertFalse(self.docks["Browser"].isHidden())
+            self.assertIsNone(dock._interface_state)
+        finally:
+            dock.restore_panels()
+            dock.deleteLater()
+
+    def test_closing_plugin_panel_leaves_extent_mode(self):
+        """Закрытие панели плагина возвращает карту вместо выбора охвата."""
+        from qgis.PyQt.QtWidgets import (
+            QMainWindow, QStackedWidget, QWidget,
+        )
+
+        from qgis_xtopo.gui.dockwidget import XtopoDockWidget
+
+        window = QMainWindow()
+        window.resize(1400, 800)
+        stack = QStackedWidget(window)
+        window.setCentralWidget(stack)
+        welcome = QWidget(stack)
+        stack.addWidget(welcome)
+
+        class Canvas(QWidget):
+            def refresh(self):
+                pass
+
+        canvas = Canvas(stack)
+        stack.addWidget(canvas)
+        stack.setCurrentWidget(welcome)
+
+        class Iface:
+            def mainWindow(self):
+                return window
+
+            def mapCanvas(self):
+                return canvas
+
+        dock = XtopoDockWidget(Iface(), window)
+        window.addDockWidget(2, dock)
+        dock.show()
+        window.show()
+        self.app.processEvents()
+        try:
+            dock.set_external_mode(True)
+            self.assertTrue(dock.enter_extent_mode())
+            self.app.processEvents()
+            self.assertIs(stack.currentWidget(), dock._extent_workspace)
+
+            dock.hide()
+            self.app.processEvents()
+            self.assertFalse(dock._extent_mode)
+            self.assertIs(stack.currentWidget(), canvas)
+        finally:
+            dock.remove_extent_workspace()
+            dock.deleteLater()
+            window.deleteLater()
+
+    def test_extent_workspace_only_in_external_mode(self):
+        """Из самого QGIS остаётся прежний интерфейс выбора охвата."""
+        from qgis.PyQt.QtWidgets import (
+            QMainWindow, QStackedWidget, QWidget,
+        )
+
+        from qgis_xtopo.gui.dockwidget import XtopoDockWidget
+
+        window = QMainWindow()
+        stack = QStackedWidget(window)
+        window.setCentralWidget(stack)
+        stack.addWidget(QWidget(stack))
+
+        class Iface:
+            def mainWindow(self):
+                return window
+
+        dock = XtopoDockWidget(Iface(), window)
+        window.addDockWidget(2, dock)
+        dock.show()
+        window.show()
+        self.app.processEvents()
+        try:
+            # Плагин открыт из самого QGIS: рабочей области нет, а
+            # кнопка «Выбрать…» нужна.
+            self.assertFalse(dock.enter_extent_mode())
+            self.assertIsNone(dock._extent_workspace)
+            self.assertFalse(dock.choose_extent.isHidden())
+
+            # Плагин запущен извне: появляется рабочая область, а кнопка
+            # «Выбрать…» больше не нужна.
+            dock.set_external_mode(True)
+            self.app.processEvents()
+            self.assertTrue(dock.choose_extent.isHidden())
+            self.assertTrue(dock.enter_extent_mode())
+            self.assertIsNotNone(dock._extent_workspace)
+        finally:
+            dock.remove_extent_workspace()
+            dock.deleteLater()
+            window.deleteLater()
+
+    def test_extent_workspace_applies_extent_automatically(self):
+        """Рамка охвата применяется сразу, без кнопки."""
+        from qgis.core import QgsRectangle
+        from qgis.PyQt.QtWidgets import (
+            QMainWindow, QStackedWidget, QWidget,
+        )
+
+        from qgis_xtopo.gui.dockwidget import XtopoDockWidget
+
+        window = QMainWindow()
+        stack = QStackedWidget(window)
+        window.setCentralWidget(stack)
+        stack.addWidget(QWidget(stack))
+
+        class Iface:
+            def mainWindow(self):
+                return window
+
+        dock = XtopoDockWidget(Iface(), window)
+        window.addDockWidget(2, dock)
+        dock.show()
+        window.show()
+        self.app.processEvents()
+        try:
+            dock.set_external_mode(True)
+            self.assertTrue(dock.enter_extent_mode())
+            workspace = dock._extent_workspace
+            # Кнопки «Использовать охват» и оценки во встроенной панели
+            # нет: охват применяется сам.
+            self.assertTrue(workspace.use_button.isHidden())
+            self.assertTrue(workspace.estimate.isHidden())
+
+            workspace._rectangle_drawn(
+                QgsRectangle(13.4, 50.6, 13.5, 50.7)
+            )
+            self.app.processEvents()
+            self.assertTrue(dock.bbox.text())
         finally:
             dock.remove_extent_workspace()
             dock.deleteLater()
