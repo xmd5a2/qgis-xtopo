@@ -1279,6 +1279,73 @@ class CentroidStepTest(unittest.TestCase):
             self.assertAlmostEqual(geometry.GetY(), 1.0)
             dataset = None
 
+    def test_missing_base_layer_does_not_fail_centroid(self):
+        """Слой без базового файла не теряется из-за пустой коллекции.
+
+        ``save_vector`` включает в GDAL режим исключений, и попытка
+        прочитать несуществующий базовый слой раньше роняла весь слой
+        (place_of_worship_christian в сборке Осло).
+        """
+        from osgeo import ogr
+
+        from qgis_xtopo.core.pipeline import Pipeline, save_vector
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(qgis_projects_dir=directory, project_name="logic")
+            config.ensure_directories()
+            # Включает gdal.UseExceptions()/ogr.UseExceptions(), как при
+            # обычной подготовке после первого save_vector().
+            source = config.temp_dir / "plain.geojson"
+            source.write_text(
+                json.dumps({
+                    "type": "FeatureCollection",
+                    "features": [{
+                        "type": "Feature",
+                        "properties": {"@id": "way/99"},
+                        "geometry": {
+                            "type": "Point", "coordinates": [0, 0],
+                        },
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            save_vector(
+                source, config.vector_dir / "dummy.sqlite", "dummy"
+            )
+
+            fixed = config.temp_dir / "fixed.gpkg"
+            dataset = ogr.GetDriverByName("GPKG").CreateDataSource(
+                str(fixed)
+            )
+            layer = dataset.CreateLayer(
+                "place_of_worship_christian", None, ogr.wkbUnknown
+            )
+            layer.CreateField(ogr.FieldDefn("@id", ogr.OFTString))
+            for identifier, geometry in (
+                ("relation/1", ogr.Geometry(ogr.wkbGeometryCollection)),
+                ("way/2", ogr.CreateGeometryFromWkt(
+                    "POLYGON ((0 0, 2 0, 2 2, 0 2, 0 0))"
+                )),
+            ):
+                feature = ogr.Feature(layer.GetLayerDefn())
+                feature.SetField("@id", identifier)
+                feature.SetGeometry(geometry)
+                layer.CreateFeature(feature)
+            dataset = None
+
+            pipeline = Pipeline(
+                config, BBox(0, 0, 4, 4), _FakeRunner(None)
+            )
+            output = pipeline._step(
+                "place_of_worship_christian", fixed, "centroid", {}
+            )
+            dataset = ogr.Open(str(output))
+            layer = dataset.GetLayer(0)
+            self.assertEqual(layer.GetFeatureCount(), 1)
+            feature = next(iter(layer))
+            self.assertEqual(feature.GetField("@id"), "way/2")
+            dataset = None
+
 
 class LabelCacheTest(unittest.TestCase):
     """Линии подписи берутся из кэша при повторной подготовке."""
@@ -1612,8 +1679,17 @@ class GeometryRepairRecipeTest(unittest.TestCase):
         """Базовый площадной слой не должен стать MultiPolygon."""
         from qgis_xtopo.core.query_recipes import recipe_for
 
-        steps = [operation for operation, _ in recipe_for("power_plant").steps]
-        self.assertEqual(steps[:4], ["save", "fix", "centroid", "save"])
+        for name in (
+            "power_plant", "monastery_christian",
+            "place_of_worship_christian",
+            "place_of_worship_christian_ruins",
+        ):
+            steps = [
+                operation for operation, _ in recipe_for(name).steps
+            ]
+            self.assertEqual(
+                steps[:4], ["save", "fix", "centroid", "save"], name
+            )
 
 
 class InvalidGeometryRetryTest(unittest.TestCase):

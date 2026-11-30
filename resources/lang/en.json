@@ -51,6 +51,7 @@
   "Каталог DEM:": "DEM directory:",
   "Имя проекта:": "Project name:",
   "Охват:": "Extent:",
+  "Охват: {}": "Extent: {}",
   "Выбрать…": "Choose…",
   "OSM экстракт": "OSM extract",
   "Адрес/файл:": "Address/file:",

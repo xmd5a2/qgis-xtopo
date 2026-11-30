@@ -210,6 +210,52 @@ def _raster_pixel(gdal, osr, dataset, lon, lat):
     return int(column), int(row)
 
 
+def _raster_geographic_bounds(gdal, osr, dataset):
+    """Рамка растра в градусах: (запад, юг, восток, север).
+
+    ``None`` — геопривязку или проекцию прочитать не удалось.
+    """
+    try:
+        transform = dataset.GetGeoTransform()
+    except Exception:  # noqa: BLE001 - растр без геометрии
+        return None
+    if not transform:
+        return None
+    corners = [
+        (0, 0),
+        (dataset.RasterXSize, 0),
+        (0, dataset.RasterYSize),
+        (dataset.RasterXSize, dataset.RasterYSize),
+    ]
+    projection = dataset.GetProjection()
+    change = None
+    if projection:
+        try:
+            raster_srs = osr.SpatialReference()
+            raster_srs.ImportFromWkt(projection)
+            if not raster_srs.IsGeographic():
+                target = osr.SpatialReference()
+                target.ImportFromEPSG(4326)
+                change = osr.CoordinateTransformation(raster_srs, target)
+        except Exception:  # noqa: BLE001 - без СК считаем как есть
+            change = None
+    points = []
+    for column, row in corners:
+        try:
+            x, y = gdal.ApplyGeoTransform(transform, column, row)
+            if change is not None:
+                x, y = change.TransformPoint(x, y)[:2]
+        except Exception:  # noqa: BLE001 - вырожденная геометрия
+            return None
+        points.append((x, y))
+    longitudes = [point[0] for point in points]
+    latitudes = [point[1] for point in points]
+    return (
+        min(longitudes), min(latitudes),
+        max(longitudes), max(latitudes),
+    )
+
+
 def _dem_missing_cells(path, required_tiles):
     """Ячейки суши, для которых в собранном DEM нет данных.
 
@@ -217,6 +263,11 @@ def _dem_missing_cells(path, required_tiles):
     навсегда, и следующий запуск не попробовал бы скачать тайл.  Проверка
     идёт по самому растру, поэтому работает для любого набора, а не
     только для SRTM.
+
+    Тайл проверяется только в той части, которая попала в растр: охват
+    может занимать угол тайла 1°×1°, и точки у противоположного угла
+    оказались бы за пределами растра.  Раньше из-за этого пограничные
+    тайлы считались пустыми, и готовый рельеф не попадал в кэш.
     """
     if not required_tiles:
         return []
@@ -232,13 +283,30 @@ def _dem_missing_cells(path, required_tiles):
         nodata = band.GetNoDataValue()
         if nodata is None:
             nodata = -32768
+        bounds = _raster_geographic_bounds(gdal, osr, dataset)
+        if bounds is None:
+            return []
+        west, south, east, north = bounds
         missing = []
+        fractions = (0.5, 0.25, 0.75, 0.1, 0.9)
         for lat, lon in sorted(required_tiles):
+            tile_west = max(float(lon), west)
+            tile_east = min(float(lon) + 1.0, east)
+            tile_south = max(float(lat), south)
+            tile_north = min(float(lat) + 1.0, north)
+            if tile_west >= tile_east or tile_south >= tile_north:
+                # Тайл только касается охвата: проверять в нём нечего.
+                continue
             found = False
-            for step in (0.5, 0.25, 0.75):
-                for shift in (0.5, 0.25, 0.75):
+            inside = 0
+            for shift in fractions:
+                if found:
+                    break
+                point_lon = tile_west + (tile_east - tile_west) * shift
+                for step in fractions:
+                    point_lat = tile_south + (tile_north - tile_south) * step
                     point = _raster_pixel(
-                        gdal, osr, dataset, lon + shift, lat + step,
+                        gdal, osr, dataset, point_lon, point_lat,
                     )
                     if point is None:
                         continue
@@ -247,14 +315,15 @@ def _dem_missing_cells(path, required_tiles):
                             or column >= dataset.RasterXSize
                             or row >= dataset.RasterYSize):
                         continue
+                    inside += 1
                     value = band.ReadAsArray(column, row, 1, 1)[0][0]
                     if value is None or value == nodata:
                         continue
                     found = True
                     break
-                if found:
-                    break
-            if not found:
+            # Если ни одна точка не попала в растр (охват уже одного
+            # пикселя), судить о тайле нельзя — не считаем его пустым.
+            if not found and inside:
                 missing.append((lat, lon))
         return missing
     finally:

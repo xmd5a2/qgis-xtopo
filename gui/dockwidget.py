@@ -4657,6 +4657,7 @@ class XtopoDockWidget(QDockWidget):
         self.progress.setValue(0)
         self._set_running(True)
         self._append_log("Старт подготовки")
+        self._append_log(i18n.trf("Охват: {}", config.bbox))
         self.worker = PipelineWorker(config, self)
         self.worker.progress.connect(self._append_log)
         self.worker.percent.connect(self._pipeline_percent)

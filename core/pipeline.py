@@ -2641,6 +2641,7 @@ class Pipeline:
         )
         use_base = (
             base_path is not None
+            and base_path.exists()
             and Path(current).resolve() != base_path.resolve()
         )
         base_geometries = None
@@ -3607,7 +3608,10 @@ def _geometry_by_id(path):
     from osgeo import ogr
 
     result = {}
-    dataset = ogr.Open(str(path))
+    try:
+        dataset = ogr.Open(str(path))
+    except Exception:  # noqa: BLE001 - gdal.UseExceptions() бросает сюда
+        return result
     if dataset is None:
         return result
     try:

@@ -314,16 +314,18 @@ RECIPES = {
         save(),
     ]),
     "monastery_christian": Recipe([
-        fix(), centroid(), save("_centroids"), buffer(0.0025),
+        # Базовый слой нужен до fix(): fixgeometries обнуляет коллекции
+        # relation, и центроид восстанавливается по исходной геометрии.
+        save(), fix(), centroid(), save("_centroids"), buffer(0.0025),
         save("_centroids_buffered"),
     ]),
     "place_of_worship_christian": Recipe([
-        fix(), centroid(), save("_centroids"),
+        save(), fix(), centroid(), save("_centroids"),
         difference("monastery_christian_centroids_buffered"),
         singleparts(), save("_centroids_diff_parts"),
     ]),
     "place_of_worship_christian_ruins": Recipe([
-        fix(), centroid(), save("_centroids"),
+        save(), fix(), centroid(), save("_centroids"),
         difference("monastery_christian_centroids_buffered"),
         singleparts(), save("_centroids_diff_parts"),
     ]),

@@ -779,6 +779,50 @@ class TerrainTest(unittest.TestCase):
             )
 
 
+class DemMissingCellsTest(unittest.TestCase):
+    """Проверка неполного DEM не считает пустыми пограничные тайлы."""
+
+    def test_tile_outside_raster_is_not_missing(self):
+        import array
+
+        from osgeo import gdal, osr
+
+        from qgis_xtopo.core.terrain import _dem_missing_cells
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "dem.tif"
+            width = height = 40
+            dataset = gdal.GetDriverByName("GTiff").Create(
+                str(path), width, height, 1, gdal.GDT_Int16
+            )
+            # Охват 9.5–10.5° по долготе: тайл 9 попадает в растр
+            # краем, тайл 10 — целиком, тайл 11 лежит вне растра.
+            dataset.SetGeoTransform((9.5, 0.025, 0, 60.5, 0, -0.025))
+            srs = osr.SpatialReference()
+            srs.ImportFromEPSG(4326)
+            dataset.SetProjection(srs.ExportToWkt())
+            values = [[100] * width for _ in range(height)]
+            for row in values:
+                for column in range(20, width):
+                    row[column] = -32768
+            band = dataset.GetRasterBand(1)
+            band.WriteRaster(
+                0, 0, width, height,
+                array.array(
+                    "h", [v for row in values for v in row]
+                ).tobytes(),
+            )
+            band.SetNoDataValue(-32768)
+            dataset = None
+
+            missing = _dem_missing_cells(
+                str(path), {(59, 9), (59, 10), (59, 11)}
+            )
+            # Тайл 9 покрыт данными в своей части охвата, тайл 10 пуст,
+            # тайл 11 растр вообще не задевает.
+            self.assertEqual(missing, [(59, 10)])
+
+
 class GlacierIsolinesWaterTest(unittest.TestCase):
     """Изолинии ледников прерываются на воде, как и обычные.
 

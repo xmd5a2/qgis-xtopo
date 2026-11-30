@@ -1373,7 +1373,8 @@ class PipelineIntegrationTest(unittest.TestCase):
         try:
             dock.bbox.setText("1,2,3,4")
             with mock.patch.object(
-                dock, "_build_config", return_value=object()
+                dock, "_build_config",
+                return_value=mock.Mock(bbox="1,2,3,4"),
             ), mock.patch.object(
                 dock.project_panel, "clear_atlas"
             ) as clear, mock.patch(
@@ -1382,6 +1383,7 @@ class PipelineIntegrationTest(unittest.TestCase):
                 dock._prepare()
             clear.assert_called_once_with(notify=False)
             worker_class.return_value.start.assert_called_once()
+            self.assertIn("Охват: 1,2,3,4", dock.log.toPlainText())
         finally:
             dock.worker = None
             dock._project_timer.stop()
