@@ -594,7 +594,9 @@
   Значки взяты из Topo-стиля OsmAnd (`osmandapp/OsmAnd-resources`, те же
   авторы, GPLv3), приведены к чёрному силуэту 580×580 с одинаковой видимой
   частью (500/580): от этого зависит `_svg_content_scale` и радиус
-  вытеснения.
+  вытеснения. Исключение — `camp pitch`: простой треугольник без верхних
+  шестов, уменьшенный в 1.2 раза (`camp_pitch_m.svg` пересобран
+  `tools/build_icon_masks.py --rebase camp_pitch`).
 - **`tourism=cabin` — в слое `wilderness hut`.** Отдельного слоя и файла у
   домика нет: запрос `wilderness_hut.txt` включает `tourism=cabin`, поэтому
   значок, диапазоны и подпись у него те же, что у укрытия (1:130000,
@@ -616,10 +618,13 @@
   `caravan site` — 50000/30000; `camp pitch` — 50000/50000; `museum`,
   `zoo`, `aquarium`, `theme park` — 30000/30000; `artwork` — 15000/15000.
   Подписи включаются не позже значка.
-- **Подпись `guidepost` мельче остальных POI — 5.5 pt вместо 7.** Имена
-  указателей длинные и часто многострочные, на крупных масштабах они
-  занимали слишком много места и спорили с подписями дорог. Проверка —
-  `GuidepostLabelSizeTest`.
+- **Подписи туризма и памятников — 6 pt и цвет `#2e2e2e`, как у
+  `picnic site`.** Так подписаны `guidepost`, `information`, `viewpoint`,
+  `museum`, `hotel`, `hostel`, `guest house`, `motel`, `apartment`,
+  `caravan site`, `camp pitch`, `memorial`, `monument` и `artwork`
+  (Ubuntu Roman). У `wilderness hut` шрифт как у `alpine hut` — Noto Sans
+  Regular 7 pt. `camp site` уже был 6 pt, его цвет не менялся. Проверка —
+  `TourismLabelTextStyleTest`.
 - **Приоритет в дереве.** `bus station` стоит сразу под `places main`
   (ниже населённых пунктов от hamlet и крупнее), но выше остальных POI;
   `viewpoint` и `information` уступают всем туристическим значкам.

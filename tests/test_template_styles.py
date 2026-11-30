@@ -983,8 +983,20 @@ class MudLayerTest(unittest.TestCase):
         self.assertTrue(color.get("value").startswith("158,229,219,"))
 
 
-class GuidepostLabelSizeTest(unittest.TestCase):
-    """Подпись указателя мельче остальных точечных POI: имена длинные."""
+class TourismLabelTextStyleTest(unittest.TestCase):
+    """Подписи туризма и памятников повторяют текст picnic site."""
+
+    PICNIC_STYLE_LAYERS = (
+        "guidepost", "information", "viewpoint", "museum", "hotel",
+        "hostel", "guest house", "motel", "apartment", "caravan site",
+        "camp pitch", "memorial", "monument", "artwork",
+    )
+    STYLE_ATTRIBUTES = (
+        "fontSize", "textColor", "fontFamily", "fontWeight", "namedStyle",
+    )
+    BUFFER_ATTRIBUTES = (
+        "bufferDraw", "bufferSize", "bufferColor", "bufferOpacity",
+    )
 
     @classmethod
     def setUpClass(cls):
@@ -998,15 +1010,28 @@ class GuidepostLabelSizeTest(unittest.TestCase):
             "labeling/rules/rule/settings/text-style"
         )
 
-    def test_label_is_smaller_than_other_poi_labels(self):
-        guidepost = self._text_style("guidepost")
-        information = self._text_style("information")
-        self.assertEqual(guidepost.get("fontSize"), "5.5")
-        self.assertEqual(guidepost.get("fontSizeUnit"), "Point")
-        self.assertLess(
-            float(guidepost.get("fontSize")),
-            float(information.get("fontSize")),
-        )
+    def _assert_same_style(self, name, reference):
+        style = self._text_style(name)
+        expected = self._text_style(reference)
+        for attribute in self.STYLE_ATTRIBUTES:
+            self.assertEqual(
+                style.get(attribute), expected.get(attribute),
+                f"{name}: {attribute}",
+            )
+        buffer = style.find("text-buffer")
+        expected_buffer = expected.find("text-buffer")
+        for attribute in self.BUFFER_ATTRIBUTES:
+            self.assertEqual(
+                buffer.get(attribute), expected_buffer.get(attribute),
+                f"{name}: {attribute}",
+            )
+
+    def test_text_matches_picnic_site(self):
+        for name in self.PICNIC_STYLE_LAYERS:
+            self._assert_same_style(name, "picnic site point")
+
+    def test_wilderness_hut_matches_alpine_hut(self):
+        self._assert_same_style("wilderness hut", "alpine hut")
 
 
 class ShingleLabelTest(unittest.TestCase):
