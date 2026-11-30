@@ -528,6 +528,11 @@ class CliffRecipeTest(unittest.TestCase):
         operations = [operation for operation, _ in recipe_for("cliff").steps]
         self.assertIn("polygonstolines", operations)
 
+    def test_cliff_recipe_keeps_ring_direction(self):
+        """fix() перед polygonstolines развернул бы кольцо и штрихи."""
+        operations = [operation for operation, _ in recipe_for("cliff").steps]
+        self.assertNotIn("fix", operations)
+
     def test_cliff_layers_read_lines_and_points_separately(self):
         source = template_path()
         with zipfile.ZipFile(source) as archive:

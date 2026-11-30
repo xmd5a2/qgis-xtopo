@@ -1710,6 +1710,60 @@ class PolygonToLinesFallbackTest(unittest.TestCase):
             self.assertEqual(geometry.GetGeometryName(), "MULTILINESTRING")
             self.assertFalse(geometry.IsEmpty())
 
+    def test_mixed_layer_preserves_ring_direction(self):
+        """Контур полигона сохраняет направление кольца.
+
+        Сторона штриховки обрыва задана направлением way: разворот
+        кольца на этом шаге отправил бы штрихи внутрь.
+        """
+        path = self.config.temp_dir / "mixed_ring.geojson"
+        ring = [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]
+        path.write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {"id": 1},
+                        "geometry": {"type": "Polygon", "coordinates": [ring]},
+                    },
+                    {
+                        "type": "Feature",
+                        "properties": {"id": 2},
+                        "geometry": {
+                            "type": "LineString",
+                            "coordinates": [[2, 0], [3, 1]],
+                        },
+                    },
+                ],
+            }),
+            encoding="utf-8",
+        )
+        pipeline = Pipeline(
+            self.config, BBox(1, 2, 3, 4), _FakeRunner(lambda p: {})
+        )
+        result = pipeline._step(
+            "cliff", str(path), "polygonstolines", {}
+        )
+        dataset = ogr.Open(result)
+        self.assertIsNotNone(dataset)
+        found = False
+        for feature in dataset.GetLayer(0):
+            if feature.GetField("id") != 1:
+                continue
+            found = True
+            line = feature.GetGeometryRef().GetGeometryRef(0)
+            points = [line.GetPoint(i)[:2]
+                      for i in range(line.GetPointCount())]
+            area = sum(
+                points[i - 1][0] * points[i][1]
+                - points[i][0] * points[i - 1][1]
+                for i in range(len(points))
+            ) / 2
+            self.assertGreater(area, 0, "кольцо развернулось")
+        self.assertTrue(found)
+        dataset = None
+
     def test_polygon_layer_is_converted(self):
         path = self._layer(
             "Polygon", [[[1, 2], [1, 2.1], [1.1, 2.1], [1, 2]]],
