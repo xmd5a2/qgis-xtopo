@@ -445,6 +445,52 @@ class PanelVisibilityTest(unittest.TestCase):
             dock.deleteLater()
             window.deleteLater()
 
+    def test_extent_workspace_blocked_during_preparation(self):
+        """Во время подготовки область выбора охвата заблокирована."""
+        from qgis.PyQt.QtWidgets import (
+            QMainWindow, QStackedWidget, QWidget,
+        )
+
+        from qgis_xtopo.gui.dockwidget import XtopoDockWidget
+
+        window = QMainWindow()
+        stack = QStackedWidget(window)
+        window.setCentralWidget(stack)
+        stack.addWidget(QWidget(stack))
+
+        class Iface:
+            def mainWindow(self):
+                return window
+
+        dock = XtopoDockWidget(Iface(), window)
+        window.addDockWidget(2, dock)
+        dock.show()
+        window.show()
+        self.app.processEvents()
+        try:
+            dock.set_external_mode(True)
+            self.assertTrue(dock.enter_extent_mode())
+            workspace = dock._extent_workspace
+            self.assertTrue(workspace.isEnabled())
+
+            # Идёт подготовка: охват менять нельзя.
+            dock._set_running(True)
+            self.app.processEvents()
+            self.assertFalse(workspace.isEnabled())
+            self.assertFalse(workspace.draw_button.isEnabled())
+            self.assertFalse(workspace.reset_button.isEnabled())
+            self.assertFalse(workspace.search_input.isEnabled())
+
+            # Подготовка закончилась: панель снова доступна.
+            dock._set_running(False)
+            self.app.processEvents()
+            self.assertTrue(workspace.isEnabled())
+            self.assertTrue(workspace.draw_button.isEnabled())
+        finally:
+            dock.remove_extent_workspace()
+            dock.deleteLater()
+            window.deleteLater()
+
     def test_prepare_uses_extent_workspace(self):
         from unittest import mock
 

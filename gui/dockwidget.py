@@ -4100,6 +4100,8 @@ class XtopoDockWidget(QDockWidget):
         translate_tree(workspace)
         workspace.extentApplied.connect(self._extent_applied)
         workspace.extentChanged.connect(self._extent_changed)
+        # Пока идёт подготовка, область выбора охвата заблокирована.
+        workspace.setEnabled(not self._running)
         stack.addWidget(workspace)
         self._extent_stack_widget = stack
         self._extent_workspace = workspace
@@ -4625,7 +4627,22 @@ class XtopoDockWidget(QDockWidget):
         self.cancel_button.setEnabled(running)
         self.tabs.setEnabled(not running)
         self.progress.setVisible(running)
+        self._set_extent_workspace_enabled(not running)
         self._update_action_buttons()
+
+    def _set_extent_workspace_enabled(self, enabled):
+        """Разрешает или блокирует работу с областью выбора охвата.
+
+        Во время подготовки охват менять нельзя: блокируется вся
+        область вместе с картой и её кнопками.
+        """
+        workspace = self._extent_workspace
+        if workspace is None:
+            return
+        try:
+            workspace.setEnabled(bool(enabled))
+        except RuntimeError:
+            pass
 
     def _set_status(self, message):
         message = i18n.tr(message)
