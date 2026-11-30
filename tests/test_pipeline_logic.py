@@ -1224,6 +1224,61 @@ class CentroidStepTest(unittest.TestCase):
                 )
             dataset = None
 
+    def test_empty_collection_uses_geometry_saved_before_fix(self):
+        """fixgeometries обнуляет коллекции relation, но центр не теряется."""
+        from osgeo import ogr
+
+        from qgis_xtopo.core.pipeline import Pipeline, save_vector
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(qgis_projects_dir=directory, project_name="logic")
+            config.ensure_directories()
+            source = config.temp_dir / "power_plant.geojson"
+            source.write_text(
+                json.dumps({
+                    "type": "FeatureCollection",
+                    "features": [{
+                        "type": "Feature",
+                        "properties": {"@id": "relation/1"},
+                        "geometry": {
+                            "type": "GeometryCollection",
+                            "geometries": [
+                                {"type": "Point", "coordinates": [0, 0]},
+                                {"type": "Point", "coordinates": [2, 2]},
+                            ],
+                        },
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            save_vector(
+                source, config.vector_dir / "power_plant.sqlite",
+                "power_plant",
+            )
+            fixed = config.temp_dir / "fixed.gpkg"
+            dataset = ogr.GetDriverByName("GPKG").CreateDataSource(
+                str(fixed)
+            )
+            layer = dataset.CreateLayer("power_plant", None, ogr.wkbUnknown)
+            layer.CreateField(ogr.FieldDefn("@id", ogr.OFTString))
+            feature = ogr.Feature(layer.GetLayerDefn())
+            feature.SetField("@id", "relation/1")
+            feature.SetGeometry(ogr.Geometry(ogr.wkbGeometryCollection))
+            layer.CreateFeature(feature)
+            dataset = None
+
+            pipeline = Pipeline(config, BBox(0, 0, 4, 4), _FakeRunner(None))
+            output = pipeline._step("power_plant", fixed, "centroid", {})
+            dataset = ogr.Open(str(output))
+            layer = dataset.GetLayer(0)
+            self.assertEqual(layer.GetFeatureCount(), 1)
+            feature = next(iter(layer))
+            geometry = feature.GetGeometryRef()
+            self.assertEqual(geometry.GetGeometryName(), "POINT")
+            self.assertAlmostEqual(geometry.GetX(), 1.0)
+            self.assertAlmostEqual(geometry.GetY(), 1.0)
+            dataset = None
+
 
 class LabelCacheTest(unittest.TestCase):
     """Линии подписи берутся из кэша при повторной подготовке."""

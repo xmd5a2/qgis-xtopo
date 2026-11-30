@@ -138,7 +138,10 @@
   `fixgeometries` превращает коллекцию точек в `MULTILINESTRING EMPTY`,
   и `native:centroids` оставлял такую геометрию в точечном слое, а
   GeoPackage предупреждал о несовпадении типа. Свой шаг пропускает
-  пустые геометрии и всегда пишет точки.
+  пустые геометрии и всегда пишет точки. Если `fix()` обнулил
+  `GEOMETRYCOLLECTION` relation, шаг берёт исходную геометрию из
+  базового слоя по `@id` и считает центроид по ней; иначе терялись
+  значки `attraction`, `power_plant` и `mineshaft_abandoned`.
 - **Смешанный слой `fix()` пишет в GeoJSON.** У `barrier` это было
   явно (`fix(extension="geojson")`), теперь `Pipeline._step` проверяет
   семейства геометрий (`_layer_has_mixed_geometry`) и сам выбирает

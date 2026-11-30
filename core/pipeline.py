@@ -2635,6 +2635,16 @@ class Pipeline:
         layer = source.GetLayer(0)
         definition = layer.GetLayerDefn()
         spatial_ref = layer.GetSpatialRef()
+        vector_dir = getattr(self.config, "vector_dir", None)
+        base_path = (
+            Path(vector_dir) / f"{name}.sqlite" if vector_dir else None
+        )
+        use_base = (
+            base_path is not None
+            and Path(current).resolve() != base_path.resolve()
+        )
+        base_geometries = None
+        id_index = definition.GetFieldIndex("@id")
         path = self._temp_path(name, "centroids")
         path.unlink(missing_ok=True)
         writer = _GpkgWriter(
@@ -2650,9 +2660,18 @@ class Pipeline:
                 ):
                     raise InterruptedError("Preparation cancelled")
                 geometry = feature.GetGeometryRef()
-                if geometry is None or geometry.IsEmpty():
-                    continue
                 point = _centroid_geometry(geometry)
+                if point is None and use_base and id_index >= 0:
+                    # fixgeometries обнуляет коллекции relation, хотя
+                    # их центроид определён.  Берём исходную геометрию
+                    # из базового слоя, сохранённого до fix().
+                    key = feature.GetField(id_index)
+                    if key:
+                        if base_geometries is None:
+                            base_geometries = _geometry_by_id(base_path)
+                        point = _centroid_geometry(
+                            base_geometries.get(str(key))
+                        )
                 if point is None:
                     continue
                 writer.add(feature, point)
@@ -3572,6 +3591,8 @@ def _is_polygonal(geometry):
 
 def _centroid_geometry(geometry):
     """Точка-центроид геометрии; None, если центроид пустой."""
+    if geometry is None or geometry.IsEmpty():
+        return None
     try:
         point = geometry.Centroid()
     except Exception:
@@ -3579,6 +3600,31 @@ def _centroid_geometry(geometry):
     if point is None or point.IsEmpty():
         return None
     return point
+
+
+def _geometry_by_id(path):
+    """Геометрии слоя по ``@id`` для восстановления после fix()."""
+    from osgeo import ogr
+
+    result = {}
+    dataset = ogr.Open(str(path))
+    if dataset is None:
+        return result
+    try:
+        layer = dataset.GetLayer(0)
+        if layer is None:
+            return result
+        index = layer.GetLayerDefn().GetFieldIndex("@id")
+        if index < 0:
+            return result
+        for feature in layer:
+            key = feature.GetField(index)
+            geometry = feature.GetGeometryRef()
+            if key and geometry is not None and not geometry.IsEmpty():
+                result[str(key)] = geometry.Clone()
+    finally:
+        dataset = None
+    return result
 
 
 def _difference_lines(geometry, overlay_geometries):
