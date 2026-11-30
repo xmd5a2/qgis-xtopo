@@ -7,11 +7,11 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from . import (
-    area_field, bridge_icons, cemetery_icons, coastline, dem_sources,
-    disk_space, field_subset, gdal_log, highway_integrity, i18n, icon_angles,
-    label_cache, oneway, osm_convert, osmium_tool, peak_filter, poi_icons,
-    poi_names, polygon_overlaps, project, render_fields, riverbank_names,
-    road_packing, sources,
+    admin_relations, area_field, bridge_icons, cemetery_icons, coastline,
+    dem_sources, disk_space, field_subset, gdal_log, highway_integrity,
+    i18n, icon_angles, label_cache, oneway, osm_convert, osmium_tool,
+    peak_filter, poi_icons, poi_names, polygon_overlaps, project,
+    render_fields, riverbank_names, road_packing, sources,
     spatialite, station_icons, stream_drying, terrain, underwater,
 )
 from .bbox import parse_bbox
@@ -928,6 +928,10 @@ class Pipeline:
         self.counter = 0
         self._admin_land_loaded = False
         self._admin_land_cache = None
+        # Территории стран из полных отношений OSM: по ним определяется
+        # сторона общей границы.
+        self._admin_areas = {}
+        self._admin_area_failures = set()
         self.timings = timings or Timings()
         # Выходы слоёв, у которых не оказалось исходных объектов.  Общий
         # набор для последовательной и параллельной обработки: если
@@ -1129,6 +1133,71 @@ class Pipeline:
         layer.ResetReading()
         return polygons
 
+    def _relation_area(self, relation_id):
+        """Территория страны из полного отношения OSM.
+
+        Отношение скачивается целиком: в локальном вырезе лежит только
+        часть границы, и по ней сторону не определить.  Результат
+        кэшируется, скачанный файл — в каталоге кэша.
+        """
+        if relation_id in self._admin_areas:
+            return self._admin_areas[relation_id]
+        if relation_id in self._admin_area_failures:
+            return None
+        try:
+            area = admin_relations.country_area(
+                relation_id, self.config.relations_dir, cancel=self.cancel,
+            )
+        except InterruptedError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - подписи не критичны
+            self.warnings.append(
+                f"admin_level: отношение {relation_id} не прочитано: {exc}"
+            )
+            self._admin_area_failures.add(relation_id)
+            return None
+        if area is None:
+            self.warnings.append(
+                f"admin_level: кольцо отношения {relation_id} не замкнулось"
+            )
+            self._admin_area_failures.add(relation_id)
+            return None
+        self._admin_areas[relation_id] = area
+        self.progress(
+            f"admin_level: отношение {relation_id} прочитано, "
+            f"территория страны"
+        )
+        return area
+
+    def _relation_sides(self, geometry, relations):
+        """Стороны общей границы по территориям стран.
+
+        У линий общей границы нет тегов ``left:``/``right:`` — их
+        импортировали из национальных наборов.  Территория страны
+        известна из полного отношения: кольцо границы даёт полигон, и
+        проба точек по обе стороны линии говорит, где страна.  Стране,
+        чьё отношение не прочиталось, достаётся противоположная сторона.
+        """
+        if len(relations) < 2:
+            return {}
+        sides = {}
+        for relation_id, _tags in relations:
+            if relation_id is None or relation_id in sides:
+                continue
+            area = self._relation_area(relation_id)
+            if area is None:
+                continue
+            side = admin_relations.border_side(area, geometry)
+            if side:
+                sides[relation_id] = side
+        if not sides:
+            return {}
+        known = next(iter(sides.values()))
+        for relation_id, _tags in relations:
+            if relation_id is not None and relation_id not in sides:
+                sides[relation_id] = -known
+        return sides
+
     def _admin_border_members(self, source, names):
         """Дописывает в линии границы членов отношений без admin_level.
 
@@ -1327,11 +1396,21 @@ class Pipeline:
                 relations = _admin_feature_relations(feature, entry)
                 if not relations:
                     continue
+                sides = None
+                # У морской границы сторону задаёт берег, а не территория
+                # страны: полное отношение тут не поможет.
+                maritime = _feature_is_maritime(feature)
                 for relation_id, tags in relations:
                     values = _admin_name_values(tags)
                     if not values:
                         continue
                     side = _admin_border_side(feature, tags)
+                    if not side and not maritime:
+                        # Сторона из тегов неизвестна: у общей границы её
+                        # даёт территория страны.
+                        if sides is None:
+                            sides = self._relation_sides(geometry, relations)
+                        side = sides.get(relation_id, 0)
                     inside_side = 0
                     if (
                         not side

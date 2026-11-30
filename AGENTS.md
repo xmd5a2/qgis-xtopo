@@ -127,7 +127,9 @@ QT_QPA_PLATFORM=offscreen python3 tools/check_pbf_coverage.py       # сверк
   — `docs/agents/styles.md`. Имя речного полигона не дублирует подпись
   линии (`core/riverbank_names.py`) — `docs/agents/labels.md`.
 - **Админ-границы**: дописанные участки не дублируют существующие, подписи
-  идут вдоль кривых и внутри территории. `docs/agents/admin-boundaries.md`,
+  идут вдоль кривых и внутри территории. Сторона общей границы без
+  `left:/right:` берётся из территории страны (полное отношение через API
+  OSM), а не из порядка членов отношения. `docs/agents/admin-boundaries.md`,
   `docs/agents/labels.md`.
 - **Два списка подложек не связаны**: `core/basemap.py: SOURCES` — подложка
   готового проекта, `gui/extentdialog.py: BASEMAPS` — окно выбора охвата.

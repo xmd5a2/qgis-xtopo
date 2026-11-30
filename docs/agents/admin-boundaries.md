@@ -4,8 +4,45 @@
 берутся дубли и какие инварианты удерживает fallback. Чтение отношений,
 стороны границы и подписи описаны в `drivers.md` и `labels.md`; код —
 `core/pipeline.py` (`_admin_relation_names`, `_admin_border_members`,
-`_admin_name_fallback`), тесты — `AdminMemberBorderTest` и
-`AdminNameFallbackTest` (`tests/test_pipeline_logic.py`).
+`_admin_name_fallback`), `core/admin_relations.py` (территория страны),
+тесты — `AdminMemberBorderTest`, `AdminNameFallbackTest` и
+`AdminRelationSideTest` (`tests/test_pipeline_logic.py`).
+
+## Сторона общей границы без тегов `left:`/`right:`
+
+У линии общей границы двух стран сторона задаётся тегами
+`left:country`/`right:country`.  Их нет у линий, импортированных из
+национальных наборов (`source=cuzk:km`, Kreisgrenzen): там граница — это
+просто линия без указания, где какая страна.  Без стороны полосы не
+строятся, слой названий пустеет и вырезается из проекта — подписей стран на
+такой границе нет.
+
+Сторону даёт **территория страны**, а не порядок членов отношения: порядок
+обхода в OSM произвольный и направления к территории не указывает.
+
+1. Отношение скачивается целиком через API OSM:
+   `https://api.openstreetmap.org/api/0.6/relation/<id>/full` (Overpass не
+   используется).  Файл кэшируется в `config.relations_dir`
+   (`qgisxtopo-cache/relations`), поэтому повторная подготовка того же
+   охвата его не качает заново.  Загрузка идёт через общий сетевой слой
+   плагина (`core/net.py`, прокси из `core/proxy.py`).
+2. Из членов с `role=outer` склеивается кольцо: отрезки соединяются по
+   общим концам, направление way при необходимости разворачивается.  Если
+   кольцо не замкнулось (морские участки лежат в подотношениях), территория
+   не строится и линия пропускается, как раньше.
+3. Из кольца строится полигон страны, и для каждого сегмента линии
+   границы проверяются точки по обе стороны: та, что внутри полигона, —
+   сторона страны.  Решение принимается по большинству проб: линия в
+   слое и граница в отношении могут немного расходиться.
+4. Стране, чьё отношение прочитать не удалось, достаётся противоположная
+   сторона: общая граница разделяет две страны.
+
+Морская граница (`maritime=yes`) территорией страны не определяется: её
+сторона задаётся ближайшим берегом, как и раньше.
+
+Код: `core/admin_relations.py` (`download_relation`, `parse_relation`,
+`ring_from_members`, `country_area`, `border_side`) и
+`core/pipeline.py` (`Pipeline._relation_area`, `Pipeline._relation_sides`).
 
 ## Слои и порядок сборки
 
@@ -137,7 +174,8 @@ union в рецепте не понадобился. `*_relation` — отдел
 
 `AdminNameFallbackTest` проверяет сборку названий из линий. Порядок слоёв
 и подписи — `AdminBoundaryOrderTest` и `OpenBorderAdminLabelTest`
-(`tests/test_template_styles.py`).
+(`tests/test_template_styles.py`).  Сторона общей границы по территории
+страны — `AdminRelationSideTest` (`tests/test_pipeline_logic.py`).
 
 Объекты и уникальные `@id`:
 

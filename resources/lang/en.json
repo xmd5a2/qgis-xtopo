@@ -814,5 +814,6 @@
   "Маска воды: слои воды не найдены, отрицательные глубины остаются": "Water mask: water layers not found, negative depths remain",
   "Маска воды: {} — {} пикселей": "Water mask: {} — {} pixels",
   "Маска воды: заменено пикселей — {}": "Water mask: pixels replaced — {}",
-  "Использован кэш маскированного рельефа: повторная обработка не требуется": "Using cached masked terrain: no reprocessing required"
+  "Использован кэш маскированного рельефа: повторная обработка не требуется": "Using cached masked terrain: no reprocessing required",
+  "admin_level: отношение {} прочитано, территория страны": "admin_level: relation {} read, country territory"
 }

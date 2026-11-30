@@ -8131,5 +8131,219 @@ class PromoteGeometryTest(unittest.TestCase):
         self.assertEqual(result.GetGeometryName(), "LINESTRING")
 
 
+class AdminRelationSideTest(unittest.TestCase):
+    """Сторона общей границы определяется по территории страны.
+
+    У линий общей границы нет тегов ``left:``/``right:`` — их
+    импортировали из национальных наборов.  Территория страны берётся
+    из полного отношения: кольцо границы даёт полигон, а проба точек по
+    обе стороны линии говорит, где страна.
+    """
+
+    RELATION_XML = """<?xml version='1.0' encoding='UTF-8'?>
+<osm version='0.6' generator='test'>
+ <relation id='10'>
+  <member type='way' ref='1' role='outer'/>
+  <member type='way' ref='2' role='outer'/>
+  <member type='way' ref='3' role='outer'/>
+  <member type='way' ref='4' role='outer'/>
+  <tag k='name' v='Страна'/>
+  <tag k='admin_level' v='2'/>
+ </relation>
+ <node id='1' lon='0.0' lat='0.0'/>
+ <node id='2' lon='0.0' lat='1.0'/>
+ <node id='3' lon='1.0' lat='1.0'/>
+ <node id='4' lon='1.0' lat='0.0'/>
+ <way id='1'><nd ref='1'/><nd ref='2'/></way>
+ <way id='2'><nd ref='3'/><nd ref='2'/></way>
+ <way id='3'><nd ref='4'/><nd ref='3'/></way>
+ <way id='4'><nd ref='1'/><nd ref='4'/></way>
+</osm>
+"""
+
+    def _relation_file(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "relation_10.osm"
+        path.write_text(self.RELATION_XML, encoding="utf-8")
+        return path
+
+    @staticmethod
+    def _area(x_min, y_min, x_max, y_max):
+        from qgis.core import QgsGeometry, QgsPointXY
+
+        from qgis_xtopo.core.admin_relations import CountryArea
+
+        points = [
+            QgsPointXY(x_min, y_min),
+            QgsPointXY(x_min, y_max),
+            QgsPointXY(x_max, y_max),
+            QgsPointXY(x_max, y_min),
+            QgsPointXY(x_min, y_min),
+        ]
+        return CountryArea(QgsGeometry.fromPolygonXY([points]))
+
+    @staticmethod
+    def _line(coords):
+        line = ogr.Geometry(ogr.wkbLineString)
+        for x, y in coords:
+            line.AddPoint_2D(x, y)
+        return line
+
+    def test_ring_is_glued_from_way_members(self):
+        """Кольцо склеивается по общим концам, направление way не важно."""
+        from qgis_xtopo.core import admin_relations
+
+        nodes, ways, members = admin_relations.parse_relation(
+            self._relation_file(), 10
+        )
+        ring = admin_relations.ring_from_members(members, ways)
+        self.assertEqual(ring[0], ring[-1])
+        self.assertEqual(len(ring), 5)
+        self.assertEqual(len(nodes), 4)
+        self.assertEqual(len(ways), 4)
+
+    def test_country_area_covers_the_relation_ring(self):
+        from qgis.core import QgsGeometry, QgsPointXY
+
+        from qgis_xtopo.core import admin_relations
+
+        nodes, ways, members = admin_relations.parse_relation(
+            self._relation_file(), 10
+        )
+        ring = admin_relations.ring_from_members(members, ways)
+        self.assertTrue(ring)
+        points = [QgsPointXY(*nodes[node_id]) for node_id in ring[:-1]]
+        area = admin_relations.CountryArea(
+            QgsGeometry.fromPolygonXY([points])
+        )
+        self.assertTrue(area.contains(0.5, 0.9))
+        self.assertFalse(area.contains(0.5, -0.1))
+
+    def test_side_follows_the_country_territory(self):
+        """Страна сверху от линии — она слева, когда линия идёт на восток."""
+        from qgis_xtopo.core import admin_relations
+
+        area = self._area(0.0, 0.5, 1.0, 1.0)
+        eastward = self._line([(0.0, 0.5), (1.0, 0.5)])
+        westward = self._line([(1.0, 0.5), (0.0, 0.5)])
+        self.assertEqual(admin_relations.border_side(area, eastward), 1)
+        self.assertEqual(admin_relations.border_side(area, westward), -1)
+
+    def test_line_inside_the_country_has_no_side(self):
+        """Линия внутри территории не даёт стороны."""
+        from qgis_xtopo.core import admin_relations
+
+        area = self._area(-1.0, -1.0, 1.0, 1.0)
+        line = self._line([(0.0, 0.0), (0.0, 1.0)])
+        self.assertEqual(admin_relations.border_side(area, line), 0)
+
+    def _write_lines(self, features):
+        source = self.config.temp_dir / "lines.geojson"
+        source.write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": features,
+            }),
+            encoding="utf-8",
+        )
+        save_vector(
+            source,
+            self.config.vector_dir / "admin_level_2_dissolved.sqlite",
+            "admin_level_2_dissolved",
+        )
+
+    def _pipeline(self, areas):
+        """Подготовка с подменёнными территориями стран."""
+        from unittest import mock
+
+        pipeline = Pipeline(
+            self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
+        )
+        patcher = mock.patch.object(
+            Pipeline, "_relation_area",
+            side_effect=lambda relation_id: areas.get(relation_id),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return pipeline
+
+    def _names(self):
+        return {
+            "2": {
+                "way_relations": {
+                    1: [
+                        (10, {"name": "Страна А"}),
+                        (20, {"name": "Страна Б"}),
+                    ],
+                },
+                "relations": {},
+                "fields": {"name"},
+            },
+        }
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.config = Config(
+            qgis_projects_dir=self.directory.name, project_name="logic"
+        )
+        self.config.ensure_directories()
+        self.target = (
+            self.config.vector_dir / "admin_level_2_relation.sqlite"
+        )
+
+    def test_shared_border_gets_a_label_band_for_each_country(self):
+        """Общая граница даёт две полосы: по одной у каждой страны."""
+        self._write_lines([{
+            "type": "Feature",
+            "properties": {"@id": "way/1"},
+            "geometry": {
+                "type": "LineString",
+                "coordinates": [[0, 0], [0, 1]],
+            },
+        }])
+        # Страна А — западнее линии, значит она слева от неё.
+        pipeline = self._pipeline({10: self._area(-1.0, 0.0, 0.0, 1.0)})
+        created = pipeline._name_polygons_from_lines(
+            self.config.vector_dir / "admin_level_2_dissolved.sqlite",
+            self.target, "admin_level_2_relation",
+            names=self._names(), level="2",
+        )
+        self.assertEqual(created, 2)
+        dataset = ogr.Open(str(self.target))
+        features = {
+            feature.GetField("name"): feature
+            for feature in dataset.GetLayer(0)
+        }
+        self.assertEqual(set(features), {"Страна А", "Страна Б"})
+        first = features["Страна А"].GetGeometryRef().GetEnvelope()
+        second = features["Страна Б"].GetGeometryRef().GetEnvelope()
+        # Полосы прилегают к границе с разных сторон.
+        self.assertAlmostEqual(first[1], 0.0, places=6)
+        self.assertAlmostEqual(second[0], 0.0, places=6)
+        self.assertLess(first[0], 0.0)
+        self.assertGreater(second[1], 0.0)
+
+    def test_shared_border_without_territory_is_skipped(self):
+        """Без территории страны сторона неизвестна — линия пропускается."""
+        self._write_lines([{
+            "type": "Feature",
+            "properties": {"@id": "way/1"},
+            "geometry": {
+                "type": "LineString",
+                "coordinates": [[0, 0], [0, 1]],
+            },
+        }])
+        pipeline = self._pipeline({})
+        created = pipeline._name_polygons_from_lines(
+            self.config.vector_dir / "admin_level_2_dissolved.sqlite",
+            self.target, "admin_level_2_relation",
+            names=self._names(), level="2",
+        )
+        self.assertEqual(created, 0)
+        self.assertFalse(self.target.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

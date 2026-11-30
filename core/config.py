@@ -305,6 +305,16 @@ class Config:
     def label_cache_dir(self):
         return self.projects_dir / "qgisxtopo-cache" / "labels"
 
+    @property
+    def relations_dir(self):
+        """Кэш полных отношений admin_level из API OSM.
+
+        Отношение страны весит десятки мегабайт, а нужно оно только для
+        определения стороны общей границы, поэтому файл хранится между
+        подготовками.
+        """
+        return self.projects_dir / "qgisxtopo-cache" / "relations"
+
     def resolved_terrain_source(self):
         """Ключ источника рельефа.
 
