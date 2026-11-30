@@ -917,7 +917,8 @@ class RelationMemberWaysTest(unittest.TestCase):
             name: source_fields(name) for name in names
         }, {name: FieldNames() for name in names}
 
-    def _run(self, opl, names, index, field_sets, field_names, seen=None):
+    def _run(self, opl, names, index, field_sets, field_names, seen=None,
+             admin_relations=None):
         from qgis_xtopo.core.config import Config
         from qgis_xtopo.core.pbf_source import _recover_relation_member_ways
 
@@ -951,6 +952,7 @@ class RelationMemberWaysTest(unittest.TestCase):
                     config, index, handles, feature_files, field_names,
                     pbf_dir, field_sets, seen, ["fake.osm.pbf"],
                     self._geometry(), None, None, warnings,
+                    admin_relations=admin_relations,
                 )
                 again = _recover_relation_member_ways(
                     config, index, handles, feature_files, field_names,
@@ -1074,6 +1076,38 @@ class RelationMemberWaysTest(unittest.TestCase):
         self.assertEqual(feature["properties"]["@id"], "way/1")
         self.assertEqual(feature["properties"]["admin_level"], "2")
         self.assertEqual(feature["geometry"]["type"], "Polygon")
+
+    def test_admin_relation_tags_are_kept_for_name_fallback(self):
+        """Теги отношений сохраняются, даже если членов не хватает.
+
+        Fallback подписей узнаёт по ним, какие регионы драйвер GDAL
+        выбросил вместе с неполной геометрией, и не сканирует PBF заново.
+        """
+        names, index, field_sets, field_names = self._admin_states()
+        opl = "\n".join(self.ADMIN_RING + [
+            (
+                "r1 v1 dV c0 t i0 u "
+                "Tadmin_level=2,boundary=administrative,name=Country "
+                "Mw1@outer,w99@outer"
+            ),
+            (
+                "r2 v1 dV c0 t i0 u "
+                "Tadmin_level=4,boundary=administrative,name=Region "
+                "Mw1@outer"
+            ),
+        ])
+        admin_relations = {}
+        self._run(
+            opl, names, index, field_sets, field_names,
+            admin_relations=admin_relations,
+        )
+        self.assertEqual(
+            admin_relations["2"][1][1]["name"], "Country"
+        )
+        self.assertEqual(
+            admin_relations["4"][2][1]["name"], "Region"
+        )
+        self.assertIn(("w", 1, "outer"), admin_relations["2"][1][0])
 
     def test_complete_admin_relation_covers_way(self):
         """Полное отношение того же уровня уже содержит контур way."""

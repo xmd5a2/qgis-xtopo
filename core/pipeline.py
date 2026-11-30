@@ -616,6 +616,38 @@ def _layer_has_features(path):
         return True
 
 
+def _admin_relation_layer_ids(path):
+    """Число объектов слоя названий и id представленных отношений."""
+    try:
+        from osgeo import ogr
+    except ImportError:
+        return 0, set()
+    try:
+        dataset = ogr.Open(str(path))
+    except Exception:
+        dataset = None
+    if dataset is None:
+        return 0, set()
+    count = 0
+    ids = set()
+    try:
+        layer = dataset.GetLayer(0)
+        if layer is None:
+            return 0, ids
+        index = layer.GetLayerDefn().GetFieldIndex("@id")
+        for feature in layer:
+            count += 1
+            if index < 0:
+                continue
+            value = str(feature.GetField(index) or "")
+            kind, _, identifier = value.partition("/")
+            if kind == "relation" and identifier.isdigit():
+                ids.add(int(identifier))
+    finally:
+        dataset = None
+    return count, ids
+
+
 def _layer_geometry_families(path):
     """Какие семейства геометрий есть в слое: (полигоны, линии).
 
@@ -952,11 +984,52 @@ class Pipeline:
         else:
             self._run_parallel(source, query_names, workers)
         if {"admin_level_2", "admin_level_4"} & set(query_names):
-            if self._admin_fallback_needed():
+            names = self._cached_admin_relation_names(source)
+            if not names and self._admin_fallback_needed():
                 names = self._admin_relation_names(source)
-                self._admin_border_members(source, names)
-                self._admin_name_fallback(source, names=names)
+            # Слой названий может быть непустым, но без регионов, которые
+            # драйвер GDAL выбросил вместе с неполной геометрией.
+            missing = self._admin_missing_relations(names)
+            if missing:
+                self._admin_border_members(source, names, missing=missing)
+                self._admin_name_fallback(
+                    source, names=names, missing=missing
+                )
         return self.warnings
+
+    def _cached_admin_relation_names(self, source):
+        """Названия отношений, уже разобранные при чтении PBF."""
+        cached = getattr(
+            getattr(source, "dataset", None), "admin_relations", None
+        )
+        if not cached:
+            return {}
+        return _admin_entries_from_relations(cached)
+
+    def _admin_missing_relations(self, names):
+        """Уровни, для которых в слое названий нет части отношений.
+
+        Значение ``None`` — слой пуст, названия собираются из линий
+        целиком.  Множество id — в слое есть другие регионы, не хватает
+        только этих: их полосы и добавляются, остальные объекты остаются
+        как были.
+        """
+        missing = {}
+        for level in ("2", "4"):
+            target = self.config.vector_dir / (
+                f"admin_level_{level}_relation.sqlite"
+            )
+            count, existing = _admin_relation_layer_ids(target)
+            if count == 0:
+                missing[level] = None
+                continue
+            source_ids = set(
+                ((names or {}).get(level) or {}).get("relations", {})
+            )
+            absent = source_ids - existing
+            if absent:
+                missing[level] = absent
+        return missing
 
     def _admin_fallback_needed(self):
         """Есть ли уровень, для которого нужно собирать названия из линий."""
@@ -967,7 +1040,7 @@ class Pipeline:
             return True
         return False
 
-    def _admin_name_fallback(self, source=None, names=None):
+    def _admin_name_fallback(self, source=None, names=None, missing=None):
         """Собирает слой названий из линий границы.
 
         В вырезе PBF может не быть отношения страны: его члены
@@ -985,6 +1058,10 @@ class Pipeline:
         сохраняется ориентированная линия ``label_line``: она направлена
         так, чтобы страна была слева, и шаблон ставит подпись вдоль неё с
         нужной стороны.
+
+        ``missing`` (см. ``_admin_missing_relations``) позволяет дополнить
+        непустой слой названий только отсутствующими регионами: готовые
+        объекты копируются без изменений, полосы для них не дублируются.
         """
         pending = []
         for level, source_names in (
@@ -993,9 +1070,16 @@ class Pipeline:
             ("admin_level_4", ("admin_level_4_lines",
                                "admin_level_4_proc")),
         ):
+            level_number = level.rsplit("_", 1)[-1]
             target = self.config.vector_dir / f"{level}_relation.sqlite"
-            if target.exists() and _layer_has_features(target):
-                continue
+            if missing is not None:
+                if level_number not in missing:
+                    continue
+                empty = missing.get(level_number) is None
+            else:
+                if target.exists() and _layer_has_features(target):
+                    continue
+                empty = True
             source_path = None
             for source_name in source_names:
                 candidate = self.config.vector_dir / f"{source_name}.sqlite"
@@ -1005,16 +1089,26 @@ class Pipeline:
             if source_path is None:
                 continue
             pending.append((
-                level, target, source_path, level.rsplit("_", 1)[-1],
+                level, target, source_path, level_number, empty,
             ))
         if not pending:
             return
         if names is None:
             names = self._admin_relation_names(source)
-        for level, target, source_path, level_number in pending:
+        for level, target, source_path, level_number, empty in pending:
+            existing = None
+            if not empty:
+                source_ids = set(
+                    ((names or {}).get(level_number) or {}).get(
+                        "relations", {}
+                    )
+                )
+                absent = (missing or {}).get(level_number) or set()
+                existing = source_ids - absent
             created = self._name_polygons_from_lines(
                 source_path, target, f"{level}_relation",
                 names=names, level=level_number,
+                existing_relations=existing,
             )
             if created:
                 self.progress(
@@ -1029,6 +1123,9 @@ class Pipeline:
         только часть его членов, поэтому теги читает osmium. Без osmium
         остаются только имена самих линий и замкнутые кольца.
         """
+        cached = self._cached_admin_relation_names(source)
+        if cached:
+            return cached
         paths = list(
             getattr(getattr(source, "dataset", None), "source_paths", ())
             or ()
@@ -1202,7 +1299,7 @@ class Pipeline:
                 sides[relation_id] = -known
         return sides
 
-    def _admin_border_members(self, source, names):
+    def _admin_border_members(self, source, names, missing=None):
         """Дописывает в линии границы членов отношений без admin_level.
 
         GDAL выбрасывает неполное отношение целиком, поэтому участки, у
@@ -1210,6 +1307,11 @@ class Pipeline:
         границе), не попадают в ``admin_level_*_lines``.  osmium достаёт
         такие члены по id отношения; сторону (``left:country`` и т.п.)
         берём у соседнего размеченного участка.
+
+        ``missing`` ограничивает работу уровнями и отношениями, для которых
+        fallback действительно строит подписи.  ``None`` у уровня — слой
+        названий пуст, нужны все члены; множество id — только члены этих
+        отношений.
         """
         from osgeo import ogr
 
@@ -1227,12 +1329,27 @@ class Pipeline:
             ("2", ("admin_level_2_lines", "admin_level_2_dissolved")),
             ("4", ("admin_level_4_lines", "admin_level_4_proc")),
         ):
+            if missing is not None and level not in missing:
+                continue
             lines_path = self.config.vector_dir / f"{lines_name}.sqlite"
             display_path = self.config.vector_dir / f"{display_name}.sqlite"
             if not lines_path.exists():
                 continue
             entry = names.get(level) or {}
-            member_ids = set(entry.get("ways", ()))
+            wanted = None if missing is None else missing.get(level)
+            if wanted is None:
+                member_ids = set(entry.get("ways", ()))
+            else:
+                member_ids = {
+                    way_id
+                    for way_id, relations in entry.get(
+                        "way_relations", {}
+                    ).items()
+                    if any(
+                        relation_id in wanted
+                        for relation_id, _tags in relations
+                    )
+                }
             if not member_ids:
                 continue
             existing = _line_feature_ids(lines_path)
@@ -1343,8 +1460,14 @@ class Pipeline:
         return result
 
     def _name_polygons_from_lines(self, source, target, layer_name,
-                                  names=None, level=None):
-        """Пишет MultiPolygon из замкнутых колец и открытых границ."""
+                                  names=None, level=None,
+                                  existing_relations=None):
+        """Пишет MultiPolygon из замкнутых колец и открытых границ.
+
+        ``existing_relations`` включает режим дополнения: готовые объекты
+        слоя копируются без изменений, а полосы для них не строятся.
+        В обычном режиме (``None``) слой заменяется целиком.
+        """
         from osgeo import ogr
 
         dataset = ogr.Open(str(source))
@@ -1355,12 +1478,41 @@ class Pipeline:
             dataset = None
             return 0
         entry = (names or {}).get(level or "", {})
+        # Поля, которые уже есть в исходном слое: по ним не нужно
+        # добавлять колонки при копировании готовых объектов.
+        source_fields = {
+            osm_convert.sqlite_field_name(
+                layer.GetLayerDefn().GetFieldDefn(index).GetName()
+            )
+            for index in range(layer.GetLayerDefn().GetFieldCount())
+        }
         extra_fields = set(entry.get("fields", ()))
         # Признак тонкой полосы вдоль открытой границы. Подпись такого
         # объекта ставится не по контуру полосы, а вдоль отдельной линии
         # ``label_line``: на общей границе соседние страны получают текст
         # со своей стороны.
         extra_fields.update(("open_border", "label_line"))
+        merge = existing_relations is not None
+        existing_dataset = None
+        existing_layer = None
+        existing_ids = set(existing_relations or ())
+        existing_keys = set()
+        if merge and target.exists():
+            existing_dataset = ogr.Open(str(target))
+            if existing_dataset is not None:
+                existing_layer = existing_dataset.GetLayer(0)
+        if existing_layer is not None:
+            definition = existing_layer.GetLayerDefn()
+            for index in range(definition.GetFieldCount()):
+                name = definition.GetFieldDefn(index).GetName()
+                if osm_convert.sqlite_field_name(name) not in source_fields:
+                    extra_fields.add(name)
+            for feature in existing_layer:
+                existing_ids.update(_feature_relation_ids(feature, entry))
+                key = _feature_name_key(feature)
+                if key is not None:
+                    existing_keys.add(key)
+            existing_layer.ResetReading()
         temporary = self._temp_path(layer_name, "names", "gpkg")
         temporary.unlink(missing_ok=True)
         writer = _GpkgWriter(
@@ -1376,6 +1528,12 @@ class Pipeline:
         groups = {}
         written = 0
         try:
+            if existing_layer is not None:
+                for feature in existing_layer:
+                    geometry = feature.GetGeometryRef()
+                    if geometry is None or geometry.IsEmpty():
+                        continue
+                    writer.add(feature, geometry=geometry.Clone())
             for position, feature in enumerate(layer):
                 if (
                     self.cancel is not None
@@ -1387,6 +1545,15 @@ class Pipeline:
                 polygons = _closed_ring_multipolygon(geometry)
                 if polygons is not None:
                     values = _admin_feature_tags(feature, entry)
+                    if merge and _feature_relation_ids(feature, entry) & (
+                        existing_ids
+                    ):
+                        continue
+                    if (
+                        merge and values
+                        and _values_key(values) in existing_keys
+                    ):
+                        continue
                     label = _label_name(feature) or f"feature:{position}"
                     key = ("closed", label, _values_key(values))
                     group = groups.setdefault(
@@ -1407,6 +1574,11 @@ class Pipeline:
                 for relation_id, tags in relations:
                     values = _admin_name_values(tags)
                     if not values:
+                        continue
+                    if merge and (
+                        relation_id in existing_ids
+                        or _values_key(values) in existing_keys
+                    ):
                         continue
                     side = _admin_border_side(feature, tags)
                     if not side and not maritime:
@@ -1493,6 +1665,8 @@ class Pipeline:
         finally:
             layer = None
             dataset = None
+            existing_layer = None
+            existing_dataset = None
         try:
             if written:
                 save_vector(temporary, target, layer_name)
@@ -2938,6 +3112,28 @@ def _admin_feature_relations(feature, entry):
     return []
 
 
+def _feature_relation_ids(feature, entry):
+    """id отношений, в которые входит объект слоя границы."""
+    return {
+        relation_id
+        for relation_id, _tags in _admin_feature_relations(feature, entry)
+        if relation_id is not None
+    }
+
+
+def _feature_name_key(feature):
+    """Ключ по полям name* готового объекта слоя названий."""
+    definition = feature.GetDefnRef()
+    values = {}
+    for index in range(definition.GetFieldCount()):
+        name = definition.GetFieldDefn(index).GetName()
+        if name == "name" or name.startswith("name:"):
+            value = feature.GetField(index)
+            if value not in (None, ""):
+                values[name] = value
+    return _values_key(values) if values else None
+
+
 def _normalized_name(value):
     """Нормализованное имя для сравнения сторон границы."""
     return re.sub(r"[^0-9a-z]+", " ", str(value).casefold()).strip()
@@ -3508,9 +3704,53 @@ def _append_border_feature(path, geometry, values, multiline):
     dataset = None
 
 
+def _admin_relation_entry(names, level, relation_id, way_ids, tags):
+    """Добавляет отношение admin_level в карту названий границ."""
+    if level not in ("2", "4"):
+        return
+    # Исторические и спорные границы не показываются на карте. Без
+    # этой проверки их участки снова попадали бы в линии через
+    # _admin_border_members, даже если запрос их уже исключил.
+    if tags.get("boundary") in ("historic", "disputed"):
+        return
+    if tags.get("disputed") == "yes":
+        return
+    entry = names.setdefault(level, {
+        "ways": {}, "relations": {}, "way_relations": {}, "fields": set(),
+    })
+    entry["relations"][relation_id] = tags
+    for way_id in way_ids:
+        entry["ways"].setdefault(way_id, tags)
+        entry["way_relations"].setdefault(way_id, []).append(
+            (relation_id, tags)
+        )
+    for key in tags:
+        if key == "name" or key.startswith("name:"):
+            entry["fields"].add(osm_convert.sqlite_field_name(key))
+
+
+def _admin_entries_from_relations(relations):
+    """Карта названий из отношений, уже разобранных при чтении PBF.
+
+    ``relations`` — ``уровень -> {id: (члены, теги)}``; члены в формате
+    ``(вид, id, роль)``.  Теги читаются тем же разбором, что и OPL, но
+    второй проход osmium по выгрузке не нужен.
+    """
+    names = {}
+    for level, items in (relations or {}).items():
+        for relation_id, (members, tags) in items.items():
+            way_ids = [
+                ref for kind, ref, _role in members if kind == "w"
+            ]
+            _admin_relation_entry(
+                names, level, relation_id, way_ids, tags
+            )
+    return names
+
+
 def _parse_admin_relation_tags(text):
     """Теги и члены отношений admin_level из вывода osmium в OPL."""
-    names = {}
+    parsed = []
     for line in (text or "").splitlines():
         if not line.startswith("r"):
             continue
@@ -3529,30 +3769,10 @@ def _parse_admin_relation_tags(text):
         level = tags.get("admin_level", "")
         if level not in ("2", "4"):
             continue
-        # Исторические и спорные границы не показываются на карте. Без
-        # этой проверки их участки снова попадали бы в линии через
-        # _admin_border_members, даже если запрос их уже исключил.
-        if tags.get("boundary") in ("historic", "disputed"):
-            continue
-        if tags.get("disputed") == "yes":
-            continue
-        entry = names.setdefault(
-            level, {
-                "ways": {}, "relations": {}, "way_relations": {},
-                "fields": set(),
-            }
-        )
-        relation_id = _osm_id(line)
-        if relation_id is not None:
-            entry["relations"][relation_id] = tags
-        for member in members:
-            entry["ways"].setdefault(member, tags)
-            entry["way_relations"].setdefault(member, []).append(
-                (relation_id, tags)
-            )
-        for key in tags:
-            if key == "name" or key.startswith("name:"):
-                entry["fields"].add(osm_convert.sqlite_field_name(key))
+        parsed.append((level, _osm_id(line), members, tags))
+    names = {}
+    for level, relation_id, members, tags in parsed:
+        _admin_relation_entry(names, level, relation_id, members, tags)
     return names
 
 

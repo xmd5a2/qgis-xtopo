@@ -2676,6 +2676,142 @@ class AdminNameFallbackTest(unittest.TestCase):
         self.assertEqual(len(features), 1)
         self.assertEqual(features[0].GetField("name"), "France")
 
+    def test_missing_regions_are_detected_in_partial_layer(self):
+        """Частично заполненный слой не скрывает выброшенные регионы."""
+        relation = self.config.temp_dir / "relation.geojson"
+        relation.write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": [{
+                    "type": "Feature",
+                    "properties": {
+                        "@id": "relation/1",
+                        "name": "Region A",
+                    },
+                    "geometry": {
+                        "type": "MultiPolygon",
+                        "coordinates": [[[
+                            [0, 0], [0, 1], [1, 1], [1, 0], [0, 0],
+                        ]]],
+                    },
+                }],
+            }),
+            encoding="utf-8",
+        )
+        target = self.config.vector_dir / "admin_level_4_relation.sqlite"
+        save_vector(relation, target, "admin_level_4_relation")
+        names = {
+            "4": {
+                "relations": {
+                    1: {"admin_level": "4", "name": "Region A"},
+                    2: {"admin_level": "4", "name": "Region B"},
+                },
+            },
+        }
+        pipeline = Pipeline(
+            self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
+        )
+        missing = pipeline._admin_missing_relations(names)
+        self.assertIsNone(missing["2"])
+        self.assertEqual(missing["4"], {2})
+
+    def _partial_region_case(self):
+        """Слой названий с готовым регионом A и линией границы A/B."""
+        relation = self.config.temp_dir / "relation.geojson"
+        relation.write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": [{
+                    "type": "Feature",
+                    "properties": {
+                        "@id": "relation/1",
+                        "name": "Region A",
+                    },
+                    "geometry": {
+                        "type": "MultiPolygon",
+                        "coordinates": [[[
+                            [-1, 0], [-1, 1], [0, 1], [0, 0], [-1, 0],
+                        ]]],
+                    },
+                }],
+            }),
+            encoding="utf-8",
+        )
+        target = self.config.vector_dir / "admin_level_4_relation.sqlite"
+        save_vector(relation, target, "admin_level_4_relation")
+        lines = self.config.temp_dir / "admin_lines.geojson"
+        lines.write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": [{
+                    "type": "Feature",
+                    "properties": {
+                        "@id": "way/100",
+                        "left:province": "Region A",
+                        "right:province": "Region B",
+                    },
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [[0, 0], [0, 1]],
+                    },
+                }],
+            }),
+            encoding="utf-8",
+        )
+        source = self.config.vector_dir / "admin_level_4_lines.sqlite"
+        save_vector(lines, source, "admin_level_4_lines")
+        relation_a = {"admin_level": "4", "name": "Region A"}
+        relation_b = {"admin_level": "4", "name": "Region B"}
+        names = {
+            "4": {
+                "ways": {100: relation_a},
+                "relations": {1: relation_a, 2: relation_b},
+                "way_relations": {
+                    100: [(1, relation_a), (2, relation_b)]
+                },
+                "fields": {"name"},
+            },
+        }
+        pipeline = Pipeline(
+            self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
+        )
+        return pipeline, source, target, names
+
+    def _assert_partial_region_layer(self, target):
+        dataset = ogr.Open(str(target))
+        features = {
+            feature.GetField("name"): feature
+            for feature in dataset.GetLayer(0)
+        }
+        self.assertEqual(set(features), {"Region A", "Region B"})
+        self.assertIsNone(features["Region A"].GetField("open_border"))
+        self.assertEqual(
+            features["Region B"].GetField("open_border"), "yes"
+        )
+        self.assertIsNotNone(features["Region B"].GetField("label_line"))
+
+    def test_partial_layer_gets_only_missing_region(self):
+        """Готовый регион остаётся, недостающий получает полосу.
+
+        Полосу для готового региона не строим: иначе у границы было бы
+        две подписи одного названия.
+        """
+        pipeline, source, target, names = self._partial_region_case()
+        created = pipeline._name_polygons_from_lines(
+            source, target, "admin_level_4_relation",
+            names=names, level="4", existing_relations={1},
+        )
+        self.assertEqual(created, 1)
+        self._assert_partial_region_layer(target)
+
+    def test_fallback_adds_missing_region_to_partial_layer(self):
+        """``missing`` дополняет непустой слой названий, а не заменяет его."""
+        pipeline, _source, target, names = self._partial_region_case()
+        pipeline._admin_name_fallback(
+            names=names, missing={"4": {2}}
+        )
+        self._assert_partial_region_layer(target)
+
 
 class AdminMemberBorderTest(unittest.TestCase):
     """Недостающие члены отношений добавляются в линии границы."""

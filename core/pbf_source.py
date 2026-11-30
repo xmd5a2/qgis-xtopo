@@ -474,6 +474,10 @@ class PbfDataset:
     # Исходные PBF: по ним fallback названий границ читает теги отношений,
     # которые драйвер GDAL выбрасывает вместе с неполной геометрией.
     source_paths: list = field(default_factory=list)
+    # Отношения admin_level из тех же PBF.  Обычное чтение их уже разбирает
+    # для восстановления way-членов, поэтому fallback названий не сканирует
+    # файл второй раз: ``уровень -> {id: (члены, теги)}``.
+    admin_relations: dict = field(default_factory=dict)
 
     def close(self):
         self.dataset = None
@@ -758,7 +762,7 @@ def _ring_geometry(points):
 def _recover_relation_member_ways(config, index, handles, feature_files,
                                   field_names, pbf_dir, field_sets, seen,
                                   paths, bbox_geometry, cancel, progress,
-                                  warnings):
+                                  warnings, admin_relations=None):
     """Дописывает way-члены отношений, которых не отдал драйвер GDAL.
 
     Драйвер строит мультиполигон из членов отношения и не возвращает
@@ -824,6 +828,16 @@ def _recover_relation_member_ways(config, index, handles, feature_files,
         nodes.update(part_nodes)
         ways.update(part_ways)
         relations.update(part_relations)
+    if admin_relations is not None:
+        # Теги нужны fallback подписей: драйвер GDAL выбрасывает отношение
+        # целиком, если в вырез попала только часть его членов.  Здесь они
+        # уже прочитаны, поэтому второй проход osmium не нужен.
+        for relation_id, (members, tags) in relations.items():
+            level = tags.get("admin_level", "")
+            if level in ("2", "4"):
+                admin_relations.setdefault(level, {}).setdefault(
+                    relation_id, (members, tags)
+                )
     if not ways:
         return 0
 
@@ -1397,6 +1411,7 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
     handles = {}
     feature_files = {}
     field_names = {name: FieldNames() for name in query_names}
+    admin_relations = {}
     temp_files = []
     features_written = 0
     features_seen = 0
@@ -1596,7 +1611,7 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
         features_written += _recover_relation_member_ways(
             config, index, handles, feature_files, field_names, pbf_dir,
             field_sets, seen, read_paths, bbox_geometry, cancel, progress,
-            warnings,
+            warnings, admin_relations=admin_relations,
         )
     finally:
         for handle in handles.values():
@@ -1628,6 +1643,7 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
         notes=notes,
         temp_files=temp_files,
         source_paths=[str(path) for path in paths],
+        admin_relations=admin_relations,
     )
 
 
