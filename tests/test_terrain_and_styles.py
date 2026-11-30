@@ -551,6 +551,32 @@ class CliffRecipeTest(unittest.TestCase):
         self.assertIn("cliff_lines", render_fields.LENGTH_LAYERS)
 
 
+class AreaLayerGeometryTest(unittest.TestCase):
+    """Площадные слои не должны объявлять линейную геометрию."""
+
+    LAYERS = (
+        "bridge area",
+        "power plant polygons",
+        "power substation polygons",
+    )
+
+    def test_area_layers_declare_polygons(self):
+        from xml.etree import ElementTree as ET
+
+        with zipfile.ZipFile(template_path()) as archive:
+            root = ET.fromstring(archive.read("automap.qgs"))
+        layers = {
+            layer.findtext("layername"): layer
+            for layer in root.iter("maplayer")
+        }
+        for name in self.LAYERS:
+            layer = layers[name]
+            self.assertEqual(layer.get("geometry"), "Polygon", name)
+            self.assertIn(
+                layer.get("wkbType"), ("Polygon", "MultiPolygon"), name,
+            )
+
+
 class NatureReserveLabelingTest(unittest.TestCase):
     def test_labels_use_names_and_are_disabled_by_default(self):
         from xml.etree import ElementTree

@@ -309,7 +309,10 @@
   `building:part`. Без этого замкнутый объект приходил линией и не
   отображался в полигональном слое. Тег `area=no` по-прежнему оставляет
   way линией, а линейные `man_made` (pipeline, cutline, embankment) в
-  список не входят.
+  список не входят. Слои шаблона с этими объектами — `bridge area`,
+  `power plant polygons`, `power substation polygons` — должны иметь
+  `wkbType="MultiPolygon"` и `geometry="Polygon"`; иначе `SimpleFill`
+  не рисует ни одной площади. Проверка — `AreaLayerGeometryTest`.
 
 ## Потерянные way-члены отношений
 
