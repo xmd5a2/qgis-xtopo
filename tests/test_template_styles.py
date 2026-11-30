@@ -1145,13 +1145,20 @@ class CliffStyleTest(unittest.TestCase):
         for label, rule in self.rules.items():
             self.assertIn(rule.get("symbol"), self.symbols, label)
 
+    @staticmethod
+    def _marker_layers(symbol):
+        return [
+            layer for layer in symbol.iter("layer")
+            if layer.get("class") == "MarkerLine"
+        ]
+
     def test_long_cliffs_keep_hachures(self):
         for label, threshold in self.LONG_RULES.items():
             rule = self.rules.get(label)
             self.assertIsNotNone(rule, label)
             self.assertIn(threshold, rule.get("filter") or "", label)
             symbol = self.symbols[rule.get("symbol")]
-            self.assertTrue(_hash_layers(symbol), label)
+            self.assertTrue(self._marker_layers(symbol), label)
 
     def test_short_cliffs_are_plain_lines(self):
         for label, threshold in self.SHORT_RULES.items():
@@ -1160,15 +1167,22 @@ class CliffStyleTest(unittest.TestCase):
             self.assertIn(threshold, rule.get("filter") or "", label)
             self.assertIn("NOT (", rule.get("filter") or "", label)
             symbol = self.symbols[rule.get("symbol")]
-            self.assertFalse(_hash_layers(symbol), label)
+            self.assertFalse(self._marker_layers(symbol), label)
 
     def test_close_scale_keeps_all_cliffs(self):
         rule = self.rules.get("1 - 15000")
         self.assertIsNotNone(rule)
         self.assertFalse(rule.get("filter"))
-        self.assertTrue(_hash_layers(self.symbols[rule.get("symbol")]))
+        self.assertTrue(self._marker_layers(self.symbols[rule.get("symbol")]))
 
-    def test_hashes_start_half_interval_along_line(self):
+    def test_hatches_are_half_ticks(self):
+        """Штрих — половина отрезка 0.5 мм от линии наружу.
+
+        MarkerLine с верхней привязкой ставит штрих на правую сторону
+        линии, то есть на низ обрыва по правилам OSM.  OffsetCurve не
+        используется, поэтому замкнутое кольцо штрихуется по всему
+        периметру.
+        """
         expected = {"1.5": "0.75", "1.3": "0.65"}
         used = {
             self.symbols[rule.get("symbol")]
@@ -1176,63 +1190,34 @@ class CliffStyleTest(unittest.TestCase):
         }
         checked = 0
         for symbol in used:
-            for hash_layer in _hash_layers(symbol):
-                options = _options(hash_layer)
+            for marker_layer in self._marker_layers(symbol):
+                options = _options(marker_layer)
                 interval = options.get("interval")
                 self.assertIn(interval, expected)
+                self.assertEqual(options.get("offset"), "0")
                 self.assertEqual(
                     options.get("offset_along_line"), expected[interval],
                     "штрих должен начинаться с половины интервала",
                 )
+                self.assertEqual(options.get("placements"), "Interval")
+                self.assertEqual(options.get("place_on_every_part"), "true")
+                self.assertEqual(options.get("rotate"), "1")
+
+                marker_symbol = marker_layer.find("symbol")
+                self.assertIsNotNone(marker_symbol)
+                marker = marker_symbol.find("layer")
+                self.assertIsNotNone(marker)
+                self.assertEqual(marker.get("class"), "SimpleMarker")
+                marker_options = _options(marker)
+                self.assertEqual(marker_options.get("name"), "line")
+                self.assertEqual(marker_options.get("size"), "0.5")
+                self.assertEqual(marker_options.get("outline_width"), "0.2")
+                self.assertEqual(
+                    marker_options.get("vertical_anchor_point"), "0",
+                    "верхняя привязка: штрих растёт от линии наружу",
+                )
                 checked += 1
         self.assertGreater(checked, 0)
-
-    def test_ring_offset_follows_orientation(self):
-        """На замкнутом кольце смещение должно идти наружу.
-
-        offsetCurve на внутренней стороне кольца обрывается, поэтому для
-        CCW-кольца смещение отрицательное, для CW — нулевое (симметричные
-        штрихи), для открытой линии — обычное положительное.
-        """
-        from qgis.core import (
-            QgsExpression, QgsExpressionContext, QgsFeature, QgsGeometry,
-        )
-
-        hash_layer = _hash_layers(self.layer)[0]
-        properties = _find_option(
-            hash_layer.find("data_defined_properties"), "properties"
-        )
-        offset_option = _find_option(properties, "offset")
-        self.assertIsNotNone(offset_option)
-        self.assertEqual(_option_value(offset_option, "active"), "true")
-        expression_text = _option_value(offset_option, "expression") or ""
-        self.assertIn("is_closed($geometry)", expression_text)
-        self.assertIn("array_sum", expression_text)
-
-        static = float(_options(hash_layer)["offset"])
-        ccw = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]
-        cw = list(reversed(ccw))
-        open_line = ccw[:-1]
-
-        def evaluate(coords):
-            feature = QgsFeature()
-            feature.setGeometry(QgsGeometry.fromWkt(
-                "LINESTRING("
-                + ", ".join(f"{x} {y}" for x, y in coords)
-                + ")"
-            ))
-            context = QgsExpressionContext()
-            context.setFeature(feature)
-            expression = QgsExpression(expression_text)
-            value = expression.evaluate(context)
-            self.assertFalse(
-                expression.hasEvalError(), expression.evalErrorString()
-            )
-            return value
-
-        self.assertAlmostEqual(evaluate(ccw), -static, places=6)
-        self.assertAlmostEqual(evaluate(cw), 0.0, places=6)
-        self.assertAlmostEqual(evaluate(open_line), static, places=6)
 
 
 class IsolinesSchemeTest(unittest.TestCase):
