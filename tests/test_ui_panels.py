@@ -210,8 +210,10 @@ class PanelVisibilityTest(unittest.TestCase):
             self.assertTrue(self.docks["Layers"].isHidden())
             self.assertTrue(toolbar.isHidden())
 
-            # Проект закрыт: панели возвращаются.
+            # Проект закрыт: показать охват некуда (в окне нет
+            # центрального стека), поэтому панели возвращаются.
             dock._project_closed()
+            self.app.processEvents()
             self.assertFalse(self.docks["Layers"].isHidden())
             self.assertFalse(self.docks["Browser"].isHidden())
             self.assertFalse(toolbar.isHidden())
@@ -297,6 +299,149 @@ class PanelVisibilityTest(unittest.TestCase):
             dock.restore_panels()
             dock.hide()
             dock.deleteLater()
+
+    def test_closing_project_returns_startup_view(self):
+        """После закрытия проекта выбор охвата снова слева."""
+        from qgis.PyQt.QtWidgets import (
+            QMainWindow, QStackedWidget, QWidget,
+        )
+
+        from qgis_xtopo.gui.dockwidget import XtopoDockWidget
+
+        window = QMainWindow()
+        window.resize(1400, 800)
+        stack = QStackedWidget(window)
+        window.setCentralWidget(stack)
+        welcome = QWidget(stack)
+        stack.addWidget(welcome)
+
+        class Canvas(QWidget):
+            def refresh(self):
+                pass
+
+        canvas = Canvas(stack)
+        stack.addWidget(canvas)
+        stack.setCurrentWidget(canvas)
+
+        class Iface:
+            def mainWindow(self):
+                return window
+
+            def mapCanvas(self):
+                return canvas
+
+        dock = XtopoDockWidget(Iface(), window)
+        window.addDockWidget(2, dock)
+        dock.show()
+        window.show()
+        self.app.processEvents()
+        try:
+            dock.set_external_mode(True)
+            self.assertTrue(dock.enter_extent_mode())
+            self.app.processEvents()
+            self.assertIs(stack.currentWidget(), dock._extent_workspace)
+
+            # Подготовка закончилась: карта заняла место выбора охвата.
+            dock.leave_extent_mode(restore_panels=False)
+            self.app.processEvents()
+            self.assertIs(stack.currentWidget(), canvas)
+
+            # Проект закрыли: вид возвращается к виду при старте.
+            dock._project_closed()
+            self.app.processEvents()
+            self.assertTrue(dock._extent_mode)
+            self.assertIs(stack.currentWidget(), dock._extent_workspace)
+        finally:
+            dock.remove_extent_workspace()
+            dock.deleteLater()
+            window.deleteLater()
+
+    def test_closing_project_shows_workspace_again(self):
+        """Проект открыли мимо подготовки: закрытие вернёт выбор охвата."""
+        from qgis.PyQt.QtWidgets import (
+            QMainWindow, QStackedWidget, QWidget,
+        )
+
+        from qgis_xtopo.gui.dockwidget import XtopoDockWidget
+
+        window = QMainWindow()
+        window.resize(1400, 800)
+        stack = QStackedWidget(window)
+        window.setCentralWidget(stack)
+        stack.addWidget(QWidget(stack))
+
+        class Canvas(QWidget):
+            def refresh(self):
+                pass
+
+        canvas = Canvas(stack)
+        stack.addWidget(canvas)
+        stack.setCurrentWidget(canvas)
+
+        class Iface:
+            def mainWindow(self):
+                return window
+
+            def mapCanvas(self):
+                return canvas
+
+        dock = XtopoDockWidget(Iface(), window)
+        window.addDockWidget(2, dock)
+        dock.show()
+        window.show()
+        self.app.processEvents()
+        try:
+            dock.set_external_mode(True)
+            self.assertTrue(dock.enter_extent_mode())
+            self.app.processEvents()
+            self.assertIs(stack.currentWidget(), dock._extent_workspace)
+
+            # Проект открыли мимо подготовки: сам QGIS вернул на экран
+            # карту, а режим выбора охвата остался включён.
+            stack.setCurrentWidget(canvas)
+
+            dock._project_closed()
+            self.app.processEvents()
+            self.assertIs(stack.currentWidget(), dock._extent_workspace)
+        finally:
+            dock.remove_extent_workspace()
+            dock.deleteLater()
+            window.deleteLater()
+
+    def test_closing_project_keeps_extent_dialog(self):
+        """При обычном запуске закрытие проекта не открывает выбор охвата."""
+        from qgis.PyQt.QtWidgets import (
+            QMainWindow, QStackedWidget, QWidget,
+        )
+
+        from qgis_xtopo.gui.dockwidget import XtopoDockWidget
+
+        window = QMainWindow()
+        stack = QStackedWidget(window)
+        window.setCentralWidget(stack)
+        stack.addWidget(QWidget(stack))
+
+        class Iface:
+            def mainWindow(self):
+                return window
+
+        dock = XtopoDockWidget(Iface(), window)
+        window.addDockWidget(2, dock)
+        dock.show()
+        window.show()
+        self.app.processEvents()
+        try:
+            dock._project_closed()
+            self.app.processEvents()
+            # Выбор охвата остаётся отдельным окном: кнопка «Выбрать…»
+            # на месте, рабочей области нет.
+            self.assertFalse(dock._extent_mode)
+            self.assertIsNone(dock._extent_workspace)
+            self.assertFalse(dock.choose_extent.isHidden())
+        finally:
+            dock.remove_extent_workspace()
+            dock.deleteLater()
+            window.deleteLater()
 
     def test_extent_mode_hides_map_and_restores_it(self):
         """Выбор охвата занимает место карты, панель плагина остаётся."""

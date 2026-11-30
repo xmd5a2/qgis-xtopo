@@ -4022,10 +4022,14 @@ class XtopoDockWidget(QDockWidget):
     def _project_closed(self):
         self._own_marker = False
         self.project_panel.reset_atlas_state()
-        # Пока открыт выбор охвата, закрытие проекта не должно закрывать
-        # его: режим завершается только успешной подготовкой или
-        # закрытием панели плагина.
-        if not self._extent_mode:
+        if self._external_mode:
+            # Вид как при старте: выбор охвата слева, панели QGIS
+            # скрыты.  Панели возвращает сам выбор охвата.
+            self._return_to_startup_view()
+        elif not self._extent_mode:
+            # Пока открыт выбор охвата, закрытие проекта не должно
+            # закрывать его: режим завершается только успешной
+            # подготовкой или закрытием панели плагина.
             self.restore_panels()
         self._schedule_project_refresh()
 
@@ -4126,10 +4130,13 @@ class XtopoDockWidget(QDockWidget):
         подготовки данных, закрытия панели плагина или выгрузки плагина.
         Работает только при запуске плагина извне: при запуске из
         самого QGIS выбор охвата открывается отдельным окном.
+
+        Повторный вызов показывает рабочую область снова: сам QGIS
+        возвращает на экран карту при открытии и закрытии проекта.
         """
         if not self._external_mode:
             return False
-        if self._extent_mode or self.iface is None:
+        if self.iface is None:
             return False
         if not self.isVisible():
             return False
@@ -4137,9 +4144,10 @@ class XtopoDockWidget(QDockWidget):
         workspace = self._ensure_extent_workspace()
         if stack is None or workspace is None:
             return False
-        self._extent_mode = True
-        self._extent_previous_page = stack.currentWidget()
-        self._hide_panels()
+        if not self._extent_mode:
+            self._extent_mode = True
+            self._extent_previous_page = stack.currentWidget()
+            self._hide_panels()
         stack.setCurrentWidget(workspace)
         workspace.show()
         workspace.canvas.refresh()
@@ -4195,6 +4203,34 @@ class XtopoDockWidget(QDockWidget):
             self._show_main_map()
         if restore_panels:
             self.restore_panels()
+
+    def _return_to_startup_view(self):
+        """Вернуть вид, который был при старте.
+
+        При запуске из ярлыка слева открывается рабочая область выбора
+        охвата, а стандартные панели QGIS скрыты.  После закрытия
+        проекта вид возвращается к этому состоянию, и готовить данные
+        можно сразу, без отдельного окна выбора охвата.  При обычном
+        запуске QGIS выбор охвата открывается окном по кнопке
+        «Выбрать…», поэтому ничего менять не нужно.
+
+        Возврат отложен на один шаг цикла событий: проект в этот момент
+        ещё закрывается, и переключать центральную область сразу нельзя.
+        """
+        if not self._external_mode or self._running or self._shutting_down:
+            return False
+        QTimer.singleShot(0, self._enter_startup_view)
+        return True
+
+    def _enter_startup_view(self):
+        """Показать рабочую область выбора охвата (вид при старте)."""
+        if self._shutting_down:
+            return
+        if self.enter_extent_mode():
+            return
+        # Показать охват некуда: панель плагина закрыта.  Тогда
+        # возвращается обычный интерфейс QGIS.
+        self.restore_panels()
 
     def remove_extent_workspace(self):
         """Удалить область выбора охвата при выгрузке плагина."""
