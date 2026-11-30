@@ -1147,6 +1147,10 @@ class Pipeline:
         try:
             area = admin_relations.country_area(
                 relation_id, self.config.relations_dir, cancel=self.cancel,
+                on_stale=lambda exc: self.warnings.append(
+                    f"admin_level: отношение {relation_id} не обновилось, "
+                    f"взято из кэша: {exc}"
+                ),
             )
         except InterruptedError:
             raise

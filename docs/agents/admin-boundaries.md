@@ -23,9 +23,18 @@
 1. Отношение скачивается целиком через API OSM:
    `https://api.openstreetmap.org/api/0.6/relation/<id>/full` (Overpass не
    используется).  Файл кэшируется в `config.relations_dir`
-   (`qgisxtopo-cache/relations`), поэтому повторная подготовка того же
-   охвата его не качает заново.  Загрузка идёт через общий сетевой слой
-   плагина (`core/net.py`, прокси из `core/proxy.py`).
+   (`qgisxtopo-cache/relations`) на 30 дней (`CACHE_TTL`), поэтому
+   повторная подготовка того же охвата его не качает заново.  Загрузка
+   идёт через общий сетевой слой плагина (`core/net.py`, прокси из
+   `core/proxy.py`).
+
+   Сеть дёргается только тогда, когда она действительно нужна: линия
+   входит в два и более отношения, у неё нет тегов `left:`/`right:`, она
+   не морская, а файла отношения нет в кэше или он старше `CACHE_TTL`.
+   Свежий кэш — ноль запросов.  Если устаревший файл обновить не удалось,
+   берётся он же (старая геометрия границы лучше, чем отсутствие
+   подписей), а в журнал идёт предупреждение «не обновилось, взято из
+   кэша».  Без кэша и без сети линия пропускается, как раньше.
 2. Из членов с `role=outer` склеивается кольцо: отрезки соединяются по
    общим концам, направление way при необходимости разворачивается.  Если
    кольцо не замкнулось (морские участки лежат в подотношениях), территория
@@ -40,9 +49,12 @@
 Морская граница (`maritime=yes`) территорией страны не определяется: её
 сторона задаётся ближайшим берегом, как и раньше.
 
-Код: `core/admin_relations.py` (`download_relation`, `parse_relation`,
-`ring_from_members`, `country_area`, `border_side`) и
+Код: `core/admin_relations.py` (`cached_relation`, `download_relation`,
+`parse_relation`, `ring_from_members`, `country_area`, `border_side`) и
 `core/pipeline.py` (`Pipeline._relation_area`, `Pipeline._relation_sides`).
+Проверки кэша — `test_fresh_relation_is_not_downloaded_again`,
+`test_stale_relation_is_used_when_network_fails` и
+`test_missing_relation_without_network_raises` (`AdminRelationSideTest`).
 
 ## Слои и порядок сборки
 

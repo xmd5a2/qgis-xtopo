@@ -11,10 +11,13 @@ API OSM (``/relation/<id>/full``), из его членов склеиваетс
 
 Загрузка идёт через общий сетевой слой плагина (прокси, предохранитель
 после сбоя) и кэшируется в каталоге кэша: повторная подготовка того же
-охвата не качает отношение заново.
+охвата не качает отношение заново.  Кэш обновляется раз в
+``CACHE_TTL``: границы меняются редко, и запрос на каждую подготовку
+был бы лишним, но и вечно хранить старую геометрию нельзя.
 """
 
 import math
+import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -29,6 +32,9 @@ USER_AGENT = "QGIS-xtopo/0.7 (+https://github.com/xmd5a2/qgis-xtopo)"
 # Отношение страны — большой ответ: десятки мегабайт XML.
 REQUEST_TIMEOUT = 300
 READ_CHUNK = 256 * 1024
+# Сколько живёт скачанное отношение.  Границы меняются годами, но
+# устаревшая геометрия всё-таки должна обновляться.
+CACHE_TTL = 30 * 24 * 60 * 60
 # Насколько далеко от линии границы щупаем территорию страны, градусы.
 # Смещение должно быть заметно больше погрешности координат, но меньше
 # ширины пограничной полосы.
@@ -49,18 +55,50 @@ def cache_path(cache_dir, relation_id):
     return Path(cache_dir) / f"relation_{int(relation_id)}.osm"
 
 
-def download_relation(relation_id, cache_dir, cancel=None):
+def cached_relation(cache_dir, relation_id, ttl=CACHE_TTL):
+    """Скачанное отношение, если оно есть и не устарело.
+
+    ``ttl=None`` — возраст не важен: так ищется файл, который можно
+    использовать вместо неудачного обновления.
+    """
+    path = cache_path(cache_dir, relation_id)
+    try:
+        if not path.exists() or path.stat().st_size <= 0:
+            return None
+        if ttl is not None and time.time() - path.stat().st_mtime >= ttl:
+            return None
+    except OSError:
+        return None
+    return path
+
+
+def download_relation(relation_id, cache_dir, cancel=None, on_stale=None):
     """Скачивает полное отношение и возвращает путь к файлу.
 
-    Готовый файл в кэше не скачивается заново: отношение меняется редко,
-    а качать его приходится десятки мегабайт.
+    Свежий файл из кэша не скачивается заново.  Устаревший файл
+    обновляется, но если сеть отказала, остаётся он же: старая геометрия
+    границы лучше, чем отсутствие подписей.  Об этом сообщает
+    ``on_stale``.
     """
     target = cache_path(cache_dir, relation_id)
+    fresh = cached_relation(cache_dir, relation_id)
+    if fresh is not None:
+        return fresh
     try:
-        if target.exists() and target.stat().st_size > 0:
-            return target
-    except OSError:
-        pass
+        return _download(relation_id, target, cancel=cancel)
+    except InterruptedError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - решает вызывающий код
+        stale = cached_relation(cache_dir, relation_id, ttl=None)
+        if stale is None:
+            raise
+        if on_stale is not None:
+            on_stale(exc)
+        return stale
+
+
+def _download(relation_id, target, cancel=None):
+    """Загружает отношение в кэш (без проверки готового файла)."""
     url = relation_url(relation_id)
     if net.offline(url):
         raise RelationError("сеть недоступна")
@@ -225,14 +263,16 @@ class CountryArea:
             return False
 
 
-def country_area(relation_id, cache_dir, cancel=None):
+def country_area(relation_id, cache_dir, cancel=None, on_stale=None):
     """Полигон страны из полного отношения.
 
     None — кольцо не замкнулось или отношение не прочиталось: страна с
     разорванной границей (морские участки в подотношениях) территорию не
-    задаёт.
+    задаёт.  ``on_stale`` получает ошибку обновления устаревшего кэша.
     """
-    path = download_relation(relation_id, cache_dir, cancel=cancel)
+    path = download_relation(
+        relation_id, cache_dir, cancel=cancel, on_stale=on_stale,
+    )
     nodes, ways, members = parse_relation(path, relation_id)
     ring = ring_from_members(members, ways)
     if len(ring) < 4 or ring[0] != ring[-1]:

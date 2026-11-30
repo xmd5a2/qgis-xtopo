@@ -3,6 +3,7 @@ import os
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -8343,6 +8344,65 @@ class AdminRelationSideTest(unittest.TestCase):
         )
         self.assertEqual(created, 0)
         self.assertFalse(self.target.exists())
+
+    @staticmethod
+    def _cached(directory, relation_id=10):
+        from qgis_xtopo.core import admin_relations
+
+        path = admin_relations.cache_path(directory, relation_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("<osm version='0.6'/>", encoding="utf-8")
+        return path
+
+    def test_fresh_relation_is_not_downloaded_again(self):
+        """Свежий кэш не дёргает сеть."""
+        from unittest import mock
+
+        from qgis_xtopo.core import admin_relations
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._cached(directory)
+            with mock.patch(
+                "qgis_xtopo.core.admin_relations.urllib.request.urlopen",
+                side_effect=AssertionError("сеть не нужна"),
+            ):
+                result = admin_relations.download_relation(10, directory)
+            self.assertEqual(result, path)
+
+    def test_stale_relation_is_used_when_network_fails(self):
+        """Устаревший кэш остаётся, если обновить его не удалось."""
+        from unittest import mock
+
+        from qgis_xtopo.core import admin_relations
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._cached(directory)
+            old = time.time() - admin_relations.CACHE_TTL - 60
+            os.utime(path, (old, old))
+            errors = []
+            with mock.patch(
+                "qgis_xtopo.core.admin_relations.urllib.request.urlopen",
+                side_effect=OSError("нет сети"),
+            ):
+                result = admin_relations.download_relation(
+                    10, directory, on_stale=errors.append,
+                )
+            self.assertEqual(result, path)
+            self.assertEqual(len(errors), 1)
+
+    def test_missing_relation_without_network_raises(self):
+        """Без кэша и без сети отношение не получить."""
+        from unittest import mock
+
+        from qgis_xtopo.core import admin_relations
+
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch(
+                "qgis_xtopo.core.admin_relations.urllib.request.urlopen",
+                side_effect=OSError("нет сети"),
+            ):
+                with self.assertRaises(admin_relations.RelationError):
+                    admin_relations.download_relation(10, directory)
 
 
 if __name__ == "__main__":
