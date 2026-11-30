@@ -848,15 +848,6 @@ class LandcoverLayerOrderTest(unittest.TestCase):
             "кладбище не должно закрывать здания",
         )
 
-    def test_cemetery_icons_stay_above_map(self):
-        """Значок кладбища не перекрывают полигоны и линии."""
-        icons = self.order.index("cemetery icons")
-        for name in ("route_hiking kilometer markers", "atlas template",
-                     "mountain area", "camp site polygon", "embankment",
-                     "power line", "highway main", "building", "water"):
-            self.assertLess(icons, self.order.index(name), name)
-        self.assertLess(icons, self.order.index("places main major"))
-
     def test_wood_and_scrub_are_above_open_land(self):
         for forest in ("wood", "scrub"):
             for open_land in self.OPEN_LAND:
@@ -4545,7 +4536,7 @@ class PoiSuppressionTest(unittest.TestCase):
         ]
         # Ранг — место слоя в дереве проекта, поэтому между соседними
         # POI могут стоять другие слои и номера идут с пропусками.
-        # Исключение — значок кладбища: он стоит в дереве выше карты,
+        # Исключение — значок кладбища: он стоит в дереве под замками,
         # а ранг получает самый низкий.
         self.assertEqual(ranks, sorted(ranks))
         ranks = [layer.rank for layer in self.layers]
@@ -5190,7 +5181,7 @@ class BridgeIconLayersTest(unittest.TestCase):
             )
 
     def test_cemetery_icon_has_lowest_rank(self):
-        """Значок кладбища уступает всем, но стоит выше карты."""
+        """Значок кладбища уступает всем, хотя стоит под замками."""
         layers = poi_icons.read_template_poi()
         by_name = {layer.name: layer for layer in layers}
         icon = by_name["cemetery icons"]
@@ -5302,6 +5293,27 @@ class BridgeIconSuppressionTest(unittest.TestCase):
                     found = True
             if name in ("highway main bridge icons", "railway bridge icons"):
                 self.assertTrue(found, name)
+
+
+class PoiIconOrderTest(unittest.TestCase):
+    """Порядок значков: кладбище под замками, ЛЭП под маяком."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.order = [
+            item.get("name")
+            for item in _template_root().iter("layer-tree-layer")
+        ]
+
+    def test_cemetery_icons_below_castle(self):
+        icons = self.order.index("cemetery icons")
+        self.assertGreater(icons, self.order.index("castle centroids"))
+        self.assertLess(icons, self.order.index("ruins centroids"))
+
+    def test_power_layers_below_lighthouse(self):
+        lighthouse = self.order.index("lighthouse")
+        for name in ("power tower", "power pole"):
+            self.assertGreater(self.order.index(name), lighthouse, name)
 
 
 class CemeteryIconSuppressionTest(unittest.TestCase):

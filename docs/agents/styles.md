@@ -31,16 +31,18 @@
   (alpha 90). Data-defined `fillColor` для `wetland=tidalflat` из копии
   убран, иначе тидальные грязи оставались бы серыми. Проверка —
   `MudLayerTest`.
-- **Кладбище ниже зданий, а его значок — отдельные точки над картой.**
+- **Кладбище ниже зданий, а его значок — отдельные точки под замками.**
   Слой `cemetery` стоит сразу под группой `marketplace`, то есть ниже
   `building`: раньше он был выше зданий и закрывал их внутри кладбищ.
-  Значок вынесен в отдельный слой `cemetery icons` в начале дерева,
-  поэтому полигоны и линии его не перекрывают. Слой точечный: точки
-  строит `core/cemetery_icons.py` из площадок (`pointOnSurface`) и
-  кладёт угол поворота в `icon_angle`. В вытеснении значок уступает всем
-  (`LOWEST_ICON_LAYERS`), а после 1:100000 не рисуется вовсе. Проверки —
+  Значок вынесен в отдельный слой `cemetery icons` сразу под
+  `castle centroids`: так значки замков не перекрываются кладбищами.
+  Слой точечный: точки строит `core/cemetery_icons.py` из площадок
+  (`pointOnSurface`) и кладёт угол поворота в `icon_angle`. В вытеснении
+  значок уступает всем (`LOWEST_ICON_LAYERS`), а после 1:100000 не
+  рисуется вовсе. Проверки —
   `LandcoverLayerOrderTest.test_cemetery_stays_below_building`,
-  `test_cemetery_icons_stay_above_map` и `CemeteryIconBuildTest`.
+  `PoiIconOrderTest.test_cemetery_icons_below_castle` и
+  `CemeteryIconBuildTest`.
 ## Растровая подложка
 
 - **Подложка проекта** (`core/basemap.py`) — слой XYZ Google sat, Bing sat,
