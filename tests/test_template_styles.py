@@ -983,6 +983,32 @@ class MudLayerTest(unittest.TestCase):
         self.assertTrue(color.get("value").startswith("158,229,219,"))
 
 
+class GuidepostLabelSizeTest(unittest.TestCase):
+    """Подпись указателя мельче остальных точечных POI: имена длинные."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
+        }
+
+    def _text_style(self, name):
+        return self.layers[name].find(
+            "labeling/rules/rule/settings/text-style"
+        )
+
+    def test_label_is_smaller_than_other_poi_labels(self):
+        guidepost = self._text_style("guidepost")
+        information = self._text_style("information")
+        self.assertEqual(guidepost.get("fontSize"), "5.5")
+        self.assertEqual(guidepost.get("fontSizeUnit"), "Point")
+        self.assertLess(
+            float(guidepost.get("fontSize")),
+            float(information.get("fontSize")),
+        )
+
+
 class ShingleLabelTest(unittest.TestCase):
     """Подписи shingle повторяют стиль подписей sand."""
 
