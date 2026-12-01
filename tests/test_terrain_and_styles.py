@@ -2181,8 +2181,32 @@ class IsolineDensityPanelTest(unittest.TestCase):
         self.assertEqual(rules[25].minimumScale(), 25_000)
         self.assertEqual(rules[50].minimumScale(), 75_000)
         self.assertEqual(rules[100].minimumScale(), 150_000)
-        self.assertEqual(rules[200].minimumScale(), 0)
+        # На верхнем диапазоне (600k+) остаются только 1000-е.
+        self.assertEqual(rules[200].minimumScale(), 600_000)
+        self.assertEqual(rules[200].maximumScale(), 0)
         self.assertEqual(rules[1000].minimumScale(), 0)
+        self.panel._apply_isoline_density("normal")
+        self.assertEqual(rules[200].minimumScale(), 0)
+        self.assertEqual(rules[200].maximumScale(), 0)
+
+    def test_very_sparse_keeps_disabled_200_hidden(self):
+        from qgis_xtopo.gui import projectpanel as pp
+
+        layer = self.panel._layer(pp.ISOLINES_LAYER)
+        rule = next(
+            item for item in layer.renderer().rootRule().children()
+            if item.label().strip() == "200"
+        )
+        self.panel._apply_isoline_density("very_sparse")
+        self.panel._apply_rule_state(rule, False)
+        self.assertFalse(rule.active())
+        self.assertEqual(rule.minimumScale(), 0)
+        self.assertEqual(rule.maximumScale(), 0)
+        # Возврат к «Обычно» восстанавливает принудительные 200 на обзоре.
+        self.panel._apply_isoline_density("normal")
+        self.assertTrue(rule.active())
+        self.assertEqual(rule.minimumScale(), 0)
+        self.assertEqual(rule.maximumScale(), 600_000)
 
     def test_density_keeps_rule_states(self):
         from qgis_xtopo.gui import projectpanel as pp

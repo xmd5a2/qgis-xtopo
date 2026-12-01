@@ -4102,6 +4102,10 @@ class ProjectPanel(QWidget):
                     level = int(rule.label().strip())
                 except ValueError:
                     continue
+                if level == 200:
+                    if int(round(rule.minimumScale())) != 0:
+                        return False
+                    continue
                 base = isoline_density.RENDER_SCALE.get(level)
                 if base and int(round(rule.minimumScale())) != base:
                     return False
@@ -4132,6 +4136,34 @@ class ProjectPanel(QWidget):
                     try:
                         level = int(rule.label().strip())
                     except ValueError:
+                        continue
+                    if level == 200:
+                        # В «Очень редко» 200-е остаются только до 1:600000,
+                        # на самом обзорном диапазоне — лишь 1000-е.
+                        enabled = (
+                            rule.active()
+                            and rule.maximumScale()
+                            < isoline_density.VERY_SPARSE_200_SCALE
+                        )
+                        limit = isoline_density.VERY_SPARSE_200_SCALE
+                        if name == isoline_density.VERY_SPARSE:
+                            target = (enabled, limit, 0)
+                        else:
+                            target = (
+                                True,
+                                0,
+                                0 if enabled else limit,
+                            )
+                        current = (
+                            rule.active(),
+                            int(round(rule.minimumScale())),
+                            int(round(rule.maximumScale())),
+                        )
+                        if current != target:
+                            rule.setActive(target[0])
+                            rule.setMinimumScale(float(target[1]))
+                            rule.setMaximumScale(float(target[2]))
+                            changed = True
                         continue
                     base = isoline_density.RENDER_SCALE.get(level)
                     if not base:
@@ -4441,6 +4473,18 @@ class ProjectPanel(QWidget):
         except ValueError:
             value = None
         if value == 200:
+            if (
+                isoline_density.project_density()
+                == isoline_density.VERY_SPARSE
+            ):
+                rule.setActive(enabled)
+                rule.setMinimumScale(
+                    float(isoline_density.VERY_SPARSE_200_SCALE)
+                    if enabled
+                    else 0.0
+                )
+                rule.setMaximumScale(0.0)
+                return
             rule.setActive(True)
             rule.setMinimumScale(0.0)
             rule.setMaximumScale(0.0 if enabled else 600000.0)
