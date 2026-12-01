@@ -319,7 +319,7 @@
   шаблоном, выражения правил генерируются из тех же диапазонов. Проверка —
   `PoiSuppressionTest`.
 - **Обзорные дороги.** В `highway main overview` на 1:1M и мельче
-  `secondary` виден с LOD 5, `tertiary`, `tertiary_link` и `unclassified` —
+  `secondary` виден с LOD 4, `tertiary`, `tertiary_link` и `unclassified` —
   с LOD 6; `motorway`/`trunk`/`primary` остаются без ограничений. Ближе
   1:1M правила прежние. На 1M+ ширина символов `700_*` уменьшена до 0,82
   прежней через data-defined `outlineWidth`; цвета и обводки не менялись.

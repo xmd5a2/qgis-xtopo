@@ -6,7 +6,7 @@
 
 ## Статус
 
-Реализовано в версии 0.26.55. Проверки: полный набор тестов (28/28),
+Реализовано в версии 0.26.56. Проверки: полный набор тестов (28/28),
 подготовка проектов старой и новой версией на одном охвате, рендер
 1:1M при LOD 4 и 6. Результаты замеров — в разделе 8.
 
@@ -102,14 +102,14 @@ score = 10 × (есть имя) + 3 × (есть wiki) + высота / 1000
 Для `highway main overview` при `@map_scale >= 1000000`:
 
 - motorway / trunk / primary — всегда;
-- secondary — только при `@level_of_detail >= 5`;
+- secondary — только при `@level_of_detail >= 4`;
 - tertiary, tertiary_link, unclassified — только при
   `@level_of_detail >= 6`.
 
 Условия:
 
 ```text
-secondary:     @map_scale < 1000000 OR @level_of_detail >= 5
+secondary:     @map_scale < 1000000 OR @level_of_detail >= 4
 tertiary:      @map_scale < 1000000 OR @level_of_detail >= 6
 tertiary_link: @map_scale < 1000000 OR @level_of_detail >= 6
 unclassified:  @map_scale < 1000000 OR @level_of_detail >= 6
@@ -126,7 +126,7 @@ unclassified:  @map_scale < 1000000 OR @level_of_detail >= 6
 |---|---|---|---|---|
 | Деревни | скрыты | скрыты | крупные | все, всегда |
 | Пики | приоритет + радиус 4 мм | приоритет + радиус 3 мм | приоритет + радиус 2,5 мм | приоритет + радиус 2,5 мм |
-| Дороги | motorway/trunk/primary | motorway/trunk/primary | + secondary | + tertiary/unclassified |
+| Дороги | motorway/trunk/primary | + secondary | + secondary | + tertiary/unclassified |
 | Ширина дорог | −15…20 % | −15…20 % | −15…20 % | −15…20 % |
 
 ## 6. Порядок работ
@@ -182,6 +182,10 @@ worktree на коммите `14e2f7b`, новая — рабочее дерев
 |---|---|---|
 | 4 | 0,704 с | 0,692 с |
 | 6 | 0,885 с | 0,882 с |
+
+Повторный замер после включения `secondary` на LOD 4 дал 0,705 с
+(LOD 4) и 0,934 с (LOD 6). Разброс между прогонами 5–10 %, поэтому
+изменение рендера — в пределах шума.
 
 На плотных пиках без остальных слоёв (2 000 вершин) кадр подорожал с
 0,344 до 0,383 с (+11 %): выражение радиуса пика считает `CASE` на

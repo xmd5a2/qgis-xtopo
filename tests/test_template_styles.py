@@ -2639,11 +2639,12 @@ class RoadOverviewLodTest(unittest.TestCase):
         )
         return bool(expression.evaluate(context))
 
-    def test_secondary_requires_lod5(self):
+    def test_secondary_requires_lod4(self):
         rule = self._rule("(highway = 'secondary')")
-        self.assertTrue(self._visible(rule, 999999, 4, "secondary"))
-        self.assertFalse(self._visible(rule, 1000000, 4, "secondary"))
-        self.assertTrue(self._visible(rule, 1000000, 5, "secondary"))
+        self.assertTrue(self._visible(rule, 999999, 3, "secondary"))
+        self.assertFalse(self._visible(rule, 1000000, 3, "secondary"))
+        self.assertTrue(self._visible(rule, 1000000, 4, "secondary"))
+        self.assertTrue(self._visible(rule, 2000000, 4, "secondary"))
 
     def test_tertiary_requires_lod6(self):
         for base, highway in (
