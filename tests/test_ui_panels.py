@@ -1889,6 +1889,36 @@ class ExportPreviewDialogTest(unittest.TestCase):
         self.assertFalse(single.thumbnail_panel.isVisibleTo(single))
         self.assertFalse(single.navigation.isVisibleTo(single))
 
+    def test_thumbnails_keep_page_aspect(self):
+        """Миниатюры не растягиваются под размер первого листа."""
+        from qgis.PyQt.QtCore import QSize
+        from qgis.PyQt.QtGui import QColor, QImage
+        from qgis_xtopo.gui.exportpreview import ExportPreviewDialog, _enum
+
+        images = []
+        for width, height in ((100, 140), (280, 100)):
+            image = QImage(
+                width, height, _enum(QImage, "Format", "Format_ARGB32")
+            )
+            image.fill(QColor(40, 90, 140))
+            images.append(image)
+        dialog = ExportPreviewDialog(images)
+        self.addCleanup(dialog.deleteLater)
+        icon_size = dialog.thumbnails.iconSize()
+        self.assertEqual(icon_size, QSize(200, 280))
+        portrait = dialog.thumbnails.item(0).icon().pixmap(icon_size)
+        landscape = dialog.thumbnails.item(1).icon().pixmap(icon_size)
+        self.assertEqual(portrait.size(), icon_size)
+        self.assertEqual(landscape.size(), icon_size)
+        # Портретная миниатюра заполняет холст, альбомная — вписана
+        # с прозрачными полями сверху и снизу, а не растянута.
+        self.assertEqual(
+            portrait.toImage().pixelColor(100, 5).alpha(), 255
+        )
+        self.assertEqual(
+            landscape.toImage().pixelColor(100, 5).alpha(), 0
+        )
+
     def test_wheel_on_thumbnails_switches_sheets(self):
         from qgis.PyQt.QtCore import QPoint
 

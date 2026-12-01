@@ -604,22 +604,37 @@ class ExportPreviewDialog(QDialog):
     def _fill_thumbnails(self):
         if not self._images:
             return
-        first = self._images[0]
-        height = 200
-        if first.width():
-            height = max(80, round(
-                THUMBNAIL_WIDTH * first.height() / first.width()
-            ))
+        # Общий холст по самой высокой странице: QIcon иначе растягивает
+        # альбомную миниатюру до размера портретной (или наоборот), и
+        # лента перестаёт соответствовать листам.
+        height = 80
+        for image in self._images:
+            if image.width():
+                height = max(height, round(
+                    THUMBNAIL_WIDTH * image.height() / image.width()
+                ))
         icon_size = QSize(THUMBNAIL_WIDTH, height)
         self.thumbnails.setIconSize(icon_size)
-        self.thumbnails.setGridSize(QSize(216, height + 26))
+        self.thumbnails.setGridSize(QSize(THUMBNAIL_WIDTH + 16, height + 26))
         for number, image in enumerate(self._images, 1):
             thumbnail = image.scaled(
                 icon_size,
                 _enum(Qt, "AspectRatioMode", "KeepAspectRatio"),
                 _enum(Qt, "TransformationMode", "SmoothTransformation"),
             )
-            pixmap = QPixmap.fromImage(thumbnail)
+            pixmap = QPixmap(icon_size)
+            pixmap.fill(QColor(0, 0, 0, 0))
+            painter = QPainter(pixmap)
+            try:
+                painter.drawImage(
+                    QPointF(
+                        (icon_size.width() - thumbnail.width()) / 2.0,
+                        (icon_size.height() - thumbnail.height()) / 2.0,
+                    ),
+                    thumbnail,
+                )
+            finally:
+                painter.end()
             icon = QIcon()
             icon.addPixmap(pixmap, _enum(QIcon, "Mode", "Normal"))
             icon.addPixmap(pixmap, _enum(QIcon, "Mode", "Selected"))
