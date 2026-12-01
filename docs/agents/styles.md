@@ -24,6 +24,11 @@
   `admin_level_4_proc.sqlite` у регионов) не добавлять. Проверки —
   `AdminBoundaryOrderTest`, `OpenBorderAdminLabelTest`,
   `RegionBoundaryLabelTest`, `AdminBoundaryDrawingTest`.
+- **Осыпь рисуется поверх ледника.** Слой `scree` стоит в дереве выше
+  группы `glacier`: у осыпи нет заливки, только точки, поэтому точки
+  ложатся поверх голубой заливки ледника. Из ледника осыпь не вырезается
+  (пары `glacier`/`scree` в `core/polygon_overlaps.py` нет). Проверка —
+  `LandcoverLayerOrderTest.test_scree_stays_above_glacier`.
 - **Грязь (`natural=mud`) — копия болота с фоном `#E3CCB4`**: слой `mud`
   лежит в группе `wetland` выше самого болота. Стиль повторяет `wetland`:
   та же SVG-штриховка `../icons/wetland.svg` и те же полосы масштаба

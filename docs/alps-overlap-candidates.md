@@ -90,11 +90,15 @@ tuebingen-regbez
 
 В raw-проекте также проявились уже обработанные пары: `farmland`→`farmyard`
 (~260), `grass`→`landuse_residential` (~203), `farmland`→`orchard` (~165),
-`glacier`→`bare_rock` (~115), `glacier`→`scree` (~67),
+`glacier`→`bare_rock` (~115),
 `grass`→`industrial` (~65), `water`→`shingle` (~60),
 `grass`→`vineyard` (~48), `grass`→`sand` (~30), `water`→`beach` (~10),
 `grass`→`beach` (~9). Это подтверждает, что скан находит известные случаи;
 отдельных действий по ним не нужно.
+
+`glacier`→`scree` (~67) из списка убран по решению автора: у осыпи нет
+заливки, и точки рисуются поверх ледника — слой `scree` стоит в дереве
+выше `glacier`.
 
 ## Как продолжить на другой машине
 

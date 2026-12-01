@@ -49,7 +49,6 @@ DEFAULT_PAIRS = (
     ("wetland", "shingle"),
     ("wetland", "scrub"),
     ("wetland", "water_intermittent"),
-    ("glacier", "scree"),
     ("glacier", "bare_rock"),
     ("wood", "landuse_residential"),
     ("wood", "bare_rock"),

@@ -860,6 +860,14 @@ class LandcoverLayerOrderTest(unittest.TestCase):
         self.assertLess(self.order.index("mud"), self.order.index("wetland"))
         self.assertLess(self.order.index("mud"), self.order.index("water"))
 
+    def test_scree_stays_above_glacier(self):
+        # У осыпи нет заливки, только точки: она рисуется поверх ледника
+        # и не вырезается из него (пары glacier/scree в overlaps нет).
+        self.assertLess(
+            self.order.index("scree"), self.order.index("glacier"),
+            "осыпь должна рисоваться поверх ледника",
+        )
+
 
 class WoodLabelPlacementTest(unittest.TestCase):
     """Лес подписывается внутри полигона, отдельный слой линий не нужен."""

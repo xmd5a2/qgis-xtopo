@@ -4760,7 +4760,6 @@ class PolygonOverlapTest(unittest.TestCase):
             ("wetland", "water_intermittent"),
             ("grass", "beach"),
             ("grass", "shingle"),
-            ("glacier", "scree"),
             ("glacier", "bare_rock"),
             ("farmland", "allotments"),
             ("farmland", "greenhouse_horticulture"),
