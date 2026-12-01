@@ -616,6 +616,21 @@ def _layer_has_features(path):
         return True
 
 
+ADMIN_LINE_SOURCES = {
+    "2": ("admin_level_2_lines", "admin_level_2_dissolved"),
+    "4": ("admin_level_4_lines", "admin_level_4_proc"),
+}
+
+
+def _admin_line_source_has_features(directory, level):
+    """Есть ли линии, из которых fallback строит названия уровня."""
+    for name in ADMIN_LINE_SOURCES.get(level, ()):
+        path = Path(directory) / f"{name}.sqlite"
+        if path.exists() and _layer_has_features(path):
+            return True
+    return False
+
+
 def _admin_relation_layer_ids(path):
     """Число объектов слоя названий и id представленных отношений."""
     try:
@@ -1020,12 +1035,28 @@ class Pipeline:
                 f"admin_level_{level}_relation.sqlite"
             )
             count, existing = _admin_relation_layer_ids(target)
-            if count == 0:
-                missing[level] = None
-                continue
-            source_ids = set(
-                ((names or {}).get(level) or {}).get("relations", {})
+            lines_path = self.config.vector_dir / (
+                f"admin_level_{level}_lines.sqlite"
             )
+            line_ways = _line_way_ids(lines_path)
+            if count == 0:
+                # Пустой слой собирается из линий целиком, но только
+                # если линии в вырезе действительно есть.  Иначе
+                # fallback тянул бы границы всей выгрузки ради полос,
+                # которым неоткуда взяться.  Без `_lines` берутся
+                # `_dissolved`/`_proc`, как и в самом fallback.
+                if line_ways or _admin_line_source_has_features(
+                    self.config.vector_dir, level
+                ):
+                    missing[level] = None
+                continue
+            entry = (names or {}).get(level) or {}
+            source_ids = set(entry.get("relations", {}))
+            present = _admin_relation_ids_for_ways(entry, line_ways)
+            if present:
+                # Отношения за пределами выреза не должны считаться
+                # недостающими: их члены всё равно не попадут в слой.
+                source_ids &= present
             absent = source_ids - existing
             if absent:
                 missing[level] = absent
@@ -1033,11 +1064,16 @@ class Pipeline:
 
     def _admin_fallback_needed(self):
         """Есть ли уровень, для которого нужно собирать названия из линий."""
-        for level in ("admin_level_2", "admin_level_4"):
-            target = self.config.vector_dir / f"{level}_relation.sqlite"
+        for level in ("2", "4"):
+            target = self.config.vector_dir / (
+                f"admin_level_{level}_relation.sqlite"
+            )
             if target.exists() and _layer_has_features(target):
                 continue
-            return True
+            if _admin_line_source_has_features(
+                self.config.vector_dir, level
+            ):
+                return True
         return False
 
     def _admin_name_fallback(self, source=None, names=None, missing=None):
@@ -3445,7 +3481,10 @@ def _line_feature_ids(path):
     """Идентификаторы ``@id`` уже записанных линий."""
     from osgeo import ogr
 
-    dataset = ogr.Open(str(path))
+    try:
+        dataset = ogr.Open(str(path))
+    except Exception:  # noqa: BLE001 - gdal.UseExceptions() бросает сюда
+        return set()
     if dataset is None:
         return set()
     layer = dataset.GetLayer(0)
@@ -3459,6 +3498,31 @@ def _line_feature_ids(path):
         if value:
             result.add(str(value))
     dataset = None
+    return result
+
+
+def _line_way_ids(path):
+    """id way из ``@id`` уже записанных линий."""
+    return {
+        way_id for way_id in (
+            _way_id_from_value(value) for value in _line_feature_ids(path)
+        ) if way_id is not None
+    }
+
+
+def _admin_relation_ids_for_ways(entry, way_ids):
+    """id отношений, в которые входят заданные way.
+
+    По размеченным линиям выреза видно, какие отношения здесь вообще
+    представлены.  Границы остальных лежат за пределами охвата, и
+    тянуть их члены через ``osmium getid`` не нужно.
+    """
+    result = set()
+    way_relations = (entry or {}).get("way_relations", {})
+    for way_id in way_ids:
+        for relation_id, _tags in way_relations.get(way_id, ()):
+            if relation_id is not None:
+                result.add(relation_id)
     return result
 
 

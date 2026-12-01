@@ -1109,6 +1109,43 @@ class RelationMemberWaysTest(unittest.TestCase):
         )
         self.assertIn(("w", 1, "outer"), admin_relations["2"][1][0])
 
+    def test_admin_relation_outside_bbox_is_not_cached(self):
+        """Отношения за пределами охвата не попадают в кэш подписей.
+
+        Иначе fallback считал бы их отсутствующими в слое названий и
+        тянул бы их границы через osmium getid по всей выгрузке.
+        """
+        names, index, field_sets, field_names = self._admin_states()
+        opl = "\n".join(self.ADMIN_RING + [
+            "n10 v1 dV c0 t i0 u T x10 y10",
+            "n11 v1 dV c0 t i0 u T x11 y10",
+            "n12 v1 dV c0 t i0 u T x11 y11",
+            "n13 v1 dV c0 t i0 u T x10 y11",
+            (
+                "w10 v1 dV c0 t i0 u "
+                "Tadmin_level=4,boundary=administrative Nn10,n11,n12,n13,n10"
+            ),
+            (
+                "r1 v1 dV c0 t i0 u "
+                "Tadmin_level=2,boundary=administrative,name=Country "
+                "Mw1@outer"
+            ),
+            (
+                "r10 v1 dV c0 t i0 u "
+                "Tadmin_level=4,boundary=administrative,name=Outside "
+                "Mw10@outer"
+            ),
+        ])
+        admin_relations = {}
+        self._run(
+            opl, names, index, field_sets, field_names,
+            admin_relations=admin_relations,
+        )
+        self.assertEqual(
+            admin_relations["2"][1][1]["name"], "Country"
+        )
+        self.assertNotIn("4", admin_relations)
+
     def test_complete_admin_relation_covers_way(self):
         """Полное отношение того же уровня уже содержит контур way."""
         names, index, field_sets, field_names = self._admin_states()

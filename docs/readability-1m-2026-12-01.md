@@ -18,8 +18,8 @@
 - `fit_project_extent` уже компенсирует magnification, поэтому видимый
   охват остаётся прежним; крупнее становятся значки и подписи, а не
   охват карты.
-- Обновить комментарии в `core/project.py`, строку в `README.md` и
-  `test_set_canvas_magnification` (ожидаемое значение `2.0`).
+- Комментарии в `core/project.py`, строка в `README.md` и
+  `test_set_canvas_magnification` обновлены под 150 %.
 
 ## 2. Деревни
 

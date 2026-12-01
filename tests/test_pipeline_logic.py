@@ -2712,8 +2712,30 @@ class AdminNameFallbackTest(unittest.TestCase):
             self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
         )
         missing = pipeline._admin_missing_relations(names)
-        self.assertIsNone(missing["2"])
+        # Для уровня 2 нет ни слоя названий, ни линий: собирать полосы
+        # не из чего, поэтому уровень не попадает в fallback.
+        self.assertNotIn("2", missing)
         self.assertEqual(missing["4"], {2})
+
+    def test_missing_regions_ignore_relations_outside_bbox(self):
+        """Отношение без линий в вырезе не считается отсутствующим.
+
+        Иначе fallback тянул бы через osmium границы всей выгрузки,
+        хотя в охвате нет ни одной их линии.
+        """
+        pipeline, _source, _target, names = self._partial_region_case()
+        names["4"]["relations"][3] = {
+            "admin_level": "4", "name": "Region C",
+        }
+        missing = pipeline._admin_missing_relations(names)
+        self.assertEqual(missing["4"], {2})
+
+    def test_empty_name_layer_without_lines_skips_fallback(self):
+        """Без линий в вырезе собирать названия не из чего."""
+        pipeline = Pipeline(
+            self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
+        )
+        self.assertEqual(pipeline._admin_missing_relations({}), {})
 
     def _partial_region_case(self):
         """Слой названий с готовым регионом A и линией границы A/B."""

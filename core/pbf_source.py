@@ -759,6 +759,64 @@ def _ring_geometry(points):
     return polygon
 
 
+def _way_bounds(refs, nodes):
+    """Габариты way по узлам: (запад, восток, юг, север)."""
+    min_lon = min_lat = float("inf")
+    max_lon = max_lat = float("-inf")
+    for node_id in refs:
+        position = nodes.get(node_id)
+        if position is None:
+            continue
+        lon, lat = position
+        if lon < min_lon:
+            min_lon = lon
+        if lon > max_lon:
+            max_lon = lon
+        if lat < min_lat:
+            min_lat = lat
+        if lat > max_lat:
+            max_lat = lat
+    if min_lon > max_lon:
+        return None
+    return min_lon, max_lon, min_lat, max_lat
+
+
+def _relation_touches_bbox(relation, ways, nodes, bbox_geometry):
+    """Пересекает ли граница отношения рамку охвата.
+
+    Границы админ-отношений в полной выгрузке лежат по всему миру, а для
+    подписей нужны только те, что попадают в вырез.  Габариты way-членов
+    достаточны: если ни один член не задевает рамку, отношение не даст
+    ни линии, ни полосы подписи.  Члены за пределами выгрузки пропускаются,
+    а если у присутствующего way не нашлось узлов, решение не принимается —
+    отношение остаётся в кэше.
+    """
+    if bbox_geometry is None:
+        return True
+    min_lon, max_lon, min_lat, max_lat = bbox_geometry.GetEnvelope()
+    members, _tags = relation
+    unknown = False
+    for kind, ref, _role in members:
+        if kind != "w":
+            continue
+        if ref not in ways:
+            # Член за пределами выгрузки: в вырез он всё равно не
+            # попадёт, поэтому решать по нему нечего.
+            continue
+        refs, _way_tags = ways[ref]
+        bounds = _way_bounds(refs, nodes)
+        if bounds is None:
+            unknown = True
+            continue
+        way_min_lon, way_max_lon, way_min_lat, way_max_lat = bounds
+        if (
+            way_min_lon <= max_lon and way_max_lon >= min_lon
+            and way_min_lat <= max_lat and way_max_lat >= min_lat
+        ):
+            return True
+    return unknown
+
+
 def _recover_relation_member_ways(config, index, handles, feature_files,
                                   field_names, pbf_dir, field_sets, seen,
                                   paths, bbox_geometry, cancel, progress,
@@ -834,10 +892,15 @@ def _recover_relation_member_ways(config, index, handles, feature_files,
         # уже прочитаны, поэтому второй проход osmium не нужен.
         for relation_id, (members, tags) in relations.items():
             level = tags.get("admin_level", "")
-            if level in ("2", "4"):
-                admin_relations.setdefault(level, {}).setdefault(
-                    relation_id, (members, tags)
-                )
+            if level not in ("2", "4"):
+                continue
+            if not _relation_touches_bbox(
+                (members, tags), ways, nodes, bbox_geometry
+            ):
+                continue
+            admin_relations.setdefault(level, {}).setdefault(
+                relation_id, (members, tags)
+            )
     if not ways:
         return 0
 
