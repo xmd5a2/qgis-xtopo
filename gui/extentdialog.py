@@ -602,7 +602,11 @@ class RectangleMapTool(QgsMapTool):
 
 
 class ExtentHandles(QgsMapCanvasItem):
-    """Квадратные маркеры рамки охвата: углы и середины сторон."""
+    """Квадратные маркеры углов рамки охвата.
+
+    Середины сторон отдельными маркерами не отмечаются: сторону можно
+    тянуть в любой её точке, поэтому весь периметр остаётся активным.
+    """
 
     def __init__(self, canvas, tool):
         super().__init__(canvas)
@@ -627,22 +631,19 @@ class ExtentHandles(QgsMapCanvasItem):
             painter.drawRect(
                 QRectF(point.x() - 4, point.y() - 4, 8, 8)
             )
-        # Маркеры сторон меньше угловых: сторона меняет только одну ось.
-        for point in self.tool.side_positions():
-            painter.drawRect(
-                QRectF(point.x() - 3, point.y() - 3, 6, 6)
-            )
 
 
 class ExtentPanTool(QgsMapToolPan):
-    """Перетаскивание карты; рамка двигается и меняет размер за маркеры.
+    """Перетаскивание карты; рамка двигается и меняет размер за периметр.
 
-    У рамки восемь маркеров: четыре угла меняют обе стороны сразу,
-    четыре середины сторон — только свою.  Так рамку можно растянуть
-    по ширине или высоте, не задевая соседнюю сторону.
+    Видимые маркеры есть только у углов: угол меняет обе стороны.
+    Любая точка стороны периметра меняет только свою ось, поэтому
+    рамку можно растянуть по ширине или высоте, не задевая соседнюю
+    сторону, без отдельных маркеров посередине.
     """
 
     CORNER_COUNT = 4
+    EDGE_TOLERANCE = 8.0
 
     def __init__(self, canvas, extent_provider, extent_shower=None,
                  extent_changed=None, extent_finished=None):
@@ -689,31 +690,52 @@ class ExtentPanTool(QgsMapToolPan):
             for corner in self._corners(rectangle)
         ]
 
-    def side_positions(self):
-        """Середины сторон: левая, правая, нижняя, верхняя."""
-        rectangle = self._normalized_extent()
-        if rectangle is None:
-            return []
-        middle_x = (rectangle.xMinimum() + rectangle.xMaximum()) / 2
-        middle_y = (rectangle.yMinimum() + rectangle.yMaximum()) / 2
-        points = (
-            QgsPointXY(rectangle.xMinimum(), middle_y),
-            QgsPointXY(rectangle.xMaximum(), middle_y),
-            QgsPointXY(middle_x, rectangle.yMinimum()),
-            QgsPointXY(middle_x, rectangle.yMaximum()),
-        )
-        return [self.toCanvasCoordinates(point) for point in points]
+    def _screen_rect(self):
+        """Рамка в координатах холста: края и углы для попадания мышью."""
+        points = self.corner_positions()
+        if len(points) != 4:
+            return None
+        left = min(point.x() for point in points)
+        right = max(point.x() for point in points)
+        top = min(point.y() for point in points)
+        bottom = max(point.y() for point in points)
+        return QRectF(left, top, right - left, bottom - top)
 
-    def handle_positions(self):
-        """Все маркеры: сначала углы, затем середины сторон."""
-        return self.corner_positions() + self.side_positions()
+    def _zone_at(self, position):
+        """Угол, сторона периметра или None.
 
-    def _handle_at(self, position):
-        for index, point in enumerate(self.handle_positions()):
-            if abs(point.x() - position.x()) <= 8 and abs(
-                point.y() - position.y()
-            ) <= 8:
-                return index
+        Номера совпадают с ``_resize``: 0–3 — углы, 4–7 — левая,
+        правая, нижняя и верхняя стороны.  Сторона ловится по всей
+        длине, а не только посередине.
+        """
+        rect = self._screen_rect()
+        if rect is None:
+            return None
+        tolerance = self.EDGE_TOLERANCE
+        x, y = position.x(), position.y()
+        near_left = abs(x - rect.left()) <= tolerance
+        near_right = abs(x - rect.right()) <= tolerance
+        near_top = abs(y - rect.top()) <= tolerance
+        near_bottom = abs(y - rect.bottom()) <= tolerance
+        within_x = rect.left() - tolerance <= x <= rect.right() + tolerance
+        within_y = rect.top() - tolerance <= y <= rect.bottom() + tolerance
+        if within_x and within_y:
+            if near_left and near_top:
+                return 3
+            if near_right and near_top:
+                return 2
+            if near_right and near_bottom:
+                return 1
+            if near_left and near_bottom:
+                return 0
+        if within_y and near_left:
+            return 4
+        if within_y and near_right:
+            return 5
+        if within_x and near_bottom:
+            return 6
+        if within_x and near_top:
+            return 7
         return None
 
     def _extent_at(self, position):
@@ -744,11 +766,11 @@ class ExtentPanTool(QgsMapToolPan):
     def canvasPressEvent(self, event):
         if event.button() == _right_button():
             # Правая кнопка панорамирует и в режиме без инструмента выбора:
-            # левая уже занята перетаскиванием рамки и её маркеров.
+            # левая уже занята перетаскиванием рамки и её периметра.
             self._start_pan(event.pos())
             return
         if event.button() == _left_button():
-            handle = self._handle_at(event.pos())
+            handle = self._zone_at(event.pos())
             rectangle = self._normalized_extent()
             if handle is not None and rectangle is not None:
                 self._start_extent = rectangle
@@ -781,7 +803,7 @@ class ExtentPanTool(QgsMapToolPan):
         return Qt.SizeVerCursor
 
     def _hover_cursor(self, position):
-        handle = self._handle_at(position)
+        handle = self._zone_at(position)
         if handle is not None:
             return self._resize_cursor(handle)
         if self._extent_at(position) is not None:
@@ -1158,7 +1180,8 @@ class ExtentPanel(QWidget):
             hint_text = (
                 "Перетаскивайте карту мышью левой или правой кнопкой, "
                 "колесом меняйте масштаб. Готовую рамку можно тянуть прямо "
-                "за неё, а за маркеры углов и сторон — менять размер. "
+                "за неё: за угол — менять обе стороны, а за любую точку "
+                "стороны периметра — только ширину или высоту. "
                 "Кнопка с иконкой прямоугольника рисует новую рамку. "
                 "Охват применяется "
                 "сразу; для подготовки данных нажмите «Подготовить данные» "
@@ -1168,7 +1191,8 @@ class ExtentPanel(QWidget):
             hint_text = (
                 "Перетаскивайте карту мышью левой или правой кнопкой, "
                 "колесом меняйте масштаб. Готовую рамку можно тянуть прямо "
-                "за неё, а за маркеры углов и сторон — менять размер. "
+                "за неё: за угол — менять обе стороны, а за любую точку "
+                "стороны периметра — только ширину или высоту. "
                 "Кнопка с иконкой прямоугольника рисует новую рамку. "
                 "Затем нажмите "
                 "«Использовать охват»."

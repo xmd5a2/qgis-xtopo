@@ -1257,12 +1257,11 @@ class PipelineIntegrationTest(unittest.TestCase):
         canvas.setDestinationCrs(crs)
         canvas.setExtent(QgsRectangle(0, 0, 1000, 1000))
         original = QgsRectangle(100, 100, 400, 300)
-        tool = SheetEditMapTool(canvas, [(original, crs)], 1.0)
+        tool = SheetEditMapTool(canvas, [(original, crs)], 1.5)
         try:
-            # Восемь маркеров: четыре угла и четыре середины сторон.
+            # Видимые маркеры только у углов; стороны ловятся по всему
+            # периметру, без маркеров посередине.
             self.assertEqual(len(tool.corner_positions()), 4)
-            self.assertEqual(len(tool.side_positions()), 4)
-            self.assertEqual(len(tool.handle_positions()), 8)
             tool._index = 0
             tool._handle = None
             tool._original = QgsRectangle(original)
@@ -1271,9 +1270,8 @@ class PipelineIntegrationTest(unittest.TestCase):
             moved = tool._current_rectangle(QgsPointXY(200, 180))
             self.assertEqual(moved, QgsRectangle(150, 130, 450, 330))
 
-            # Угол держит пропорции самого листа (1,5), а не страницы
-            # (1,0): ориентацию листа могли сменить после рисования.
-            corner = tool.handle_positions()[2]
+            # Угол держит стандартные пропорции страницы (1,5).
+            corner = tool.corner_positions()[2]
             tool.canvasPressEvent(Event(corner, Qt.LeftButton))
             self.assertAlmostEqual(tool._operation_aspect, 1.5)
             previews = []
@@ -1304,16 +1302,52 @@ class PipelineIntegrationTest(unittest.TestCase):
             )
             self.assertTrue(edited)
 
-            # Маркер стороны двигает только эту сторону.
-            tool._index = 0
-            tool._handle = 5
-            tool._operation = "resize"
-            tool._original = QgsRectangle(original)
+            # Сторона ловится в любой точке периметра, а не только
+            # посередине.  Пропорции листа при этом сохраняются:
+            # растёт и перпендикулярная сторона.
+            corners = tool.corner_positions()
+            top_right = corners[2]
+            bottom_right = corners[1]
+            side = QPoint(
+                top_right.x(),
+                top_right.y()
+                + (bottom_right.y() - top_right.y()) // 4,
+            )
+            self.assertEqual(tool._zone_at(side, original, crs), 5)
+            top_left = corners[3]
+            bottom_left = corners[0]
+            left_side = QPoint(
+                top_left.x(),
+                top_left.y()
+                + (bottom_left.y() - top_left.y()) // 4,
+            )
+            top_side = QPoint(
+                top_left.x()
+                + (top_right.x() - top_left.x()) // 4,
+                top_left.y(),
+            )
+            bottom_side = QPoint(
+                bottom_left.x()
+                + (bottom_right.x() - bottom_left.x()) // 4,
+                bottom_left.y(),
+            )
+            self.assertEqual(tool._zone_at(left_side, original, crs), 4)
+            self.assertEqual(tool._zone_at(top_side, original, crs), 7)
+            self.assertEqual(
+                tool._zone_at(bottom_side, original, crs), 6
+            )
+            tool.canvasPressEvent(Event(side, Qt.LeftButton))
+            self.assertEqual(tool._operation, "resize")
+            self.assertEqual(tool._handle, 5)
+            self.assertAlmostEqual(tool._operation_aspect, 1.5)
             widened = tool._current_rectangle(QgsPointXY(500, 200))
             self.assertEqual(widened.xMinimum(), 100)
-            self.assertEqual(widened.yMinimum(), 100)
-            self.assertEqual(widened.yMaximum(), 300)
             self.assertEqual(widened.xMaximum(), 500)
+            self.assertAlmostEqual(
+                widened.width() / widened.height(), 1.5
+            )
+            self.assertAlmostEqual(widened.center().y(), 200)
+            tool.canvasReleaseEvent(Event(side, Qt.LeftButton))
 
             self.assertEqual(tool._cursor_for_hit(0, 0), "SizeBDiagCursor")
             self.assertEqual(tool._cursor_for_hit(0, 2), "SizeBDiagCursor")
@@ -4576,13 +4610,12 @@ class PipelineIntegrationTest(unittest.TestCase):
                 dialog._draw_tool.band.strokeColor(), FRAME_COLOR
             )
             self.assertTrue(dialog._pan_tool.handles.isVisible())
-            # Восемь маркеров: четыре угла и четыре середины сторон.
-            handles = dialog._pan_tool.handle_positions()
-            self.assertEqual(len(handles), 8)
-            self.assertEqual(len(dialog._pan_tool.corner_positions()), 4)
-            self.assertEqual(len(dialog._pan_tool.side_positions()), 4)
+            # Видимые маркеры только у углов; стороны ловятся по всему
+            # периметру, без отдельных маркеров посередине.
+            corners = dialog._pan_tool.corner_positions()
+            self.assertEqual(len(corners), 4)
             self.assertEqual(
-                dialog._pan_tool._resize_cursor(5), Qt.SizeHorCursor
+                dialog._pan_tool._resize_cursor(4), Qt.SizeHorCursor
             )
             self.assertEqual(
                 dialog._pan_tool._resize_cursor(6), Qt.SizeVerCursor
@@ -4590,8 +4623,9 @@ class PipelineIntegrationTest(unittest.TestCase):
 
             # Угловой маркер меняет размер рамки, противоположный угол стоит.
             before_resize = QgsRectangle(dialog._drawn_extent)
-            corner = handles[2]
+            corner = corners[2]
             tool = dialog._pan_tool
+            self.assertEqual(tool._zone_at(corner), 2)
             tool.canvasPressEvent(
                 Event(_left_button(), corner, _left_button())
             )
@@ -4614,10 +4648,19 @@ class PipelineIntegrationTest(unittest.TestCase):
                 Event(_left_button(), corner + QPoint(40, 30))
             )
 
-            # Маркер стороны двигает только эту сторону: ширина растёт,
-            # высота и противоположный край остаются на месте.
+            # Сторона двигается в любой точке периметра, не только
+            # посередине: ширина растёт, высота и противоположный край
+            # остаются на месте.
             before_side = QgsRectangle(dialog._drawn_extent)
-            side = dialog._pan_tool.handle_positions()[5]
+            corners = tool.corner_positions()
+            right_top = corners[2]
+            right_bottom = corners[1]
+            side = QPoint(
+                right_top.x(),
+                right_top.y()
+                + (right_bottom.y() - right_top.y()) // 4,
+            )
+            self.assertEqual(tool._zone_at(side), 5)
             tool.canvasPressEvent(
                 Event(_left_button(), side, _left_button())
             )

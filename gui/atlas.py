@@ -260,7 +260,11 @@ class SheetSizeLabels(QgsMapCanvasItem):
 
 
 class SheetHandles(QgsMapCanvasItem):
-    """Square handles of editable atlas sheets: corners and side middles."""
+    """Square handles of editable atlas sheets: corners only.
+
+    A side has no separate midpoint handle: dragging any point of the
+    perimeter resizes that side, while the sheet keeps its proportions.
+    """
 
     def __init__(self, canvas, tool):
         super().__init__(canvas)
@@ -283,15 +287,13 @@ class SheetHandles(QgsMapCanvasItem):
         painter.setBrush(QColor(255, 255, 255, 245))
         for point in self.tool.corner_positions():
             painter.drawRect(QRectF(point.x() - 4, point.y() - 4, 8, 8))
-        # Маркеры сторон меньше: сторона меняет только одну ось.
-        for point in self.tool.side_positions():
-            painter.drawRect(QRectF(point.x() - 3, point.y() - 3, 6, 6))
 
 
 class SheetEditMapTool(_RightButtonPan, QgsMapTool):
-    """Move atlas sheets and resize them by their corners and sides."""
+    """Move atlas sheets and resize them by any point of the perimeter."""
 
     CORNER_COUNT = 4
+    EDGE_TOLERANCE = 8.0
 
     sheetEdited = pyqtSignal(int, object)
     sheetActivated = pyqtSignal(int)
@@ -347,26 +349,20 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
             QgsPointXY(rectangle.xMinimum(), rectangle.yMaximum()),
         )
 
-    @staticmethod
-    def _sides(rectangle):
-        middle_x = (rectangle.xMinimum() + rectangle.xMaximum()) / 2
-        middle_y = (rectangle.yMinimum() + rectangle.yMaximum()) / 2
-        return (
-            QgsPointXY(rectangle.xMinimum(), middle_y),
-            QgsPointXY(rectangle.xMaximum(), middle_y),
-            QgsPointXY(middle_x, rectangle.yMinimum()),
-            QgsPointXY(middle_x, rectangle.yMaximum()),
-        )
-
     def _screen(self, point, crs):
         return self.toCanvasCoordinates(self._to_canvas(point, crs))
 
-    def _sheet_handles(self, rectangle, crs):
-        """Экранные маркеры листа: сначала углы, затем середины сторон."""
-        return [
+    def _screen_rect(self, rectangle, crs):
+        """Рамка листа в координатах холста."""
+        points = [
             self._screen(point, crs)
-            for point in self._corners(rectangle) + self._sides(rectangle)
+            for point in self._corners(rectangle)
         ]
+        left = min(point.x() for point in points)
+        right = max(point.x() for point in points)
+        top = min(point.y() for point in points)
+        bottom = max(point.y() for point in points)
+        return QRectF(left, top, right - left, bottom - top)
 
     def corner_positions(self):
         return [
@@ -375,27 +371,47 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
             for point in self._corners(rectangle)
         ]
 
-    def side_positions(self):
-        return [
-            self._screen(point, crs)
-            for rectangle, crs in self.sheets
-            for point in self._sides(rectangle)
-        ]
+    def _zone_at(self, position, rectangle, crs):
+        """Угол или сторона листа под курсором.
 
-    def handle_positions(self):
-        """Все маркеры листов: углы, затем середины сторон."""
-        return self.corner_positions() + self.side_positions()
+        Номера те же, что в ``_current_rectangle``: 0–3 — углы, 4–7 —
+        левая, правая, нижняя и верхняя стороны.  Сторона ловится по
+        всей длине, отдельных маркеров посередине нет.
+        """
+        rect = self._screen_rect(rectangle, crs)
+        tolerance = self.EDGE_TOLERANCE
+        x, y = position.x(), position.y()
+        near_left = abs(x - rect.left()) <= tolerance
+        near_right = abs(x - rect.right()) <= tolerance
+        near_top = abs(y - rect.top()) <= tolerance
+        near_bottom = abs(y - rect.bottom()) <= tolerance
+        within_x = rect.left() - tolerance <= x <= rect.right() + tolerance
+        within_y = rect.top() - tolerance <= y <= rect.bottom() + tolerance
+        if within_x and within_y:
+            if near_left and near_top:
+                return 3
+            if near_right and near_top:
+                return 2
+            if near_right and near_bottom:
+                return 1
+            if near_left and near_bottom:
+                return 0
+        if within_y and near_left:
+            return 4
+        if within_y and near_right:
+            return 5
+        if within_x and near_bottom:
+            return 6
+        if within_x and near_top:
+            return 7
+        return None
 
     def _hit(self, position, map_point):
         for index in range(len(self.sheets) - 1, -1, -1):
             rectangle, crs = self.sheets[index]
-            for handle, screen in enumerate(
-                self._sheet_handles(rectangle, crs)
-            ):
-                if abs(screen.x() - position.x()) <= 8 and abs(
-                    screen.y() - position.y()
-                ) <= 8:
-                    return index, handle
+            handle = self._zone_at(position, rectangle, crs)
+            if handle is not None:
+                return index, handle
         for index in range(len(self.sheets) - 1, -1, -1):
             rectangle, crs = self.sheets[index]
             if rectangle.contains(self._to_sheet(map_point, crs)):
@@ -419,14 +435,17 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
             self._operation = "move"
         else:
             self._operation = "resize"
-            # Углы держат пропорции самого листа: у листов бывает своя
-            # ориентация, если её сменили после рисования.
-            if self._original.width() > 0 and self._original.height() > 0:
-                self._operation_aspect = (
-                    self._original.width() / self._original.height()
-                )
+            # Лист всегда держит стандартный аспект страницы своей
+            # ориентации: у листов бывает своя ориентация, если её
+            # сменили после рисования.  Сырой аспект не используем,
+            # иначе растянутый лист так и остался бы нестандартным.
+            landscape = self._original.width() >= self._original.height()
+            page_aspect = self.aspect
+            if page_aspect >= 1.0:
+                standard = page_aspect if landscape else 1.0 / page_aspect
             else:
-                self._operation_aspect = self.aspect
+                standard = (1.0 / page_aspect) if landscape else page_aspect
+            self._operation_aspect = max(0.01, standard)
 
     def _current_rectangle(self, map_point):
         if self._index is None or self._original is None:
@@ -443,16 +462,36 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
                 self._original.yMaximum() + dy,
             )
         if self._handle >= self.CORNER_COUNT:
-            # Сторона: двигается только она, остальные три стоят.
+            # Сторона: противоположная сторона стоит, а перпендикулярный
+            # размер меняется симметрично, чтобы пропорции листа не
+            # изменились.
             result = QgsRectangle(self._original)
-            if self._handle == 4:
-                result.setXMinimum(current.x())
-            elif self._handle == 5:
-                result.setXMaximum(current.x())
-            elif self._handle == 6:
-                result.setYMinimum(current.y())
+            aspect = self._operation_aspect
+            center = self._original.center()
+            if self._handle in (4, 5):
+                anchor = (
+                    self._original.xMaximum()
+                    if self._handle == 4
+                    else self._original.xMinimum()
+                )
+                width = abs(current.x() - anchor)
+                height = width / aspect if aspect else 0.0
+                result.setXMinimum(min(anchor, current.x()))
+                result.setXMaximum(max(anchor, current.x()))
+                result.setYMinimum(center.y() - height / 2.0)
+                result.setYMaximum(center.y() + height / 2.0)
             else:
-                result.setYMaximum(current.y())
+                anchor = (
+                    self._original.yMaximum()
+                    if self._handle == 6
+                    else self._original.yMinimum()
+                )
+                height = abs(current.y() - anchor)
+                width = height * aspect
+                result.setYMinimum(min(anchor, current.y()))
+                result.setYMaximum(max(anchor, current.y()))
+                result.setXMinimum(center.x() - width / 2.0)
+                result.setXMaximum(center.x() + width / 2.0)
             result.normalize()
             return result
         corners = self._corners(self._original)

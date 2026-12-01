@@ -1347,7 +1347,8 @@ class ProjectPanel(QWidget):
         )
         self.edit_sheet_button.setCheckable(True)
         self.edit_sheet_button.setToolTip(
-            "Перетащите рамку листа или потяните за маркер угла или стороны"
+            "Перетащите рамку листа или потяните за угол либо любую точку "
+            "периметра: пропорции листа сохраняются"
         )
         self.remove_sheet_button = QPushButton(
             QgsApplication.getThemeIcon("mActionRemove.svg"), "Удалить"
