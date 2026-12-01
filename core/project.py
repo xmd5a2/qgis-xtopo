@@ -26,8 +26,8 @@ SERIF_FONTS = (
 DEFAULT_ZOOM = 1.0
 
 # Множитель «Увеличение» в строке состояния: иконки и подписи рисуются
-# в 2 раза крупнее (QgsMapCanvas::setMagnificationFactor).
-MAGNIFICATION_FACTOR = 2.0
+# в 1.5 раза крупнее (QgsMapCanvas::setMagnificationFactor).
+MAGNIFICATION_FACTOR = 1.5
 
 # Уровень сжатия .qgz.  Проект — это один qgs на десятки мегабайт, и на
 # уровне 6 deflate тратит около 0,7 с на запись.  Уровень 1 пишет втрое
@@ -1042,7 +1042,7 @@ def fit_project_extent(iface, zoom=DEFAULT_ZOOM):
         if factor > 0:
             extent.scale(1.0 / factor)
         # QgsMapCanvas делит переданный setExtent охват на magnificationFactor.
-        # Компенсируем это, чтобы при увеличении 200% была видна та же
+        # Компенсируем это, чтобы при увеличении 150% была видна та же
         # область, что и при 100%, а не только её центральная часть.
         magnification = getattr(canvas, "magnificationFactor", None)
         if callable(magnification):
@@ -1095,7 +1095,7 @@ def open_project(path, iface=None, repair=True):
         except Exception:
             pass
         iface.addProject(path)
-        # Увеличение меняет видимый охват, поэтому сначала задаём 200%,
+        # Увеличение меняет видимый охват, поэтому сначала задаём 150%,
         # а затем вписываем BBOX с учётом этого множителя.
         set_canvas_magnification(iface)
         if not fit_project_extent(iface) and hasattr(iface, "zoomFull"):
