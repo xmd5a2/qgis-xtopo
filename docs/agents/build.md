@@ -27,5 +27,13 @@ QGIS и Windows-инсталлятор — `docs/agents/runtime.md`.
   вручную, иначе лимит нарушится.
 - `dist/`, `output/`, `installer/payload/`, `__pycache__/`,
   `resources/automap.qgz` — артефакты, не редактировать.
+- **Каталог сборки не должен содержать `build` или `dist` в пути.**
+  `tools/build_plugin.py` исключает каталоги `EXCLUDE_DIRS` (`build`,
+  `dist`, `__pycache__`) по любой компоненте пути, поэтому сборка в
+  worktree вида `…/build` молча теряет `core/`, `gui/`, `tests/`: в
+  архиве остаётся несколько файлов, а установленный плагин не
+  запускается. Собирайте в каталоге без таких компонент и проверяйте
+  архив — записей в полном пакете сотни:
+  `python3 -c "import zipfile; print(len(zipfile.ZipFile('dist/qgis_xtopo-<версия>.zip').namelist()))"`.
 - CI тесты не запускает: workflows собирают Windows-инсталлятор и
   бинарники osmium и проверяют установку QGIS через OSGeo4W.
