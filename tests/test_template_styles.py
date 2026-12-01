@@ -4734,6 +4734,67 @@ class HillshadeVariantsTest(unittest.TestCase):
         )
 
 
+class SlopeAvalancheVariantTest(unittest.TestCase):
+    """Шкала уклонов для оценки лавинной опасности (var4).
+
+    Классы повторяют легенду Outdooractive: через 5° от 30° до 55°+,
+    ниже 30° прозрачно. Слой делит подложку с остальными вариантами
+    и стоит в дереве сразу за ними.
+    """
+
+    LAYER = "[TERRAIN] slope (steep) var4"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = _template_root()
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in cls.root.iter("maplayer")
+            if (layer.findtext("layername") or "").startswith(
+                "[TERRAIN] slope (steep)"
+            )
+        }
+
+    def test_variant_shares_slope_raster(self):
+        self.assertIn(self.LAYER, self.layers)
+        self.assertEqual(
+            self.layers[self.LAYER].findtext("datasource"),
+            "./raster/slope.tif",
+        )
+
+    def test_classes_follow_avalanche_legend(self):
+        ramp = self.layers[self.LAYER].find(".//colorrampshader")
+        items = [
+            (item.get("value"), item.get("color"), int(item.get("alpha")))
+            for item in ramp.findall("item")
+        ]
+        self.assertEqual(items, [
+            ("30", "#f5f79c", 0),
+            ("35", "#f5f79c", 255),
+            ("40", "#f9c857", 255),
+            ("45", "#fa6639", 255),
+            ("50", "#ea482f", 255),
+            ("55", "#df3329", 255),
+            ("inf", "#d82525", 255),
+        ])
+
+    def test_variant_is_hidden_by_default(self):
+        checked = {
+            item.get("name"): item.get("checked")
+            for item in self.root.iter("layer-tree-layer")
+        }
+        self.assertEqual(checked.get(self.LAYER), "Qt::Unchecked")
+
+    def test_variant_follows_steep_variants(self):
+        order = [
+            item.get("name") for item in self.root.iter("layer-tree-layer")
+        ]
+        self.assertEqual(
+            order.index(self.LAYER),
+            order.index("[TERRAIN] slope (steep) var3") + 1,
+        )
+
+
 class AttributionLabelTest(unittest.TestCase):
     """Прямоугольник подписи атрибуции подгоняется по тексту в панели."""
 

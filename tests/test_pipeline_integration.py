@@ -2997,7 +2997,9 @@ class PipelineIntegrationTest(unittest.TestCase):
             panel._sync_from_project()
             menu = panel.steep_variant_menu
             labels = [action.text() for action in menu.actions()]
-            self.assertEqual(labels, ["Горы", "Предгорья", "Равнины"])
+            self.assertEqual(
+                labels, ["Горы", "Предгорья", "Равнины", "Лавины"]
+            )
             # По умолчанию выбран первый вариант
             self.assertEqual(panel._active_steep_layer(), STEEP_VARIANTS[0][0])
             self.assertEqual(panel.steep_variant_button.text(), "(Г) \u25bc")
@@ -3028,6 +3030,11 @@ class PipelineIntegrationTest(unittest.TestCase):
             self.assertAlmostEqual(
                 layers[STEEP_VARIANTS[2][0]].opacity(), 0.75, places=6
             )
+            # «Лавины» выбираются вручную и так же эксклюзивны
+            menu.actions()[3].trigger()
+            self.assertTrue(panel._layer_visible(STEEP_VARIANTS[3][0]))
+            self.assertFalse(panel._layer_visible(STEEP_VARIANTS[2][0]))
+            self.assertEqual(panel.steep_variant_button.text(), "(Л) \u25bc")
             # Снятие галочки прячет все варианты
             panel.steep_check.setChecked(False)
             for name, _label in STEEP_VARIANTS:
