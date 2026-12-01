@@ -298,6 +298,7 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
     sheetEdited = pyqtSignal(int, object)
     sheetActivated = pyqtSignal(int)
     sheetPreview = pyqtSignal(int, object)
+    sheetRemoveRequested = pyqtSignal(int)
 
     def __init__(self, canvas, sheets, aspect=210.0 / 297.0):
         super().__init__(canvas)
@@ -306,6 +307,7 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
         self.aspect = max(0.01, float(aspect))
         self._operation = None
         self._index = None
+        self._active_index = None
         self._handle = None
         self._operation_aspect = self.aspect
         self._original = None
@@ -320,6 +322,11 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
 
     def set_aspect(self, aspect):
         self.aspect = max(0.01, float(aspect))
+
+    def set_active_index(self, index):
+        if index is not None and not 0 <= index < len(self.sheets):
+            index = None
+        self._active_index = index
 
     def _canvas_crs(self):
         return self.canvas.mapSettings().destinationCrs()
@@ -427,6 +434,7 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
         self._index, self._handle = self._hit(event.pos(), map_point)
         if self._index is None:
             return
+        self._active_index = self._index
         self.sheetActivated.emit(self._index)
         rectangle, crs = self.sheets[self._index]
         self._original = QgsRectangle(rectangle)
@@ -563,6 +571,26 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
             return
         self.sheetEdited.emit(index, rectangle)
 
+    def keyPressEvent(self, event):
+        """Delete убирает выделенный лист, а не объекты слоя QGIS.
+
+        Холст считает клавишу обработанной инструментом, если тот пометил
+        событие ``ignore()``: иначе QGIS удалил бы выбранные объекты
+        активного слоя.
+        """
+        if (
+            event.key() in (
+                _enum(Qt, "Key", "Key_Delete"),
+                _enum(Qt, "Key", "Key_Backspace"),
+            )
+            and self._active_index is not None
+            and 0 <= self._active_index < len(self.sheets)
+        ):
+            event.ignore()
+            self.sheetRemoveRequested.emit(self._active_index)
+            return
+        super().keyPressEvent(event)
+
     def _clear_operation(self):
         self._operation = None
         self._index = None
@@ -581,6 +609,7 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
 
     def deactivate(self):
         self._clear_operation()
+        self._active_index = None
         self.band.hide()
         self.handles.hide()
         self.canvas.setCursor(_enum(Qt, "CursorShape", "ArrowCursor"))

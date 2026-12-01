@@ -1653,7 +1653,13 @@ class ProjectPanel(QWidget):
                 self._edit_sheet_tool.sheetPreview.connect(
                     self._sheet_preview
                 )
+                self._edit_sheet_tool.sheetRemoveRequested.connect(
+                    self._remove_sheet
+                )
             self._edit_sheet_tool.set_aspect(self._page_aspect())
+            self._edit_sheet_tool.set_active_index(
+                self._active_sheet_index
+            )
             canvas.setMapTool(self._edit_sheet_tool)
         else:
             if self._edit_sheet_tool is not None and canvas is not None:
@@ -1676,6 +1682,8 @@ class ProjectPanel(QWidget):
         if index is not None and (index < 0 or index >= len(self._sheets)):
             return
         self._active_sheet_index = index
+        if self._edit_sheet_tool is not None:
+            self._edit_sheet_tool.set_active_index(index)
         self._update_sheet_colors()
         self._update_sheet_controls()
 
@@ -1786,10 +1794,12 @@ class ProjectPanel(QWidget):
         if self._sheet_tool is not None:
             self._sheet_tool.set_number(len(self._sheets) + 1)
         if self._edit_sheet_tool is not None:
+            self._edit_sheet_tool.set_active_index(self._active_sheet_index)
             self._edit_sheet_tool.handles.update()
         self._update_sheet_controls()
 
     def _remove_last_sheet(self):
+        """Удаляет выбранный лист, а без выбора — последний."""
         if not self._sheets:
             return
         index = (
@@ -1797,8 +1807,15 @@ class ProjectPanel(QWidget):
             if self._active_sheet_index is not None
             else len(self._sheets) - 1
         )
+        self._remove_sheet(index)
+
+    def _remove_sheet(self, index):
+        if index < 0 or index >= len(self._sheets):
+            return
         self._sheets.pop(index)
         if self._active_sheet_index is not None:
+            # Выделение переходит на лист, вставший на место удалённого,
+            # а у последнего — на предыдущий.
             self._active_sheet_index = (
                 min(index, len(self._sheets) - 1) if self._sheets else None
             )

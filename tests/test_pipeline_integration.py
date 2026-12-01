@@ -1288,6 +1288,79 @@ class PipelineIntegrationTest(unittest.TestCase):
             canvas.deleteLater()
             self.app.processEvents()
 
+    def test_delete_key_removes_selected_sheet(self):
+        """Delete убирает выбранный лист, а не объекты слоя."""
+        from qgis.core import (
+            QgsCoordinateReferenceSystem, QgsPointXY, QgsRectangle,
+        )
+        from qgis.gui import QgsMapCanvas
+        from qgis.PyQt.QtCore import QEvent, QPoint, Qt
+        from qgis.PyQt.QtGui import QColor, QKeyEvent
+        from qgis_xtopo.gui.projectpanel import ProjectPanel
+
+        class Iface:
+            def __init__(self, canvas):
+                self.canvas = canvas
+
+            def mapCanvas(self):
+                return self.canvas
+
+        class Event:
+            def __init__(self, position, button):
+                self._position = position
+                self._button = button
+
+            def pos(self):
+                return self._position
+
+            def button(self):
+                return self._button
+
+            def buttons(self):
+                return self._button
+
+        canvas = QgsMapCanvas()
+        canvas.resize(800, 600)
+        crs = QgsCoordinateReferenceSystem("EPSG:3857")
+        canvas.setDestinationCrs(crs)
+        canvas.setExtent(QgsRectangle(0, 0, 600, 400))
+        panel = ProjectPanel(Iface(canvas))
+        try:
+            for left in (0, 200, 400):
+                panel._sheet_drawn(QgsRectangle(left, 0, left + 100, 70))
+            panel.edit_sheet_button.setChecked(True)
+            tool = panel._edit_sheet_tool
+            self.assertIsNotNone(tool)
+            center = tool._screen(QgsPointXY(250, 35), crs)
+            point = QPoint(round(center.x()), round(center.y()))
+            tool.canvasPressEvent(Event(point, Qt.LeftButton))
+            tool.canvasReleaseEvent(Event(point, Qt.LeftButton))
+            self.assertEqual(panel._active_sheet_index, 1)
+            self.assertEqual(tool._active_index, 1)
+
+            event = QKeyEvent(
+                QEvent.KeyPress, Qt.Key_Delete, Qt.NoModifier
+            )
+            tool.keyPressEvent(event)
+            self.assertFalse(event.isAccepted())
+            self.assertEqual(
+                [rectangle.xMaximum() for rectangle, _crs in panel._sheets],
+                [100, 500],
+            )
+            # Выделение перешло на лист, вставший на место удалённого.
+            self.assertEqual(panel._active_sheet_index, 1)
+            self.assertEqual(tool._active_index, 1)
+            self.assertEqual(
+                panel._sheet_items[1][0].strokeColor(),
+                QColor(220, 140, 20),
+            )
+            self.assertIn("выбран 2", panel.sheets_label.text())
+        finally:
+            panel.clear_atlas()
+            panel.deleteLater()
+            canvas.deleteLater()
+            self.app.processEvents()
+
     def test_sheet_edit_tool_move_and_resize(self):
         from qgis.core import (
             QgsCoordinateReferenceSystem, QgsPointXY, QgsRectangle,
