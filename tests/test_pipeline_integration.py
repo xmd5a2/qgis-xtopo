@@ -3821,6 +3821,54 @@ class PipelineIntegrationTest(unittest.TestCase):
 
         self.assertFalse(project_module.set_canvas_magnification(OldIface()))
 
+    def test_canvas_magnification_survives_show(self):
+        """Показ холста не должен отменять увеличение.
+
+        QgsMapCanvas::showEvent заново выставляет DPI экрана и не
+        учитывает текущий множитель: значки и подписи возвращаются
+        к 100 %, хотя строка состояния показывает 150 %.
+        """
+        from qgis.gui import QgsMapCanvas
+        from qgis_xtopo.core import project as project_module
+
+        class Iface:
+            def __init__(self, canvas):
+                self.canvas = canvas
+
+            def mapCanvas(self):
+                return self.canvas
+
+        canvas = QgsMapCanvas()
+        canvas.resize(800, 600)
+        iface = Iface(canvas)
+        try:
+            canvas.show()
+            self.app.processEvents()
+            base_dpi = canvas.mapSettings().outputDpi()
+            self.assertTrue(project_module.set_canvas_magnification(iface))
+            magnified_dpi = base_dpi * project_module.MAGNIFICATION_FACTOR
+            self.assertAlmostEqual(
+                canvas.mapSettings().outputDpi(), magnified_dpi, places=3
+            )
+
+            canvas.hide()
+            self.app.processEvents()
+            canvas.show()
+            self.app.processEvents()
+            # Восстановление множителя отложено до конца обработки показа.
+            self.app.processEvents()
+            self.assertAlmostEqual(
+                canvas.magnificationFactor(),
+                project_module.MAGNIFICATION_FACTOR,
+                places=6,
+            )
+            self.assertAlmostEqual(
+                canvas.mapSettings().outputDpi(), magnified_dpi, places=3
+            )
+        finally:
+            canvas.deleteLater()
+            self.app.processEvents()
+
     def test_fit_project_extent_default_zoom(self):
         from qgis.core import (
             QgsCoordinateReferenceSystem, QgsFeature, QgsGeometry,
@@ -3916,6 +3964,61 @@ class PipelineIntegrationTest(unittest.TestCase):
             )
             self.assertAlmostEqual(
                 extent_150.center().y(), extent_100.center().y(), places=6
+            )
+        finally:
+            project.clear()
+            canvas.deleteLater()
+            self.app.processEvents()
+
+    def test_fit_project_extent_after_canvas_show(self):
+        """Вписывание после показа холста видит окончательный множитель."""
+        from qgis.core import (
+            QgsCoordinateReferenceSystem, QgsFeature, QgsGeometry,
+            QgsProject, QgsVectorLayer,
+        )
+        from qgis.gui import QgsMapCanvas
+        from qgis_xtopo.core import project as project_module
+
+        project = QgsProject.instance()
+        project.clear()
+        layer = QgsVectorLayer("Polygon?crs=EPSG:4326", "BBOX", "memory")
+        feature = QgsFeature(layer.fields())
+        feature.setGeometry(
+            QgsGeometry.fromWkt("POLYGON ((0 0, 0 10, 10 10, 10 0, 0 0))")
+        )
+        layer.dataProvider().addFeature(feature)
+        project.addMapLayer(layer)
+
+        class Iface:
+            def __init__(self, canvas):
+                self.canvas = canvas
+
+            def mapCanvas(self):
+                return self.canvas
+
+        canvas = QgsMapCanvas()
+        canvas.resize(800, 600)
+        canvas.setDestinationCrs(QgsCoordinateReferenceSystem("EPSG:4326"))
+        iface = Iface(canvas)
+        try:
+            canvas.show()
+            self.app.processEvents()
+            self.assertTrue(project_module.set_canvas_magnification(iface))
+            self.assertTrue(project_module.fit_project_extent(iface))
+            expected = canvas.extent()
+
+            canvas.hide()
+            self.app.processEvents()
+            canvas.show()
+            # Сторож ещё не вернул множитель: вписывание должно сделать
+            # это само, иначе видимый охват потом уменьшится в 1,5 раза.
+            self.assertTrue(project_module.fit_project_extent(iface))
+            self.app.processEvents()
+            self.assertAlmostEqual(
+                canvas.extent().width(), expected.width(), places=6
+            )
+            self.assertAlmostEqual(
+                canvas.extent().height(), expected.height(), places=6
             )
         finally:
             project.clear()

@@ -8,6 +8,8 @@ import time
 import zipfile
 from pathlib import Path
 
+from qgis.PyQt.QtCore import QEvent, QObject, QTimer
+
 from .bbox import parse_bbox
 from . import dem_sources, map_units, text_size
 from .map_language import DETAIL_VARIABLE
@@ -28,6 +30,92 @@ DEFAULT_ZOOM = 1.0
 # Множитель «Увеличение» в строке состояния: иконки и подписи рисуются
 # в 1.5 раза крупнее (QgsMapCanvas::setMagnificationFactor).
 MAGNIFICATION_FACTOR = 1.5
+
+# Сторож множителя на холсте: QgsMapCanvas::showEvent заново выставляет
+# DPI экрана и не учитывает текущий множитель.  После скрытия и показа
+# холста значки и подписи рисуются как при 100 %, хотя множитель и строка
+# состояния остались прежними (150 %).
+MAGNIFICATION_GUARD_ATTR = "_qgis_xtopo_magnification_guard"
+
+
+class _CanvasMagnificationGuard(QObject):
+    """Возвращает увеличение после показа холста.
+
+    DPI экрана, который QGIS выставляет в showEvent, должен быть исходным
+    для 100 %.  Поэтому пока холст ещё скрыт, множитель сбрасывается, а
+    после показа возвращается: тогда DPI снова соответствует увеличенным
+    значкам и подписям.
+    """
+
+    def __init__(self, canvas):
+        super().__init__(canvas)
+        self._canvas = canvas
+        self._pending = None
+        self._restore_timer = QTimer(self)
+        self._restore_timer.setSingleShot(True)
+        self._restore_timer.setInterval(0)
+        self._restore_timer.timeout.connect(self._after_show)
+
+    def eventFilter(self, watched, event):
+        if watched is self._canvas and event.type() == QEvent.Show:
+            self._before_show()
+        return False
+
+    def _before_show(self):
+        if self._pending is not None:
+            return
+        try:
+            factor = float(self._canvas.magnificationFactor())
+            if abs(factor - 1.0) < 1e-9:
+                return
+            self._pending = factor
+            self._canvas.setMagnificationFactor(1.0)
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            self._pending = None
+            return
+        self._restore_timer.start()
+
+    def _after_show(self):
+        factor, self._pending = self._pending, None
+        if factor is None:
+            return
+        try:
+            self._canvas.setMagnificationFactor(factor)
+        except RuntimeError:
+            pass
+
+    def apply_pending(self):
+        """Возвращает отложенный множитель, не дожидаясь таймера."""
+        self._restore_timer.stop()
+        self._after_show()
+
+
+def _install_magnification_guard(canvas):
+    """Ставит на холст сторож увеличения (один раз)."""
+    try:
+        guard = getattr(canvas, MAGNIFICATION_GUARD_ATTR, None)
+        if guard is not None:
+            return guard
+        install = getattr(canvas, "installEventFilter", None)
+        if install is None:
+            return None
+        guard = _CanvasMagnificationGuard(canvas)
+        install(guard)
+        setattr(canvas, MAGNIFICATION_GUARD_ATTR, guard)
+        return guard
+    except Exception:
+        return None
+
+
+def _apply_pending_magnification(canvas):
+    """Немедленно возвращает множитель, отложенный после показа."""
+    guard = getattr(canvas, MAGNIFICATION_GUARD_ATTR, None)
+    if guard is None:
+        return
+    try:
+        guard.apply_pending()
+    except Exception:
+        pass
 
 # Уровень сжатия .qgz.  Проект — это один qgs на десятки мегабайт, и на
 # уровне 6 deflate тратит около 0,7 с на запись.  Уровень 1 пишет втрое
@@ -1002,6 +1090,9 @@ def fit_project_extent(iface, zoom=DEFAULT_ZOOM):
 
         project = QgsProject.instance()
         canvas = iface.mapCanvas()
+        # Вписывание должно видеть окончательный множитель, а не
+        # временный 100 %, который стоит на холсте во время показа.
+        _apply_pending_magnification(canvas)
         target = canvas.mapSettings().destinationCrs()
         extent = None
         for candidate in project.mapLayers().values():
@@ -1068,6 +1159,8 @@ def set_canvas_magnification(iface, factor=MAGNIFICATION_FACTOR):
         setter = getattr(canvas, "setMagnificationFactor", None)
         if setter is None:
             return False
+        _install_magnification_guard(canvas)
+        _apply_pending_magnification(canvas)
         setter(float(factor))
         return True
     except Exception:
