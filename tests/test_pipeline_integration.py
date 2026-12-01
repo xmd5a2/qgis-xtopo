@@ -2091,12 +2091,104 @@ class PipelineIntegrationTest(unittest.TestCase):
             # Повторный предпросмотр, как после переоткрытия проекта:
             # старой шкалы уже нет, положение берётся из запасного.
             panel._scale_bar_geometry = None
+            panel._preview_state_changed()
             self.assertEqual(len(panel._render_export_preview()), 2)
             self.assertIsNotNone(panel._scale_bar_geometry)
             # После рендера макет и атлас остаются в исходном состоянии.
             self.assertIsNone(panel._atlas_layer)
             self.assertFalse(layout.atlas().enabled())
             self.assertIsNone(panel._layout_original_layers)
+        finally:
+            panel.deleteLater()
+            project.clear()
+            canvas.deleteLater()
+            self.app.processEvents()
+
+    def test_export_preview_uses_cache_until_state_changes(self):
+        """Повторный предпросмотр не рендерится, пока ничего не изменилось."""
+        from qgis.core import (
+            QgsCoordinateReferenceSystem, QgsExpressionContextUtils,
+            QgsLayoutItemMap, QgsLayoutPoint, QgsLayoutSize, QgsPrintLayout,
+            QgsProject, QgsRectangle, QgsUnitTypes,
+        )
+        from qgis.gui import QgsMapCanvas
+        from qgis_xtopo.gui import projectpanel
+
+        project = QgsProject.instance()
+        project.clear()
+        layout = QgsPrintLayout(project)
+        layout.initializeDefaults()
+        layout.setName("Detailed")
+        map_item = QgsLayoutItemMap(layout)
+        map_item.attemptMove(
+            QgsLayoutPoint(0, 0, QgsUnitTypes.LayoutMillimeters)
+        )
+        map_item.attemptResize(
+            QgsLayoutSize(297, 210, QgsUnitTypes.LayoutMillimeters)
+        )
+        map_item.setCrs(QgsCoordinateReferenceSystem("EPSG:3857"))
+        layout.addLayoutItem(map_item)
+        from qgis.core import QgsLayoutItemLabel
+
+        title = QgsLayoutItemLabel(layout)
+        title.setText("Title")
+        title.attemptResize(
+            QgsLayoutSize(100, 12, QgsUnitTypes.LayoutMillimeters)
+        )
+        layout.addLayoutItem(title)
+        project.layoutManager().addLayout(layout)
+
+        class Iface:
+            def __init__(self, canvas):
+                self._canvas = canvas
+
+            def mapCanvas(self):
+                return self._canvas
+
+        canvas = QgsMapCanvas()
+        canvas.setDestinationCrs(
+            QgsCoordinateReferenceSystem("EPSG:3857")
+        )
+        panel = projectpanel.ProjectPanel(Iface(canvas))
+        crs = canvas.mapSettings().destinationCrs()
+        panel._sheets = [
+            (QgsRectangle(0, 0, 1000, 707), crs),
+            (QgsRectangle(1000, 0, 2000, 707), crs),
+        ]
+        calls = []
+        original = panel._render_preview_images
+
+        def counted(*args):
+            calls.append(1)
+            return original(*args)
+
+        panel._render_preview_images = counted
+        try:
+            self.assertEqual(len(panel._render_export_preview()), 2)
+            self.assertEqual(len(calls), 1)
+            # Ничего не менялось — кадры берутся из памяти.
+            self.assertEqual(len(panel._render_export_preview()), 2)
+            self.assertEqual(len(calls), 1)
+            # Настройки экспорта входят в отпечаток.
+            panel.export_grid.setChecked(True)
+            panel._render_export_preview()
+            self.assertEqual(len(calls), 2)
+            panel.export_grid.setChecked(False)
+            # Другая рамка листа — другой отпечаток.
+            panel._sheets[0] = (QgsRectangle(0, 0, 900, 636), crs)
+            panel._render_export_preview()
+            self.assertEqual(len(calls), 3)
+            # Изменение проекта сбрасывает кэш сразу, ещё до рендера.
+            QgsExpressionContextUtils.setProjectVariable(
+                project, "preview_cache_probe", "1"
+            )
+            self.assertIsNone(panel._preview_key)
+            panel._render_export_preview()
+            self.assertEqual(len(calls), 4)
+            # Правка самого макета тоже меняет отпечаток.
+            title.setText("Changed title")
+            key = panel._preview_cache_key()
+            self.assertNotEqual(key, panel._preview_key)
         finally:
             panel.deleteLater()
             project.clear()

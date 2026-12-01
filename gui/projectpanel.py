@@ -1,4 +1,6 @@
+import hashlib
 import math
+import re
 import time
 import zipfile
 from pathlib import Path
@@ -66,7 +68,7 @@ from .atlas import (
     SheetEditMapTool, SheetMapTool, SheetMarker, SheetSizeLabels,
 )
 from .canvasscalebar import CanvasScaleBar
-from .exportpreview import ExportPreviewDialog
+from .exportpreview import ExportPreviewDialog, PreviewShade
 from .layoutgrid import LayoutCoordinateGridItem
 from .layoutscalebar import (
     DEFAULT_BOTTOM_MM,
@@ -78,6 +80,28 @@ from .layoutscalebar import (
 )
 from .projecticons import terrain_icon
 from .translation import translate_tree
+
+try:
+    from qgis.PyQt import sip as _sip
+except ImportError:
+    _sip = None
+
+
+def _object_ref(obj):
+    """Устойчивый признак объекта PyQGIS для отпечатка состояния.
+
+    ``id()`` обёртки не годится: PyQt создаёт новый Python-объект на
+    каждый вызов, хотя C++-объект тот же.  ``sip.unwrapinstance`` даёт
+    адрес C++-объекта, а он не меняется без пересоздания.
+    """
+    if obj is None:
+        return 0
+    if _sip is not None:
+        try:
+            return _sip.unwrapinstance(obj)
+        except Exception:
+            pass
+    return id(obj)
 
 PAGE_FORMATS = {
     "A4": (210.0, 297.0),
@@ -725,6 +749,13 @@ class ProjectPanel(QWidget):
         self._export_grid_item = None
         self._export_progress = None
         self._export_preview = None
+        # Кэш предпросмотра: готовые кадры и отпечаток состояния, при
+        # котором они построены.  Сбрасывается на изменение слоёв и
+        # настроек, но не на сам рендер.
+        self._preview_images = None
+        self._preview_key = None
+        self._preview_busy = False
+        self._preview_shade = None
         self._opacity_baseline = {}
         self._hillshade_baseline = {}
         self._hillshade_before_basemap = False
@@ -739,12 +770,14 @@ class ProjectPanel(QWidget):
         self._build_ui()
         self._connect_root()
         self._connect_measure_dialogs()
+        self._connect_preview_signals()
         self.destroyed.connect(
             lambda *_args: self._dispose_canvas_items()
         )
 
     def _dispose_canvas_items(self):
         """Убирает с канвы всё, что плагин добавил поверх проекта."""
+        self._hide_preview_shade()
         for item in getattr(self, "_sheet_items", []):
             self._dispose_sheet_item(item)
         self._sheet_items = []
@@ -1757,9 +1790,12 @@ class ProjectPanel(QWidget):
         """
         self.add_sheet_button.setChecked(False)
         self.edit_sheet_button.setChecked(False)
+        self._hide_preview_shade()
         if self._export_preview is not None:
             self._export_preview.close()
             self._export_preview = None
+        self._preview_images = None
+        self._preview_key = None
         self._sheets = []
         for item in self._sheet_items:
             self._dispose_sheet_item(item)
@@ -1782,6 +1818,8 @@ class ProjectPanel(QWidget):
             self.edit_sheet_button.setChecked(False)
         self._sheets = []
         self._active_sheet_index = None
+        self._preview_images = None
+        self._preview_key = None
         self._rebuild_sheet_items()
         self._remove_atlas_layer()
         self._dispose_sheet_tool()
@@ -2052,6 +2090,7 @@ class ProjectPanel(QWidget):
                 "text": item.text(),
                 "reference": item.referencePoint(),
                 "position": item.positionWithUnits(),
+                "size": item.sizeWithUnits(),
                 "halign": item.hAlign(),
             })
         self._layout_snapshot = {
@@ -2073,6 +2112,7 @@ class ProjectPanel(QWidget):
             "atlas_hide": atlas.hideCoverage(),
             "atlas_sort": atlas.sortExpression(),
             "atlas_sort_ascending": atlas.sortAscending(),
+            "atlas_sort_features": atlas.sortFeatures(),
         }
 
     def _restore_layout_state(self):
@@ -2106,6 +2146,9 @@ class ProjectPanel(QWidget):
                 item.setText(label["text"])
                 item.setReferencePoint(label["reference"])
                 item.setHAlign(label["halign"])
+                # Сначала размер, затем положение: у подписи с опорной
+                # точкой LowerRight размер сдвигает саму рамку.
+                item.attemptResize(label["size"])
                 item.attemptMove(label["position"])
             except Exception:
                 pass
@@ -2117,6 +2160,7 @@ class ProjectPanel(QWidget):
             atlas.setHideCoverage(snapshot["atlas_hide"])
             atlas.setSortExpression(snapshot["atlas_sort"])
             atlas.setSortAscending(snapshot["atlas_sort_ascending"])
+            atlas.setSortFeatures(snapshot["atlas_sort_features"])
         except Exception:
             pass
 
@@ -2256,10 +2300,10 @@ class ProjectPanel(QWidget):
         return str(base / f"{name}.{extension}")
 
     def _show_export_preview(self):
-        """Рисует листы в HD и открывает встроенный просмотрщик."""
+        """Открывает просмотрщик листов или поднимает уже открытый."""
         if self._export_preview is not None:
-            self._export_preview.close()
-            self._export_preview = None
+            self._export_preview.bring_to_front()
+            return
         try:
             images = self._render_export_preview()
         except Exception as exc:
@@ -2271,10 +2315,12 @@ class ProjectPanel(QWidget):
         if images is None:
             self._notify("Предпросмотр отменён")
             return
-        dialog = ExportPreviewDialog(images, self)
+        window = self._preview_window()
+        dialog = ExportPreviewDialog(images, window or self)
         dialog.setWindowModality(
-            _enum(Qt, "WindowModality", "WindowModal")
+            _enum(Qt, "WindowModality", "ApplicationModal")
         )
+        dialog.watch_window(window if window is not self else None)
         dialog.exportRequested.connect(
             lambda extension, window=dialog: self._preview_export(
                 extension, window
@@ -2286,13 +2332,171 @@ class ProjectPanel(QWidget):
             )
         )
         self._export_preview = dialog
+        self._show_preview_shade()
         dialog.showMaximized()
-        dialog.raise_()
-        dialog.activateWindow()
+        dialog.bring_to_front()
+
+    def _preview_window(self):
+        """Главное окно QGIS: предпросмотр модален для всего приложения."""
+        if self.iface is not None:
+            try:
+                window = self.iface.mainWindow()
+            except Exception:
+                window = None
+            if window is not None:
+                return window
+        return self.window()
+
+    def _preview_container(self):
+        """Виджет панели плагина, который затеняется при предпросмотре."""
+        widget = self.parentWidget()
+        while widget is not None:
+            if isinstance(widget, QDockWidget):
+                return widget.widget() or widget
+            widget = widget.parentWidget()
+        return self
+
+    def _show_preview_shade(self):
+        """Затеняет элементы управления плагина, пока открыт предпросмотр."""
+        if self._preview_shade is not None:
+            return
+        shade = PreviewShade(self._preview_container())
+        shade.clicked.connect(self._raise_export_preview)
+        self._preview_shade = shade
+        shade.show()
+        shade.raise_()
+
+    def _hide_preview_shade(self):
+        shade = self._preview_shade
+        self._preview_shade = None
+        if shade is None:
+            return
+        try:
+            shade.hide()
+            shade.deleteLater()
+        except RuntimeError:
+            pass
+
+    def _raise_export_preview(self):
+        """Вернуть открытый предпросмотр поверх окна QGIS."""
+        if self._export_preview is not None:
+            self._export_preview.bring_to_front()
 
     def _export_preview_closed(self, window):
         if self._export_preview is window:
             self._export_preview = None
+            self._hide_preview_shade()
+
+    def _connect_preview_signals(self):
+        """Сбрасывает кэш предпросмотра при изменении карты или проекта."""
+        project = QgsProject.instance()
+        for signal in (
+            project.dirtySet,
+            project.layersAdded,
+            project.layersRemoved,
+            project.crsChanged,
+            project.cleared,
+        ):
+            try:
+                signal.connect(self._preview_state_changed)
+            except (AttributeError, TypeError):
+                pass
+        root = project.layerTreeRoot()
+        if root is not None:
+            for signal in (
+                root.visibilityChanged,
+                root.addedChildren,
+                root.removedChildren,
+            ):
+                try:
+                    signal.connect(self._preview_state_changed)
+                except (AttributeError, TypeError):
+                    pass
+
+    def _preview_state_changed(self, *_args):
+        # Во время подготовки предпросмотра проект меняет сам плагин:
+        # его собственные сигналы кэш сбрасывать не должны.
+        if self._preview_busy:
+            return
+        self._preview_images = None
+        self._preview_key = None
+
+    def _preview_cache_key(self):
+        """Отпечаток состояния, из которого строится предпросмотр.
+
+        Включает настройки листа, рамки атласа, видимые слои с их
+        оформлением и переменные проекта.  Рендер слоёв и подписей
+        зависит именно от них; при совпадении отпечатка готовые кадры
+        берутся из памяти.
+        """
+        project = QgsProject.instance()
+        try:
+            layout = project.layoutManager().layoutByName("Detailed")
+            layout_xml = ""
+            if layout is not None:
+                document = QDomDocument()
+                document.appendChild(
+                    layout.writeXml(document, QgsReadWriteContext())
+                )
+                # Охват карты и настройки атласа плагин задаёт сам и
+                # возвращает после рендера; в отпечатке они не нужны,
+                # иначе служебный слой атласа менял бы кэш.
+                data = re.sub(
+                    rb"<(?:Extent|Atlas|AtlasMap) [^>]*/>",
+                    b"",
+                    bytes(document.toByteArray()),
+                )
+                layout_xml = hashlib.sha1(data).hexdigest()
+            layers = []
+            for layer in self._visible_layers_in_order():
+                state = [
+                    layer.id(),
+                    layer.name(),
+                    layer.providerType(),
+                    layer.source(),
+                    int(layer.blendMode()),
+                    round(float(layer.opacity()), 4),
+                    layer.styleManager().currentStyle(),
+                ]
+                renderer = (
+                    layer.renderer()
+                    if hasattr(layer, "renderer") else None
+                )
+                if renderer is not None:
+                    dump = renderer.dump() if hasattr(renderer, "dump") else ""
+                    state.append(
+                        dump if isinstance(dump, str) else _object_ref(renderer)
+                    )
+                if isinstance(layer, QgsVectorLayer):
+                    state.append(bool(layer.labelsEnabled()))
+                    state.append(_object_ref(layer.labeling()))
+                layers.append(tuple(state))
+            sheets = tuple(
+                (
+                    round(rectangle.xMinimum(), 6),
+                    round(rectangle.yMinimum(), 6),
+                    round(rectangle.xMaximum(), 6),
+                    round(rectangle.yMaximum(), 6),
+                    crs.authid(),
+                )
+                for rectangle, crs in self._sheets
+            )
+            parts = (
+                project.fileName(),
+                project.crs().authid(),
+                layout_xml,
+                self.page_format.currentData(),
+                self.page_orientation.currentData(),
+                bool(self.export_grid.isChecked()),
+                sheets,
+                tuple(sorted(project.customVariables().items())),
+                tuple(layers),
+            )
+        except Exception:
+            return None
+        return hashlib.sha1(
+            repr(parts).encode("utf-8", "replace")
+        ).hexdigest()
 
     def _preview_export(self, extension, window):
         """Запускает экспорт или печать из открытого предпросмотра.
@@ -2310,14 +2514,29 @@ class ProjectPanel(QWidget):
         QApplication.setOverrideCursor(
             _enum(Qt, "CursorShape", "WaitCursor")
         )
+        self._preview_busy = True
         try:
+            key = self._preview_cache_key()
+            if (
+                key is not None
+                and key == self._preview_key
+                and self._preview_images
+            ):
+                return list(self._preview_images)
             layout, atlas = self._configure_layout("preview")
-            return self._render_preview_images(layout, atlas)
+            images = self._render_preview_images(layout, atlas)
+            if images is not None and key is not None:
+                self._preview_key = key
+                self._preview_images = list(images)
+            return images
         finally:
             QApplication.restoreOverrideCursor()
             self._remove_atlas_layer()
             self._restore_map_layers()
             self._unfreeze_canvas(canvas)
+            # Служебные слои и возврат макета тоже шлют сигналы проекта;
+            # снимаем защиту только после уборки, иначе кэш обнулится сам.
+            self._preview_busy = False
 
     def _render_preview_images(self, layout, atlas):
         """Рендерит листы в память с длинной стороной PREVIEW_LONG_SIDE."""
@@ -3723,7 +3942,7 @@ class ProjectPanel(QWidget):
 
     def eventFilter(self, obj, event):
         if (
-            obj in self._canvas_filter_widgets
+            obj in getattr(self, "_canvas_filter_widgets", ())
             and event.type() == _enum(QEvent, "Type", "KeyPress")
             and event.key() == _enum(Qt, "Key", "Key_Escape")
             and self._cancel_sheet_tools()

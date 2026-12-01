@@ -11,8 +11,12 @@
 import math
 
 from qgis.core import QgsApplication
-from qgis.PyQt.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
-from qgis.PyQt.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPixmap
+from qgis.PyQt.QtCore import (
+    QEvent, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal,
+)
+from qgis.PyQt.QtGui import (
+    QColor, QFont, QIcon, QImage, QPainter, QPixmap,
+)
 from qgis.PyQt.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -55,6 +59,61 @@ def _theme_icon(name):
         return QgsApplication.getThemeIcon(name)
     except Exception:
         return QIcon()
+
+
+class PreviewShade(QWidget):
+    """Затеняет панель плагина, пока открыт предпросмотр.
+
+    Накрывает элементы управления полупрозрачной шторкой с подписью:
+    видно, что открыт предпросмотр, а щелчок возвращает к нему окно.
+    """
+
+    clicked = pyqtSignal()
+
+    def __init__(self, target, parent=None):
+        super().__init__(parent or target)
+        self._target = target
+        self.setObjectName("QgisXtopoPreviewShade")
+        self.setAutoFillBackground(False)
+        self.setCursor(_enum(Qt, "CursorShape", "PointingHandCursor"))
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.addStretch(1)
+        title = QLabel(i18n.tr("Открыт предпросмотр экспорта"), self)
+        title.setAlignment(_enum(Qt, "AlignmentFlag", "AlignCenter"))
+        title.setStyleSheet(
+            "color: white; font-size: 18px; font-weight: bold;"
+            " background: transparent;"
+        )
+        layout.addWidget(title)
+        hint = QLabel(i18n.tr("Нажмите, чтобы вернуться"), self)
+        hint.setAlignment(_enum(Qt, "AlignmentFlag", "AlignCenter"))
+        hint.setStyleSheet(
+            "color: #e6e6e6; background: transparent;"
+        )
+        layout.addWidget(hint)
+        layout.addStretch(1)
+
+        target.installEventFilter(self)
+        self.setGeometry(target.rect())
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(25, 25, 25, 165))
+
+    def eventFilter(self, obj, event):
+        if obj is self._target and event.type() in (
+            _enum(QEvent, "Type", "Resize"),
+            _enum(QEvent, "Type", "Show"),
+        ):
+            self.setGeometry(self._target.rect())
+            self.raise_()
+        return False
+
+    def mousePressEvent(self, event):
+        self.clicked.emit()
+        event.accept()
 
 
 class PreviewCanvas(QWidget):
@@ -304,6 +363,7 @@ class ExportPreviewDialog(QDialog):
         self.setAttribute(
             _enum(Qt, "WidgetAttribute", "WA_DeleteOnClose"), True
         )
+        self._watched_window = None
         self.setMinimumSize(800, 560)
         self._build_ui()
         self._fill_thumbnails()
@@ -488,6 +548,36 @@ class ExportPreviewDialog(QDialog):
     @property
     def current_index(self):
         return self._index
+
+    def watch_window(self, window):
+        """Следить за главным окном QGIS, пока открыт предпросмотр.
+
+        Программная модальность не всегда мешает оконному менеджеру
+        переключиться на главное окно.  Как только оно активируется,
+        предпросмотр поднимается обратно.
+        """
+        self._watched_window = window
+        if window is not None:
+            window.installEventFilter(self)
+
+    def bring_to_front(self):
+        """Поднять предпросмотр поверх главного окна QGIS."""
+        if not self.isVisible():
+            return
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        self.canvas.setFocus()
+
+    def eventFilter(self, obj, event):
+        if obj is self._watched_window and event.type() == _enum(
+            QEvent, "Type", "WindowActivate"
+        ):
+            # Поднимать окно прямо в обработчике активации нельзя:
+            # оконный менеджер ещё не закончил переключение.
+            QTimer.singleShot(0, self.bring_to_front)
+        return super().eventFilter(obj, event)
 
     def showEvent(self, event):
         super().showEvent(event)

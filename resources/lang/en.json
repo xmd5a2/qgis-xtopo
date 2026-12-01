@@ -231,6 +231,8 @@
   "Не удалось подготовить предпросмотр: {}": "Could not prepare the preview: {}",
   "Недостаточно памяти для предпросмотра листа": "Not enough memory for the preview sheet",
   "Предпросмотр экспорта": "Export preview",
+  "Открыт предпросмотр экспорта": "Export preview is open",
+  "Нажмите, чтобы вернуться": "Click to return",
   "Предыдущий лист": "Previous sheet",
   "Следующий лист": "Next sheet",
   "Уменьшить": "Zoom out",

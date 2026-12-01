@@ -2091,5 +2091,128 @@ class ExportPreviewDialogTest(unittest.TestCase):
         dialog.close()
 
 
+class ExportPreviewModeTest(unittest.TestCase):
+    """Режим предпросмотра: шторка над панелью и возврат окна."""
+
+    @classmethod
+    def setUpClass(cls):
+        from tests import qgis_app
+
+        cls.app = qgis_app()
+
+    def _panel(self):
+        from qgis_xtopo.gui.projectpanel import ProjectPanel
+
+        panel = ProjectPanel(None)
+        self.addCleanup(panel.deleteLater)
+        return panel
+
+    def _dock(self, panel):
+        from qgis.PyQt.QtWidgets import QDockWidget
+
+        dock = QDockWidget()
+        dock.setWidget(panel)
+        self.addCleanup(dock.deleteLater)
+        dock.resize(420, 640)
+        dock.show()
+        self.app.processEvents()
+        return dock
+
+    def test_shade_covers_plugin_controls(self):
+        """Шторка накрывает панель, а щелчок возвращает предпросмотр."""
+        panel = self._panel()
+        self._dock(panel)
+        try:
+            panel._show_preview_shade()
+            shade = panel._preview_shade
+            self.assertIsNotNone(shade)
+            self.assertIs(shade.parentWidget(), panel)
+            self.assertEqual(shade.geometry(), panel.rect())
+            self.assertTrue(shade.isVisible())
+
+            raised = []
+
+            class Dialog:
+                def bring_to_front(self):
+                    raised.append(True)
+
+            panel._export_preview = Dialog()
+            shade.clicked.emit()
+            self.assertEqual(raised, [True])
+        finally:
+            panel._export_preview = None
+            panel._hide_preview_shade()
+        self.assertIsNone(panel._preview_shade)
+
+    def test_open_preview_is_shaded_and_reused(self):
+        """Повторное нажатие поднимает открытый предпросмотр, а не рендерит."""
+        from qgis.PyQt.QtCore import Qt
+        from qgis.PyQt.QtGui import QColor, QImage
+
+        from qgis_xtopo.gui.exportpreview import _enum
+
+        panel = self._panel()
+        self._dock(panel)
+        image = QImage(
+            120, 80, _enum(QImage, "Format", "Format_ARGB32")
+        )
+        image.fill(QColor(90, 140, 90))
+        panel._render_export_preview = lambda: [image]
+        try:
+            panel._show_export_preview()
+            self.app.processEvents()
+            dialog = panel._export_preview
+            self.assertIsNotNone(dialog)
+            self.assertIsNotNone(panel._preview_shade)
+            self.assertTrue(panel._preview_shade.isVisible())
+            self.assertEqual(
+                dialog.windowModality(),
+                _enum(Qt, "WindowModality", "ApplicationModal"),
+            )
+            raised = []
+            dialog.bring_to_front = lambda: raised.append(True)
+            panel._show_export_preview()
+            self.assertIs(panel._export_preview, dialog)
+            self.assertEqual(raised, [True])
+        finally:
+            if panel._export_preview is not None:
+                panel._export_preview.close()
+            self.app.processEvents()
+        self.assertIsNone(panel._export_preview)
+        self.assertIsNone(panel._preview_shade)
+
+    def test_main_window_activation_brings_preview_back(self):
+        """Активация главного окна QGIS возвращает предпросмотр вперёд."""
+        from qgis.PyQt.QtCore import QEvent
+        from qgis.PyQt.QtGui import QColor, QImage
+        from qgis.PyQt.QtWidgets import QMainWindow
+
+        from qgis_xtopo.gui.exportpreview import (
+            ExportPreviewDialog, _enum,
+        )
+
+        window = QMainWindow()
+        self.addCleanup(window.deleteLater)
+        image = QImage(
+            120, 80, _enum(QImage, "Format", "Format_ARGB32")
+        )
+        image.fill(QColor(90, 140, 90))
+        dialog = ExportPreviewDialog([image], window)
+        calls = []
+        dialog.bring_to_front = lambda: calls.append(True)
+        dialog.watch_window(window)
+        dialog.show()
+        self.app.processEvents()
+        self.app.sendEvent(
+            window, QEvent(_enum(QEvent, "Type", "WindowActivate"))
+        )
+        from qgis.PyQt.QtTest import QTest
+
+        QTest.qWait(20)
+        self.assertTrue(calls)
+        dialog.close()
+        self.app.processEvents()
+
+
 if __name__ == "__main__":
     unittest.main()
