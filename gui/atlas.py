@@ -13,7 +13,6 @@ from qgis.PyQt.QtGui import (
     QFont,
     QMouseEvent,
     QPainter,
-    QPainterPath,
     QPen,
 )
 
@@ -204,9 +203,16 @@ class SheetSizeLabels(QgsMapCanvasItem):
         painter.setRenderHint(
             _enum(QPainter, "RenderHint", "Antialiasing"), True
         )
+        painter.setRenderHint(
+            _enum(QPainter, "RenderHint", "TextAntialiasing"), True
+        )
         font = QFont()
         font.setBold(True)
         font.setPixelSize(11)
+        # Субпиксельное сглаживание даёт цветную кайму на пёстрой карте.
+        font.setStyleStrategy(
+            _enum(QFont, "StyleStrategy", "NoSubpixelAntialias")
+        )
         painter.setFont(font)
         metrics = painter.fontMetrics()
         size = self._size
@@ -224,16 +230,13 @@ class SheetSizeLabels(QgsMapCanvasItem):
                 )
             x = rect.left() + (rect.width() - metrics.horizontalAdvance(text)) / 2
             y = rect.top() + (rect.height() - metrics.height()) / 2 + metrics.ascent()
-            path = QPainterPath()
-            path.addText(x, y, font, text)
-            pen = QPen(QColor(255, 255, 255), 3)
-            pen.setJoinStyle(_enum(Qt, "PenJoinStyle", "RoundJoin"))
-            painter.setPen(pen)
-            painter.setBrush(_enum(Qt, "BrushStyle", "NoBrush"))
-            painter.drawPath(path)
-            painter.setPen(_enum(Qt, "PenStyle", "NoPen"))
-            painter.setBrush(self.color)
-            painter.drawPath(path)
+            # Обводка — тот же текст, сдвинутый на пиксель в четыре
+            # стороны: контур буквы с заливкой не совпадает по хинтингу.
+            painter.setPen(QColor(255, 255, 255))
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                painter.drawText(QPointF(x + dx, y + dy), text)
+            painter.setPen(self.color)
+            painter.drawText(QPointF(x, y), text)
             painter.restore()
 
         # Ширина — под нижней стороной, высота — сбоку от левой.
@@ -492,10 +495,11 @@ class SheetMapTool(_RightButtonPan, QgsMapTool):
 
     sheetDrawn = pyqtSignal(object)
 
-    def __init__(self, canvas, aspect=210.0 / 297.0):
+    def __init__(self, canvas, aspect=210.0 / 297.0, page_width_mm=None):
         super().__init__(canvas)
         self.canvas = canvas
         self.aspect = max(0.01, float(aspect))
+        self.page_width_mm = page_width_mm
         self.start_point = None
         self.number = 1
         self.band = QgsRubberBand(canvas, QgsWkbTypes.PolygonGeometry)
@@ -505,9 +509,19 @@ class SheetMapTool(_RightButtonPan, QgsMapTool):
         self.band.hide()
         self.marker = SheetMarker(canvas, self.number)
         self.marker.hide()
+        # Размеры листа и масштаб видны уже при протяжке рамки.
+        self.size_labels = SheetSizeLabels(
+            canvas, page_width_mm=page_width_mm
+        )
+        self.size_labels.hide()
 
     def set_aspect(self, aspect):
         self.aspect = max(0.01, float(aspect))
+
+    def set_page_width_mm(self, width):
+        """Ширина страницы: по ней считается масштаб листа."""
+        self.page_width_mm = width
+        self.size_labels.page_width_mm = width
 
     def set_number(self, number):
         self.number = max(1, int(number))
@@ -527,12 +541,13 @@ class SheetMapTool(_RightButtonPan, QgsMapTool):
         rectangle = self._rectangle(self.toMapCoordinates(event.pos()))
         if rectangle.isEmpty():
             return
-        self.band.setToGeometry(
-            QgsGeometry.fromRect(rectangle),
-            self.canvas.mapSettings().destinationCrs(),
-        )
+        crs = self.canvas.mapSettings().destinationCrs()
+        self.band.setToGeometry(QgsGeometry.fromRect(rectangle), crs)
         self.band.show()
         self.marker.set_map_point(rectangle.center())
+        # Длина сторон и масштаб листа обновляются на каждом движении
+        # мыши, а не только после отпускания кнопки.
+        self.size_labels.set_rectangle(rectangle, crs)
 
     def canvasReleaseEvent(self, event):
         if self._finish_right_pan(event):
@@ -544,8 +559,7 @@ class SheetMapTool(_RightButtonPan, QgsMapTool):
             return
         rectangle = self._rectangle(self.toMapCoordinates(event.pos()))
         self.start_point = None
-        self.band.hide()
-        self.marker.hide()
+        self._clear_preview()
         if rectangle.isEmpty():
             return
         if rectangle.width() <= 0 or rectangle.height() <= 0:
@@ -578,11 +592,12 @@ class SheetMapTool(_RightButtonPan, QgsMapTool):
         self.band.reset(QgsWkbTypes.PolygonGeometry)
         self.band.hide()
         self.marker.hide()
+        self.size_labels.hide()
 
     def dispose(self):
         self.start_point = None
         self._clear_preview()
-        for item in (self.marker, self.band):
+        for item in (self.marker, self.size_labels, self.band):
             try:
                 scene = item.scene()
                 if scene is not None:

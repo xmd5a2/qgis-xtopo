@@ -1492,6 +1492,7 @@ class ProjectPanel(QWidget):
     def _atlas_page_changed(self, _index=None):
         if self._sheet_tool is not None:
             self._sheet_tool.set_aspect(self._page_aspect())
+            self._sheet_tool.set_page_width_mm(self._page_size_mm()[0])
         if self._edit_sheet_tool is not None:
             self._edit_sheet_tool.set_aspect(self._page_aspect())
         if self._sheets:
@@ -1551,7 +1552,9 @@ class ProjectPanel(QWidget):
                 self.add_sheet_button.setChecked(False)
                 return
             if self._sheet_tool is None:
-                self._sheet_tool = SheetMapTool(canvas, self._page_aspect())
+                self._sheet_tool = SheetMapTool(
+                    canvas, self._page_aspect(), self._page_size_mm()[0]
+                )
                 self._sheet_tool.sheetDrawn.connect(self._sheet_drawn)
             self._sheet_tool.set_aspect(self._page_aspect())
             self._sheet_tool.set_number(len(self._sheets) + 1)

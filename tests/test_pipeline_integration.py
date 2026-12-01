@@ -1144,6 +1144,48 @@ class PipelineIntegrationTest(unittest.TestCase):
         tool.dispose()
         canvas.deleteLater()
 
+    def test_sheet_tool_previews_size_and_scale(self):
+        """При протяжке листа сразу видны длина сторон и масштаб."""
+        from qgis.core import QgsCoordinateReferenceSystem, QgsRectangle
+        from qgis.gui import QgsMapCanvas
+        from qgis.PyQt.QtCore import QPoint, Qt
+        from qgis_xtopo.gui.atlas import SheetMapTool
+
+        class Event:
+            def __init__(self, position):
+                self._position = position
+
+            def pos(self):
+                return self._position
+
+            def button(self):
+                return Qt.LeftButton
+
+        canvas = QgsMapCanvas()
+        canvas.setDestinationCrs(
+            QgsCoordinateReferenceSystem("EPSG:3857")
+        )
+        canvas.resize(800, 600)
+        canvas.setExtent(QgsRectangle(0, 0, 20000, 15000))
+        tool = SheetMapTool(canvas, 297.0 / 210.0, 297.0)
+        try:
+            tool.canvasPressEvent(Event(QPoint(100, 400)))
+            tool.canvasMoveEvent(Event(QPoint(500, 120)))
+            labels = tool.size_labels
+            self.assertTrue(labels.isVisible())
+            self.assertIn("км", labels.width_text)
+            self.assertIn("1:", labels.width_text)
+            self.assertIn("км", labels.height_text)
+            # Подписи обновляются, пока рамку тянут.
+            width_text = labels.width_text
+            tool.canvasMoveEvent(Event(QPoint(650, 120)))
+            self.assertNotEqual(labels.width_text, width_text)
+            tool.canvasReleaseEvent(Event(QPoint(650, 120)))
+            self.assertFalse(labels.isVisible())
+        finally:
+            tool.dispose()
+            canvas.deleteLater()
+
     def test_sheet_edit_tool_move_and_resize(self):
         from qgis.core import (
             QgsCoordinateReferenceSystem, QgsPointXY, QgsRectangle,
@@ -4246,7 +4288,7 @@ class PipelineIntegrationTest(unittest.TestCase):
     def test_extent_dialog_moves_drawn_frame(self):
         """Рамку можно тащить прямо за неё, подписи едут за сценой."""
         from qgis.core import QgsRectangle
-        from qgis.PyQt.QtCore import QPoint
+        from qgis.PyQt.QtCore import QPoint, Qt
         from qgis_xtopo.gui.extentdialog import (
             FRAME_COLOR, ExtentDialog, _left_button,
         )
@@ -4276,11 +4318,21 @@ class PipelineIntegrationTest(unittest.TestCase):
                 dialog._draw_tool.band.strokeColor(), FRAME_COLOR
             )
             self.assertTrue(dialog._pan_tool.handles.isVisible())
-            self.assertEqual(len(dialog._pan_tool.handle_positions()), 4)
+            # Восемь маркеров: четыре угла и четыре середины сторон.
+            handles = dialog._pan_tool.handle_positions()
+            self.assertEqual(len(handles), 8)
+            self.assertEqual(len(dialog._pan_tool.corner_positions()), 4)
+            self.assertEqual(len(dialog._pan_tool.side_positions()), 4)
+            self.assertEqual(
+                dialog._pan_tool._resize_cursor(5), Qt.SizeHorCursor
+            )
+            self.assertEqual(
+                dialog._pan_tool._resize_cursor(6), Qt.SizeVerCursor
+            )
 
             # Угловой маркер меняет размер рамки, противоположный угол стоит.
             before_resize = QgsRectangle(dialog._drawn_extent)
-            corner = dialog._pan_tool.handle_positions()[2]
+            corner = handles[2]
             tool = dialog._pan_tool
             tool.canvasPressEvent(
                 Event(_left_button(), corner, _left_button())
@@ -4302,6 +4354,31 @@ class PipelineIntegrationTest(unittest.TestCase):
             )
             tool.canvasReleaseEvent(
                 Event(_left_button(), corner + QPoint(40, 30))
+            )
+
+            # Маркер стороны двигает только эту сторону: ширина растёт,
+            # высота и противоположный край остаются на месте.
+            before_side = QgsRectangle(dialog._drawn_extent)
+            side = dialog._pan_tool.handle_positions()[5]
+            tool.canvasPressEvent(
+                Event(_left_button(), side, _left_button())
+            )
+            tool.canvasMoveEvent(
+                Event(_left_button(), side + QPoint(25, 15), _left_button())
+            )
+            widened = QgsRectangle(dialog._drawn_extent)
+            self.assertGreater(widened.width(), before_side.width())
+            self.assertAlmostEqual(
+                widened.xMinimum(), before_side.xMinimum(), places=2
+            )
+            self.assertAlmostEqual(
+                widened.yMinimum(), before_side.yMinimum(), places=2
+            )
+            self.assertAlmostEqual(
+                widened.yMaximum(), before_side.yMaximum(), places=2
+            )
+            tool.canvasReleaseEvent(
+                Event(_left_button(), side + QPoint(25, 15))
             )
 
             before = QgsRectangle(dialog._drawn_extent)

@@ -17,9 +17,11 @@ from qgis.gui import (
     QgsMapCanvas, QgsMapCanvasItem, QgsMapTool, QgsMapToolPan,
     QgsRubberBand,
 )
-from qgis.PyQt.QtCore import QRectF, QSize, Qt, QThread, QTimer, pyqtSignal
+from qgis.PyQt.QtCore import (
+    QPointF, QRectF, QSize, Qt, QThread, QTimer, pyqtSignal,
+)
 from qgis.PyQt.QtGui import (
-    QColor, QKeySequence, QPainter, QPainterPath, QPen, QStandardItem,
+    QColor, QFont, QKeySequence, QPainter, QPen, QStandardItem,
     QStandardItemModel,
 )
 from qgis.PyQt.QtWidgets import (
@@ -304,6 +306,7 @@ class MeasuredCanvas(QgsMapCanvas):
         painter = QPainter(self.viewport())
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
             font = painter.font()
             font.setPointSizeF(max(8.0, font.pointSizeF() - 1))
             font.setBold(True)
@@ -408,6 +411,8 @@ class MeasuredCanvas(QgsMapCanvas):
             view = self.viewport()
             if view.width() <= 0 or view.height() <= 0:
                 return
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
             font = painter.font()
             font.setPointSizeF(max(8.0, font.pointSizeF() - 1))
             painter.setFont(font)
@@ -437,8 +442,21 @@ class MeasuredCanvas(QgsMapCanvas):
         """Подпись без подложки: тёмные буквы с белой обводкой.
 
         Обводка нужна, чтобы подпись читалась на любом фоне карты.
+        Буквы рисуются обычным текстом: залитый контур буквы
+        сглаживается, но теряет хинтинг, и на мелком кегле подпись
+        выглядит размытой и кривой.  Обводка — те же буквы, сдвинутые на
+        пиксель в четыре стороны.
         """
         painter.save()
+        # Обводка и текст одинаково сглаживаются: иначе белый контур
+        # рисуется гладким, а буквы внутри него — рваными.
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        # Субпиксельное сглаживание даёт цветную кайму на пёстром фоне
+        # карты: буквы выглядят грязными.
+        font = QFont(font)
+        font.setStyleStrategy(QFont.StyleStrategy.NoSubpixelAntialias)
+        painter.setFont(font)
         if rotate:
             # Текст вдоль вертикальной оси: поворот на 90° против часовой
             # стрелки, подпись читается снизу вверх.
@@ -449,16 +467,14 @@ class MeasuredCanvas(QgsMapCanvas):
             )
         x = rect.left() + (rect.width() - metrics.horizontalAdvance(text)) / 2
         y = rect.top() + (rect.height() - metrics.height()) / 2 + metrics.ascent()
-        path = QPainterPath()
-        path.addText(x, y, font, text)
-        pen = QPen(QColor(255, 255, 255), 3)
-        pen.setJoinStyle(Qt.RoundJoin)
-        painter.setPen(pen)
-        painter.setBrush(Qt.NoBrush)
-        painter.drawPath(path)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(color))
-        painter.drawPath(path)
+        # Обводка — тот же текст, сдвинутый на пиксель в четыре стороны.
+        # Гладкий контур буквы с заливкой не совпадает по хинтингу, и
+        # внутри букв проступает белая кайма.
+        painter.setPen(QColor(255, 255, 255))
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            painter.drawText(QPointF(x + dx, y + dy), text)
+        painter.setPen(QColor(color))
+        painter.drawText(QPointF(x, y), text)
         painter.restore()
 
 
@@ -586,7 +602,7 @@ class RectangleMapTool(QgsMapTool):
 
 
 class ExtentHandles(QgsMapCanvasItem):
-    """Квадратные маркеры углов нарисованной рамки охвата."""
+    """Квадратные маркеры рамки охвата: углы и середины сторон."""
 
     def __init__(self, canvas, tool):
         super().__init__(canvas)
@@ -607,14 +623,26 @@ class ExtentHandles(QgsMapCanvasItem):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(QPen(QColor(0, 75, 140), 1))
         painter.setBrush(QColor(255, 255, 255, 245))
-        for point in self.tool.handle_positions():
+        for point in self.tool.corner_positions():
             painter.drawRect(
                 QRectF(point.x() - 4, point.y() - 4, 8, 8)
+            )
+        # Маркеры сторон меньше угловых: сторона меняет только одну ось.
+        for point in self.tool.side_positions():
+            painter.drawRect(
+                QRectF(point.x() - 3, point.y() - 3, 6, 6)
             )
 
 
 class ExtentPanTool(QgsMapToolPan):
-    """Перетаскивание карты; рамка двигается и меняет размер за углы."""
+    """Перетаскивание карты; рамка двигается и меняет размер за маркеры.
+
+    У рамки восемь маркеров: четыре угла меняют обе стороны сразу,
+    четыре середины сторон — только свою.  Так рамку можно растянуть
+    по ширине или высоте, не задевая соседнюю сторону.
+    """
+
+    CORNER_COUNT = 4
 
     def __init__(self, canvas, extent_provider, extent_shower=None,
                  extent_changed=None, extent_finished=None):
@@ -625,7 +653,7 @@ class ExtentPanTool(QgsMapToolPan):
         self._extent_changed = extent_changed
         self._extent_finished = extent_finished
         self._operation = None
-        self._corner = None
+        self._handle = None
         self._start_extent = None
         self._extent = None
         self._pan_point = None
@@ -652,7 +680,7 @@ class ExtentPanTool(QgsMapToolPan):
         rectangle.normalize()
         return rectangle
 
-    def handle_positions(self):
+    def corner_positions(self):
         rectangle = self._normalized_extent()
         if rectangle is None:
             return []
@@ -661,7 +689,26 @@ class ExtentPanTool(QgsMapToolPan):
             for corner in self._corners(rectangle)
         ]
 
-    def _corner_at(self, position):
+    def side_positions(self):
+        """Середины сторон: левая, правая, нижняя, верхняя."""
+        rectangle = self._normalized_extent()
+        if rectangle is None:
+            return []
+        middle_x = (rectangle.xMinimum() + rectangle.xMaximum()) / 2
+        middle_y = (rectangle.yMinimum() + rectangle.yMaximum()) / 2
+        points = (
+            QgsPointXY(rectangle.xMinimum(), middle_y),
+            QgsPointXY(rectangle.xMaximum(), middle_y),
+            QgsPointXY(middle_x, rectangle.yMinimum()),
+            QgsPointXY(middle_x, rectangle.yMaximum()),
+        )
+        return [self.toCanvasCoordinates(point) for point in points]
+
+    def handle_positions(self):
+        """Все маркеры: сначала углы, затем середины сторон."""
+        return self.corner_positions() + self.side_positions()
+
+    def _handle_at(self, position):
         for index, point in enumerate(self.handle_positions()):
             if abs(point.x() - position.x()) <= 8 and abs(
                 point.y() - position.y()
@@ -697,19 +744,19 @@ class ExtentPanTool(QgsMapToolPan):
     def canvasPressEvent(self, event):
         if event.button() == _right_button():
             # Правая кнопка панорамирует и в режиме без инструмента выбора:
-            # левая уже занята перетаскиванием рамки и её углов.
+            # левая уже занята перетаскиванием рамки и её маркеров.
             self._start_pan(event.pos())
             return
         if event.button() == _left_button():
-            corner = self._corner_at(event.pos())
+            handle = self._handle_at(event.pos())
             rectangle = self._normalized_extent()
-            if corner is not None and rectangle is not None:
+            if handle is not None and rectangle is not None:
                 self._start_extent = rectangle
                 self._extent = QgsRectangle(rectangle)
                 self._press_point = self.toMapCoordinates(event.pos())
                 self._operation = "resize"
-                self._corner = corner
-                self.canvas.setCursor(self._resize_cursor(corner))
+                self._handle = handle
+                self.canvas.setCursor(self._resize_cursor(handle))
                 return
             rectangle = self._extent_at(event.pos())
             if rectangle is not None:
@@ -717,23 +764,26 @@ class ExtentPanTool(QgsMapToolPan):
                 self._extent = QgsRectangle(rectangle)
                 self._press_point = self.toMapCoordinates(event.pos())
                 self._operation = "move"
-                self._corner = None
+                self._handle = None
                 self.canvas.setCursor(Qt.SizeAllCursor)
                 return
         self._clear_operation()
         super().canvasPressEvent(event)
 
     @staticmethod
-    def _resize_cursor(corner):
-        return (
-            Qt.SizeBDiagCursor if corner in (0, 2)
-            else Qt.SizeFDiagCursor
-        )
+    def _resize_cursor(handle):
+        if handle in (0, 2):
+            return Qt.SizeBDiagCursor
+        if handle in (1, 3):
+            return Qt.SizeFDiagCursor
+        if handle in (4, 5):
+            return Qt.SizeHorCursor
+        return Qt.SizeVerCursor
 
     def _hover_cursor(self, position):
-        corner = self._corner_at(position)
-        if corner is not None:
-            return self._resize_cursor(corner)
+        handle = self._handle_at(position)
+        if handle is not None:
+            return self._resize_cursor(handle)
         if self._extent_at(position) is not None:
             return Qt.SizeAllCursor
         return Qt.OpenHandCursor
@@ -774,11 +824,24 @@ class ExtentPanTool(QgsMapToolPan):
 
     def _resize(self, position):
         current = self.toMapCoordinates(position)
-        corners = self._corners(self._start_extent)
-        anchor = corners[(self._corner + 2) % 4]
-        rectangle = QgsRectangle(
-            anchor.x(), anchor.y(), current.x(), current.y()
-        )
+        start = self._start_extent
+        if self._handle < self.CORNER_COUNT:
+            # Угол: противоположный угол стоит на месте.
+            anchor = self._corners(start)[(self._handle + 2) % 4]
+            rectangle = QgsRectangle(
+                anchor.x(), anchor.y(), current.x(), current.y()
+            )
+        else:
+            # Сторона: двигается только она, остальные три стоят.
+            rectangle = QgsRectangle(start)
+            if self._handle == 4:
+                rectangle.setXMinimum(current.x())
+            elif self._handle == 5:
+                rectangle.setXMaximum(current.x())
+            elif self._handle == 6:
+                rectangle.setYMinimum(current.y())
+            else:
+                rectangle.setYMaximum(current.y())
         rectangle.normalize()
         return rectangle
 
@@ -836,7 +899,7 @@ class ExtentPanTool(QgsMapToolPan):
 
     def _clear_operation(self):
         self._operation = None
-        self._corner = None
+        self._handle = None
         self._start_extent = None
         self._extent = None
         self._press_point = None
@@ -1095,8 +1158,9 @@ class ExtentPanel(QWidget):
             hint_text = (
                 "Перетаскивайте карту мышью левой или правой кнопкой, "
                 "колесом меняйте масштаб. Готовую рамку можно тянуть прямо "
-                "за неё, а за угловые маркеры — менять размер. Кнопка с "
-                "иконкой прямоугольника рисует новую рамку. Охват применяется "
+                "за неё, а за маркеры углов и сторон — менять размер. "
+                "Кнопка с иконкой прямоугольника рисует новую рамку. "
+                "Охват применяется "
                 "сразу; для подготовки данных нажмите «Подготовить данные» "
                 "в панели плагина."
             )
@@ -1104,8 +1168,9 @@ class ExtentPanel(QWidget):
             hint_text = (
                 "Перетаскивайте карту мышью левой или правой кнопкой, "
                 "колесом меняйте масштаб. Готовую рамку можно тянуть прямо "
-                "за неё, а за угловые маркеры — менять размер. Кнопка с "
-                "иконкой прямоугольника рисует новую рамку. Затем нажмите "
+                "за неё, а за маркеры углов и сторон — менять размер. "
+                "Кнопка с иконкой прямоугольника рисует новую рамку. "
+                "Затем нажмите "
                 "«Использовать охват»."
             )
         hint = QLabel(hint_text)
