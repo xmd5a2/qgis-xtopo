@@ -57,7 +57,7 @@ def compose_peak_name(name, ele, map_scale, name_pref_suf_lang, feature, parent)
             if not isBlank(name): ele_str = ele_str.strip()
             result = result + ele_str
     elif name_type == float: result = str(_elevation(num(name), feet)) + suffix
-    if isBlank(name) and map_scale > 100000: result = ""
+    if isBlank(name) and map_scale >= 300000: result = ""
     return result
 
 def isBlank(myString):

@@ -439,6 +439,21 @@ class LabelAbbreviationTests(unittest.TestCase):
             self.peak_label("Пик 18510", 5642, units="ft"), "Пик 18510"
         )
 
+    def test_unnamed_peak_shows_elevation_until_300k(self):
+        """Безымянный пик с высотой подписан до 1:300000."""
+        self.assertEqual(
+            self.peak_label("", 2320, scale=101000), "2320 м"
+        )
+        self.assertEqual(
+            self.peak_label("", 2320, scale=299999), "2320 м"
+        )
+        self.assertEqual(self.peak_label("", 2320, scale=300000), "")
+        self.assertEqual(self.peak_label("", 2320, scale=2000000), "")
+
+    def test_unnamed_peak_without_elevation_has_no_label(self):
+        """Без высоты безымянному пику подписывать нечего."""
+        self.assertEqual(self.peak_label("", -9999, scale=101000), "")
+
 
 if __name__ == "__main__":
     unittest.main()
