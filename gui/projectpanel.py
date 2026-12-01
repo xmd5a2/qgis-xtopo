@@ -1,5 +1,4 @@
 import hashlib
-import math
 import re
 import time
 import zipfile
@@ -1348,7 +1347,7 @@ class ProjectPanel(QWidget):
         )
         self.edit_sheet_button.setCheckable(True)
         self.edit_sheet_button.setToolTip(
-            "Перетащите рамку листа или потяните за квадратный маркер угла"
+            "Перетащите рамку листа или потяните за маркер угла или стороны"
         )
         self.remove_sheet_button = QPushButton(
             QgsApplication.getThemeIcon("mActionRemove.svg"), "Удалить"
@@ -1529,21 +1528,9 @@ class ProjectPanel(QWidget):
         if self._edit_sheet_tool is not None:
             self._edit_sheet_tool.set_aspect(self._page_aspect())
         if self._sheets:
-            aspect = self._page_aspect()
-            for index, (rectangle, crs) in enumerate(self._sheets):
-                center = rectangle.center()
-                area = rectangle.width() * rectangle.height()
-                width = math.sqrt(max(area, 1e-9) * aspect)
-                height = width / aspect
-                self._sheets[index] = (
-                    QgsRectangle(
-                        center.x() - width / 2,
-                        center.y() - height / 2,
-                        center.x() + width / 2,
-                        center.y() + height / 2,
-                    ),
-                    crs,
-                )
+            # Новый формат и ориентация касаются только новых листов:
+            # уже нарисованные рамки не поворачиваем и не масштабируем.
+            # Подписи пересобираются: у них меняется масштаб страницы.
             self._rebuild_sheet_items()
         self._remove_atlas_layer()
 

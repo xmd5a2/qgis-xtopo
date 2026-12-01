@@ -1186,12 +1186,70 @@ class PipelineIntegrationTest(unittest.TestCase):
             tool.dispose()
             canvas.deleteLater()
 
+    def test_atlas_orientation_does_not_reshape_drawn_sheets(self):
+        """Смена ориентации страницы не поворачивает нарисованные листы."""
+        from qgis.core import (
+            QgsCoordinateReferenceSystem, QgsRectangle,
+        )
+        from qgis.gui import QgsMapCanvas
+        from qgis_xtopo.gui.projectpanel import ProjectPanel
+
+        class Iface:
+            def __init__(self, canvas):
+                self._canvas = canvas
+
+            def mapCanvas(self):
+                return self._canvas
+
+        canvas = QgsMapCanvas()
+        canvas.setDestinationCrs(
+            QgsCoordinateReferenceSystem("EPSG:3857")
+        )
+        panel = ProjectPanel(Iface(canvas))
+        try:
+            panel.page_orientation.setCurrentIndex(
+                panel.page_orientation.findData("landscape")
+            )
+            panel._sheet_drawn(QgsRectangle(0, 0, 1000, 707))
+            drawn = QgsRectangle(panel._sheets[0][0])
+            self.assertAlmostEqual(
+                drawn.width() / drawn.height(), 297.0 / 210.0, places=3
+            )
+            panel.page_orientation.setCurrentIndex(
+                panel.page_orientation.findData("portrait")
+            )
+            # Уже нарисованная рамка остаётся как была.
+            self.assertEqual(panel._sheets[0][0], drawn)
+            self.assertAlmostEqual(
+                panel._page_aspect(), 210.0 / 297.0, places=3
+            )
+        finally:
+            panel.clear_atlas()
+            panel.deleteLater()
+            canvas.deleteLater()
+            self.app.processEvents()
+
     def test_sheet_edit_tool_move_and_resize(self):
         from qgis.core import (
             QgsCoordinateReferenceSystem, QgsPointXY, QgsRectangle,
         )
         from qgis.gui import QgsMapCanvas
+        from qgis.PyQt.QtCore import QPoint, Qt
         from qgis_xtopo.gui.atlas import SheetEditMapTool
+
+        class Event:
+            def __init__(self, position, button):
+                self._position = position
+                self._button = button
+
+            def pos(self):
+                return self._position
+
+            def button(self):
+                return self._button
+
+            def buttons(self):
+                return self._button
 
         canvas = QgsMapCanvas()
         canvas.resize(800, 600)
@@ -1199,48 +1257,88 @@ class PipelineIntegrationTest(unittest.TestCase):
         canvas.setDestinationCrs(crs)
         canvas.setExtent(QgsRectangle(0, 0, 1000, 1000))
         original = QgsRectangle(100, 100, 400, 300)
-        tool = SheetEditMapTool(canvas, [(original, crs)], 1.5)
+        tool = SheetEditMapTool(canvas, [(original, crs)], 1.0)
         try:
-            self.assertEqual(len(tool.handle_positions()), 4)
+            # Восемь маркеров: четыре угла и четыре середины сторон.
+            self.assertEqual(len(tool.corner_positions()), 4)
+            self.assertEqual(len(tool.side_positions()), 4)
+            self.assertEqual(len(tool.handle_positions()), 8)
             tool._index = 0
-            tool._corner = None
+            tool._handle = None
             tool._original = QgsRectangle(original)
             tool._press_point = QgsPointXY(150, 150)
             tool._operation = "move"
             moved = tool._current_rectangle(QgsPointXY(200, 180))
             self.assertEqual(moved, QgsRectangle(150, 130, 450, 330))
 
-            tool._corner = 2
-            tool._operation = "resize"
-            resized = tool._current_rectangle(QgsPointXY(550, 400))
-            self.assertEqual(resized.xMinimum(), 100)
-            self.assertEqual(resized.yMinimum(), 100)
-            self.assertAlmostEqual(resized.width() / resized.height(), 1.5)
-            self.assertGreater(resized.width(), original.width())
-            self.assertEqual(tool._cursor_for_hit(0, 0), "SizeBDiagCursor")
-            self.assertEqual(tool._cursor_for_hit(0, 2), "SizeBDiagCursor")
-            self.assertEqual(tool._cursor_for_hit(0, 1), "SizeFDiagCursor")
-            self.assertEqual(tool._cursor_for_hit(0, 3), "SizeFDiagCursor")
-            self.assertEqual(tool._cursor_for_hit(0, None), "SizeAllCursor")
-
-            # При перетаскивании подписи размеров должны получать
-            # текущий прямоугольник, а не ждать отпускания мыши.
-            from qgis.PyQt.QtCore import QPoint
-
+            # Угол держит пропорции самого листа (1,5), а не страницы
+            # (1,0): ориентацию листа могли сменить после рисования.
+            corner = tool.handle_positions()[2]
+            tool.canvasPressEvent(Event(corner, Qt.LeftButton))
+            self.assertAlmostEqual(tool._operation_aspect, 1.5)
             previews = []
             tool.sheetPreview.connect(
                 lambda index, rectangle: previews.append(
                     (index, QgsRectangle(rectangle))
                 )
             )
-            tool._corner = None
+            tool.canvasMoveEvent(
+                Event(corner + QPoint(70, -50), Qt.LeftButton)
+            )
+            self.assertTrue(previews)
+            resized = previews[-1][1]
+            self.assertEqual(resized.xMinimum(), 100)
+            self.assertEqual(resized.yMinimum(), 100)
+            self.assertAlmostEqual(
+                resized.width() / resized.height(), 1.5
+            )
+            self.assertGreater(resized.width(), original.width())
+            edited = []
+            tool.sheetEdited.connect(
+                lambda index, rectangle: edited.append(
+                    QgsRectangle(rectangle)
+                )
+            )
+            tool.canvasReleaseEvent(
+                Event(corner + QPoint(70, -50), Qt.LeftButton)
+            )
+            self.assertTrue(edited)
+
+            # Маркер стороны двигает только эту сторону.
+            tool._index = 0
+            tool._handle = 5
+            tool._operation = "resize"
+            tool._original = QgsRectangle(original)
+            widened = tool._current_rectangle(QgsPointXY(500, 200))
+            self.assertEqual(widened.xMinimum(), 100)
+            self.assertEqual(widened.yMinimum(), 100)
+            self.assertEqual(widened.yMaximum(), 300)
+            self.assertEqual(widened.xMaximum(), 500)
+
+            self.assertEqual(tool._cursor_for_hit(0, 0), "SizeBDiagCursor")
+            self.assertEqual(tool._cursor_for_hit(0, 2), "SizeBDiagCursor")
+            self.assertEqual(tool._cursor_for_hit(0, 1), "SizeFDiagCursor")
+            self.assertEqual(tool._cursor_for_hit(0, 3), "SizeFDiagCursor")
+            self.assertEqual(tool._cursor_for_hit(0, 4), "SizeHorCursor")
+            self.assertEqual(tool._cursor_for_hit(0, 5), "SizeHorCursor")
+            self.assertEqual(tool._cursor_for_hit(0, 6), "SizeVerCursor")
+            self.assertEqual(tool._cursor_for_hit(0, None), "SizeAllCursor")
+
+            # При перетаскивании подписи размеров должны получать
+            # текущий прямоугольник, а не ждать отпускания мыши.
+            previews.clear()
+            tool._index = 0
+            tool._handle = None
             tool._operation = "move"
+            tool._original = QgsRectangle(original)
+            tool._press_point = QgsPointXY(150, 150)
 
             class MoveEvent:
                 def pos(self):
                     return QPoint(400, 300)
 
             tool.canvasMoveEvent(MoveEvent())
+            self.assertTrue(previews)
             self.assertEqual(previews[0][0], 0)
             self.assertFalse(previews[0][1].isEmpty())
             self.assertNotEqual(previews[0][1], original)

@@ -260,7 +260,7 @@ class SheetSizeLabels(QgsMapCanvasItem):
 
 
 class SheetHandles(QgsMapCanvasItem):
-    """Square corner handles for editable atlas sheets."""
+    """Square handles of editable atlas sheets: corners and side middles."""
 
     def __init__(self, canvas, tool):
         super().__init__(canvas)
@@ -281,12 +281,17 @@ class SheetHandles(QgsMapCanvasItem):
         )
         painter.setPen(QPen(QColor(0, 75, 140), 1))
         painter.setBrush(QColor(255, 255, 255, 245))
-        for point in self.tool.handle_positions():
+        for point in self.tool.corner_positions():
             painter.drawRect(QRectF(point.x() - 4, point.y() - 4, 8, 8))
+        # Маркеры сторон меньше: сторона меняет только одну ось.
+        for point in self.tool.side_positions():
+            painter.drawRect(QRectF(point.x() - 3, point.y() - 3, 6, 6))
 
 
 class SheetEditMapTool(_RightButtonPan, QgsMapTool):
-    """Move atlas sheets and resize them by their corners."""
+    """Move atlas sheets and resize them by their corners and sides."""
+
+    CORNER_COUNT = 4
 
     sheetEdited = pyqtSignal(int, object)
     sheetActivated = pyqtSignal(int)
@@ -299,7 +304,8 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
         self.aspect = max(0.01, float(aspect))
         self._operation = None
         self._index = None
-        self._corner = None
+        self._handle = None
+        self._operation_aspect = self.aspect
         self._original = None
         self._press_point = None
         self.band = QgsRubberBand(canvas, QgsWkbTypes.PolygonGeometry)
@@ -341,23 +347,55 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
             QgsPointXY(rectangle.xMinimum(), rectangle.yMaximum()),
         )
 
+    @staticmethod
+    def _sides(rectangle):
+        middle_x = (rectangle.xMinimum() + rectangle.xMaximum()) / 2
+        middle_y = (rectangle.yMinimum() + rectangle.yMaximum()) / 2
+        return (
+            QgsPointXY(rectangle.xMinimum(), middle_y),
+            QgsPointXY(rectangle.xMaximum(), middle_y),
+            QgsPointXY(middle_x, rectangle.yMinimum()),
+            QgsPointXY(middle_x, rectangle.yMaximum()),
+        )
+
+    def _screen(self, point, crs):
+        return self.toCanvasCoordinates(self._to_canvas(point, crs))
+
+    def _sheet_handles(self, rectangle, crs):
+        """Экранные маркеры листа: сначала углы, затем середины сторон."""
+        return [
+            self._screen(point, crs)
+            for point in self._corners(rectangle) + self._sides(rectangle)
+        ]
+
+    def corner_positions(self):
+        return [
+            self._screen(point, crs)
+            for rectangle, crs in self.sheets
+            for point in self._corners(rectangle)
+        ]
+
+    def side_positions(self):
+        return [
+            self._screen(point, crs)
+            for rectangle, crs in self.sheets
+            for point in self._sides(rectangle)
+        ]
+
     def handle_positions(self):
-        points = []
-        for rectangle, crs in self.sheets:
-            for corner in self._corners(rectangle):
-                map_point = self._to_canvas(corner, crs)
-                points.append(self.toCanvasCoordinates(map_point))
-        return points
+        """Все маркеры листов: углы, затем середины сторон."""
+        return self.corner_positions() + self.side_positions()
 
     def _hit(self, position, map_point):
         for index in range(len(self.sheets) - 1, -1, -1):
             rectangle, crs = self.sheets[index]
-            for corner, point in enumerate(self._corners(rectangle)):
-                screen = self.toCanvasCoordinates(self._to_canvas(point, crs))
+            for handle, screen in enumerate(
+                self._sheet_handles(rectangle, crs)
+            ):
                 if abs(screen.x() - position.x()) <= 8 and abs(
                     screen.y() - position.y()
                 ) <= 8:
-                    return index, corner
+                    return index, handle
         for index in range(len(self.sheets) - 1, -1, -1):
             rectangle, crs = self.sheets[index]
             if rectangle.contains(self._to_sheet(map_point, crs)):
@@ -370,14 +408,25 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
         if event.button() != _enum(Qt, "MouseButton", "LeftButton"):
             return
         map_point = self.toMapCoordinates(event.pos())
-        self._index, self._corner = self._hit(event.pos(), map_point)
+        self._index, self._handle = self._hit(event.pos(), map_point)
         if self._index is None:
             return
         self.sheetActivated.emit(self._index)
         rectangle, crs = self.sheets[self._index]
         self._original = QgsRectangle(rectangle)
         self._press_point = self._to_sheet(map_point, crs)
-        self._operation = "move" if self._corner is None else "resize"
+        if self._handle is None:
+            self._operation = "move"
+        else:
+            self._operation = "resize"
+            # Углы держат пропорции самого листа: у листов бывает своя
+            # ориентация, если её сменили после рисования.
+            if self._original.width() > 0 and self._original.height() > 0:
+                self._operation_aspect = (
+                    self._original.width() / self._original.height()
+                )
+            else:
+                self._operation_aspect = self.aspect
 
     def _current_rectangle(self, map_point):
         if self._index is None or self._original is None:
@@ -393,17 +442,31 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
                 self._original.xMaximum() + dx,
                 self._original.yMaximum() + dy,
             )
+        if self._handle >= self.CORNER_COUNT:
+            # Сторона: двигается только она, остальные три стоят.
+            result = QgsRectangle(self._original)
+            if self._handle == 4:
+                result.setXMinimum(current.x())
+            elif self._handle == 5:
+                result.setXMaximum(current.x())
+            elif self._handle == 6:
+                result.setYMinimum(current.y())
+            else:
+                result.setYMaximum(current.y())
+            result.normalize()
+            return result
         corners = self._corners(self._original)
-        anchor = corners[(self._corner + 2) % 4]
-        selected = corners[self._corner]
+        anchor = corners[(self._handle + 2) % 4]
+        selected = corners[self._handle]
         sign_x = 1.0 if selected.x() >= anchor.x() else -1.0
         sign_y = 1.0 if selected.y() >= anchor.y() else -1.0
         width = abs(current.x() - anchor.x())
         height = abs(current.y() - anchor.y())
-        if width / self.aspect >= height:
-            height = width / self.aspect
+        aspect = self._operation_aspect
+        if width / aspect >= height:
+            height = width / aspect
         else:
-            width = height * self.aspect
+            width = height * aspect
         result = QgsRectangle(
             anchor.x(),
             anchor.y(),
@@ -421,20 +484,24 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
         self.band.show()
 
     @staticmethod
-    def _cursor_for_hit(index, corner):
+    def _cursor_for_hit(index, handle):
         if index is None:
             return "ArrowCursor"
-        if corner is None:
+        if handle is None:
             return "SizeAllCursor"
-        if corner in (0, 2):
+        if handle in (0, 2):
             return "SizeBDiagCursor"
-        return "SizeFDiagCursor"
+        if handle in (1, 3):
+            return "SizeFDiagCursor"
+        if handle in (4, 5):
+            return "SizeHorCursor"
+        return "SizeVerCursor"
 
     def canvasMoveEvent(self, event):
         map_point = self.toMapCoordinates(event.pos())
         if self._operation is None:
-            index, corner = self._hit(event.pos(), map_point)
-            cursor = self._cursor_for_hit(index, corner)
+            index, handle = self._hit(event.pos(), map_point)
+            cursor = self._cursor_for_hit(index, handle)
             self.canvas.setCursor(_enum(Qt, "CursorShape", cursor))
             return
         rectangle = self._current_rectangle(map_point)
@@ -460,7 +527,8 @@ class SheetEditMapTool(_RightButtonPan, QgsMapTool):
     def _clear_operation(self):
         self._operation = None
         self._index = None
-        self._corner = None
+        self._handle = None
+        self._operation_aspect = self.aspect
         self._original = None
         self._press_point = None
         self.band.reset(QgsWkbTypes.PolygonGeometry)
