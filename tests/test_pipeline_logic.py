@@ -2826,6 +2826,79 @@ class AdminNameFallbackTest(unittest.TestCase):
         self.assertEqual(created, 1)
         self._assert_partial_region_layer(target)
 
+    def test_same_name_region_gets_its_own_band(self):
+        """Одинаковое название у разных отношений не скрывает второе."""
+        relation = self.config.temp_dir / "same_name.geojson"
+        relation.write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": [{
+                    "type": "Feature",
+                    "properties": {
+                        "@id": "relation/1",
+                        "name": "Region A",
+                    },
+                    "geometry": {
+                        "type": "MultiPolygon",
+                        "coordinates": [[[
+                            [0, 0], [0, 1], [1, 1], [1, 0], [0, 0],
+                        ]]],
+                    },
+                }],
+            }),
+            encoding="utf-8",
+        )
+        target = self.config.vector_dir / "admin_level_4_relation.sqlite"
+        save_vector(relation, target, "admin_level_4_relation")
+        lines = self.config.temp_dir / "same_name_lines.geojson"
+        lines.write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": [{
+                    "type": "Feature",
+                    "properties": {
+                        "@id": "way/100",
+                        "left:province": "Region A",
+                    },
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [[0, 0], [0, 1]],
+                    },
+                }],
+            }),
+            encoding="utf-8",
+        )
+        source = self.config.vector_dir / "admin_level_4_lines.sqlite"
+        save_vector(lines, source, "admin_level_4_lines")
+        tags = {"admin_level": "4", "name": "Region A"}
+        names = {
+            "4": {
+                "ways": {100: tags},
+                "relations": {1: tags, 3: tags},
+                "way_relations": {100: [(3, tags)]},
+                "fields": {"name"},
+            },
+        }
+        pipeline = Pipeline(
+            self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
+        )
+        created = pipeline._name_polygons_from_lines(
+            source, target, "admin_level_4_relation",
+            names=names, level="4", existing_relations={1},
+        )
+        self.assertEqual(created, 1)
+        dataset = ogr.Open(str(target))
+        features = list(dataset.GetLayer(0))
+        self.assertEqual(len(features), 2)
+        self.assertEqual(
+            sum(
+                1 for feature in features
+                if feature.GetField("open_border") == "yes"
+            ),
+            1,
+        )
+        dataset = None
+
     def test_fallback_adds_missing_region_to_partial_layer(self):
         """``missing`` дополняет непустой слой названий, а не заменяет его."""
         pipeline, _source, target, names = self._partial_region_case()
@@ -3013,6 +3086,70 @@ class AdminMemberBorderTest(unittest.TestCase):
         path = config.vector_dir / f"{name}.sqlite"
         save_vector(source, path, name)
         return path
+
+    def test_both_levels_get_missing_members(self):
+        """Уровень 4 не пропускается после дописывания уровня 2."""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(
+                qgis_projects_dir=directory, project_name="logic"
+            )
+            config.ensure_directories()
+            lines2 = self._layer_with_line(
+                config, "admin_level_2_lines", "way/1", [[0, 0], [1, 1]]
+            )
+            lines4 = self._layer_with_line(
+                config, "admin_level_4_lines", "way/3", [[0, 1], [1, 2]]
+            )
+            pipeline = Pipeline(
+                config, BBox(0, 0, 3, 3), _FakeRunner(None)
+            )
+            member2 = ogr.Geometry(ogr.wkbLineString)
+            member2.AddPoint_2D(1, 1)
+            member2.AddPoint_2D(2, 2)
+            member4 = ogr.Geometry(ogr.wkbLineString)
+            member4.AddPoint_2D(1, 2)
+            member4.AddPoint_2D(2, 3)
+            members = {2: member2, 4: member4}
+            pipeline._member_way_geometries = (
+                lambda _exe, _paths, ids: {
+                    way_id: members[way_id] for way_id in ids
+                }
+            )
+            country = {"name": "Страна"}
+            region = {"name": "Регион"}
+            names = {
+                "2": {
+                    "ways": {2: country},
+                    "way_relations": {
+                        1: [(10, country)], 2: [(10, country)],
+                    },
+                },
+                "4": {
+                    "ways": {4: region},
+                    "way_relations": {
+                        3: [(20, region)], 4: [(20, region)],
+                    },
+                },
+            }
+            with mock.patch(
+                "qgis_xtopo.core.pipeline.osmium_tool.find_osmium",
+                return_value="osmium",
+            ):
+                pipeline._admin_border_members(
+                    SimpleNamespace(dataset=SimpleNamespace(
+                        source_paths=["fake.pbf"]
+                    )),
+                    names,
+                )
+            for path, identifier in ((lines2, "way/2"), (lines4, "way/4")):
+                dataset = ogr.Open(str(path))
+                ids = {
+                    feature["@id"] for feature in dataset.GetLayer(0)
+                }
+                self.assertIn(identifier, ids, path.name)
+                dataset = None
 
     def test_member_with_same_way_id_is_not_appended(self):
         """``@id`` линии и член отношения сравниваются как ``way/123``."""

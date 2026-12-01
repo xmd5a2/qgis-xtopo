@@ -65,17 +65,16 @@ class PreviewShade(QWidget):
     """Затеняет панель плагина, пока открыт предпросмотр.
 
     Накрывает элементы управления полупрозрачной шторкой с подписью:
-    видно, что открыт предпросмотр, а щелчок возвращает к нему окно.
+    видно, что открыт предпросмотр.  Окно предпросмотра модально для
+    всего приложения, поэтому щелчок до шторки не доходит — вернуться
+    можно, закрыв просмотрщик.
     """
-
-    clicked = pyqtSignal()
 
     def __init__(self, target, parent=None):
         super().__init__(parent or target)
         self._target = target
         self.setObjectName("QgisXtopoPreviewShade")
         self.setAutoFillBackground(False)
-        self.setCursor(_enum(Qt, "CursorShape", "PointingHandCursor"))
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
@@ -87,7 +86,9 @@ class PreviewShade(QWidget):
             " background: transparent;"
         )
         layout.addWidget(title)
-        hint = QLabel(i18n.tr("Нажмите, чтобы вернуться"), self)
+        hint = QLabel(
+            i18n.tr("Закройте окно предпросмотра, чтобы вернуться"), self
+        )
         hint.setAlignment(_enum(Qt, "AlignmentFlag", "AlignCenter"))
         hint.setStyleSheet(
             "color: #e6e6e6; background: transparent;"
@@ -110,10 +111,6 @@ class PreviewShade(QWidget):
             self.setGeometry(self._target.rect())
             self.raise_()
         return False
-
-    def mousePressEvent(self, event):
-        self.clicked.emit()
-        event.accept()
 
 
 class PreviewCanvas(QWidget):

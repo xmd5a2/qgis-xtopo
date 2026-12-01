@@ -822,6 +822,49 @@ class DemMissingCellsTest(unittest.TestCase):
             # тайл 11 растр вообще не задевает.
             self.assertEqual(missing, [(59, 10)])
 
+    def test_projected_dem_uses_lon_lat_axis_order(self):
+        """Проекционный DEM не путает широту и долготу при пересчёте."""
+        import array
+
+        from osgeo import gdal, osr
+
+        from qgis_xtopo.core.terrain import _dem_missing_cells
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "dem.tif"
+            width = height = 100
+            projected = osr.SpatialReference()
+            projected.ImportFromEPSG(32639)
+            projected.SetAxisMappingStrategy(
+                osr.OAMS_TRADITIONAL_GIS_ORDER
+            )
+            geographic = osr.SpatialReference()
+            geographic.ImportFromEPSG(4326)
+            geographic.SetAxisMappingStrategy(
+                osr.OAMS_TRADITIONAL_GIS_ORDER
+            )
+            change = osr.CoordinateTransformation(geographic, projected)
+            east, north = change.TransformPoint(39.5, 45.5)[:2]
+            dataset = gdal.GetDriverByName("GTiff").Create(
+                str(path), width, height, 1, gdal.GDT_Int16
+            )
+            dataset.SetGeoTransform(
+                (east - 5000, 100, 0, north + 5000, 0, -100)
+            )
+            dataset.SetProjection(projected.ExportToWkt())
+            band = dataset.GetRasterBand(1)
+            band.WriteRaster(
+                0, 0, width, height,
+                array.array(
+                    "h", [-32768] * (width * height)
+                ).tobytes(),
+            )
+            band.SetNoDataValue(-32768)
+            dataset = None
+
+            missing = _dem_missing_cells(str(path), {(45, 39)})
+            self.assertEqual(missing, [(45, 39)])
+
 
 class GlacierIsolinesWaterTest(unittest.TestCase):
     """Изолинии ледников прерываются на воде, как и обычные.

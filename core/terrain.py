@@ -195,9 +195,19 @@ def _raster_pixel(gdal, osr, dataset, lon, lat):
         try:
             raster_srs = osr.SpatialReference()
             raster_srs.ImportFromWkt(projection)
+            # GDAL 3 по умолчанию отдаёт координаты в порядке осей
+            # EPSG (lat, lon для 4326), а растр и вызывающий код
+            # работают с (x, y).  Без traditional-порядка проекционный
+            # DEM даёт пиксели не там.
+            raster_srs.SetAxisMappingStrategy(
+                osr.OAMS_TRADITIONAL_GIS_ORDER
+            )
             if not raster_srs.IsGeographic():
                 layer_srs = osr.SpatialReference()
                 layer_srs.ImportFromEPSG(4326)
+                layer_srs.SetAxisMappingStrategy(
+                    osr.OAMS_TRADITIONAL_GIS_ORDER
+                )
                 change = osr.CoordinateTransformation(layer_srs, raster_srs)
                 x, y = change.TransformPoint(lon, lat)[:2]
         except Exception:  # noqa: BLE001 - без СК считаем как есть
@@ -233,9 +243,15 @@ def _raster_geographic_bounds(gdal, osr, dataset):
         try:
             raster_srs = osr.SpatialReference()
             raster_srs.ImportFromWkt(projection)
+            raster_srs.SetAxisMappingStrategy(
+                osr.OAMS_TRADITIONAL_GIS_ORDER
+            )
             if not raster_srs.IsGeographic():
                 target = osr.SpatialReference()
                 target.ImportFromEPSG(4326)
+                target.SetAxisMappingStrategy(
+                    osr.OAMS_TRADITIONAL_GIS_ORDER
+                )
                 change = osr.CoordinateTransformation(raster_srs, target)
         except Exception:  # noqa: BLE001 - без СК считаем как есть
             change = None

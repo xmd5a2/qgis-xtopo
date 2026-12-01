@@ -1394,8 +1394,8 @@ class Pipeline:
                     _way_id_from_value(value) for value in existing
                 ) if way_id is not None
             }
-            missing = sorted(member_ids - existing_ways)
-            if not missing:
+            wanted_ways = sorted(member_ids - existing_ways)
+            if not wanted_ways:
                 continue
             # Член отношения может совпадать с уже записанной линией не по
             # ``@id``, а геометрически: контур отношения в ``_lines`` — это
@@ -1411,7 +1411,7 @@ class Pipeline:
                     mask_paths.append(country_path)
             mask = _line_geometry_union(mask_paths)
             geometries = self._member_way_geometries(
-                executable, paths, missing
+                executable, paths, wanted_ways
             )
             if not geometries:
                 continue
@@ -1581,12 +1581,14 @@ class Pipeline:
                 polygons = _closed_ring_multipolygon(geometry)
                 if polygons is not None:
                     values = _admin_feature_tags(feature, entry)
-                    if merge and _feature_relation_ids(feature, entry) & (
-                        existing_ids
-                    ):
+                    relation_ids = (
+                        _feature_relation_ids(feature, entry)
+                        if merge else set()
+                    )
+                    if merge and relation_ids & existing_ids:
                         continue
                     if (
-                        merge and values
+                        merge and not relation_ids and values
                         and _values_key(values) in existing_keys
                     ):
                         continue
@@ -1613,7 +1615,10 @@ class Pipeline:
                         continue
                     if merge and (
                         relation_id in existing_ids
-                        or _values_key(values) in existing_keys
+                        or (
+                            relation_id is None
+                            and _values_key(values) in existing_keys
+                        )
                     ):
                         continue
                     side = _admin_border_side(feature, tags)

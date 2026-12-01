@@ -2344,6 +2344,17 @@ class PipelineIntegrationTest(unittest.TestCase):
             title.setText("Changed title")
             key = panel._preview_cache_key()
             self.assertNotEqual(key, panel._preview_key)
+            # Без листов экспортируется текущий вид карты: смена охвата
+            # должна сбрасывать кэш, иначе предпросмотр устареет.
+            panel._sheets = []
+            panel._preview_images = None
+            panel._preview_key = None
+            canvas.setExtent(QgsRectangle(0, 0, 500, 500))
+            panel._render_export_preview()
+            self.assertEqual(len(calls), 5)
+            canvas.setExtent(QgsRectangle(500, 500, 1000, 1000))
+            panel._render_export_preview()
+            self.assertEqual(len(calls), 6)
         finally:
             panel.deleteLater()
             project.clear()

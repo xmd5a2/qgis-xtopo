@@ -2119,7 +2119,7 @@ class ExportPreviewModeTest(unittest.TestCase):
         return dock
 
     def test_shade_covers_plugin_controls(self):
-        """Шторка накрывает панель, а щелчок возвращает предпросмотр."""
+        """Шторка накрывает панель, пока открыт предпросмотр."""
         panel = self._panel()
         self._dock(panel)
         try:
@@ -2129,18 +2129,7 @@ class ExportPreviewModeTest(unittest.TestCase):
             self.assertIs(shade.parentWidget(), panel)
             self.assertEqual(shade.geometry(), panel.rect())
             self.assertTrue(shade.isVisible())
-
-            raised = []
-
-            class Dialog:
-                def bring_to_front(self):
-                    raised.append(True)
-
-            panel._export_preview = Dialog()
-            shade.clicked.emit()
-            self.assertEqual(raised, [True])
         finally:
-            panel._export_preview = None
             panel._hide_preview_shade()
         self.assertIsNone(panel._preview_shade)
 
@@ -2180,6 +2169,100 @@ class ExportPreviewModeTest(unittest.TestCase):
             self.app.processEvents()
         self.assertIsNone(panel._export_preview)
         self.assertIsNone(panel._preview_shade)
+
+    def test_overwrite_confirmation_only_for_multi_sheet(self):
+        """Один лист пишется под точным именем — спрашиваем подтверждение."""
+        from unittest import mock
+
+        from qgis.core import (
+            QgsCoordinateReferenceSystem, QgsRectangle,
+        )
+        from qgis.PyQt.QtWidgets import QDialog, QFileDialog
+        from qgis_xtopo.gui import projectpanel
+        from qgis_xtopo.gui.exportpreview import _enum
+
+        panel = self._panel()
+        options = []
+
+        class Dialog:
+            AcceptMode = QFileDialog.AcceptMode
+            FileMode = QFileDialog.FileMode
+            DontConfirmOverwrite = QFileDialog.DontConfirmOverwrite
+
+            def __init__(self, *_args):
+                self.options = options
+
+            def setAcceptMode(self, *_args):
+                pass
+
+            def setFileMode(self, *_args):
+                pass
+
+            def setNameFilter(self, *_args):
+                pass
+
+            def setDirectory(self, *_args):
+                pass
+
+            def selectFile(self, *_args):
+                pass
+
+            def setOption(self, option, value):
+                self.options.append((option, value))
+
+            def exec(self):
+                return _enum(QDialog, "DialogCode", "Accepted")
+
+            def selectedFiles(self):
+                return ["/tmp/audit-export.png"]
+
+            def deleteLater(self):
+                pass
+
+        panel._export_to = lambda *_args: None
+        crs = QgsCoordinateReferenceSystem("EPSG:3857")
+        rectangle = QgsRectangle(0, 0, 1000, 707)
+        try:
+            with mock.patch.object(projectpanel, "QFileDialog", Dialog):
+                panel._sheets = []
+                options.clear()
+                panel._export("png")
+                self.assertEqual(options, [])
+                panel._sheets = [(rectangle, crs)]
+                options.clear()
+                panel._export("png")
+                self.assertEqual(options, [])
+                panel._sheets = [(rectangle, crs), (rectangle, crs)]
+                options.clear()
+                panel._export("png")
+                self.assertTrue(options)
+        finally:
+            panel._sheets = []
+            panel.deleteLater()
+
+    def test_cached_preview_does_not_touch_layout(self):
+        """Готовые кадры не снимают пользовательский атлас с макета."""
+        from qgis.PyQt.QtGui import QColor, QImage
+
+        from qgis_xtopo.gui.exportpreview import _enum
+
+        panel = self._panel()
+        image = QImage(
+            120, 80, _enum(QImage, "Format", "Format_ARGB32")
+        )
+        image.fill(QColor(90, 140, 90))
+        panel._preview_key = "same"
+        panel._preview_images = [image]
+        panel._preview_cache_key = lambda: "same"
+        calls = []
+        panel._remove_atlas_layer = lambda: calls.append("atlas")
+        panel._restore_map_layers = lambda: calls.append("layers")
+        try:
+            images = panel._render_export_preview()
+            self.assertEqual(len(images), 1)
+            self.assertEqual(calls, [])
+        finally:
+            panel.deleteLater()
 
     def test_main_window_activation_brings_preview_back(self):
         """Активация главного окна QGIS возвращает предпросмотр вперёд."""

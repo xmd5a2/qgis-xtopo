@@ -2353,7 +2353,6 @@ class ProjectPanel(QWidget):
         if self._preview_shade is not None:
             return
         shade = PreviewShade(self._preview_container())
-        shade.clicked.connect(self._raise_export_preview)
         self._preview_shade = shade
         shade.show()
         shade.raise_()
@@ -2368,11 +2367,6 @@ class ProjectPanel(QWidget):
             shade.deleteLater()
         except RuntimeError:
             pass
-
-    def _raise_export_preview(self):
-        """Вернуть открытый предпросмотр поверх окна QGIS."""
-        if self._export_preview is not None:
-            self._export_preview.bring_to_front()
 
     def _export_preview_closed(self, window):
         if self._export_preview is window:
@@ -2473,6 +2467,20 @@ class ProjectPanel(QWidget):
                 )
                 for rectangle, crs in self._sheets
             )
+            view = None
+            if not sheets:
+                # Без листов экспортируется текущий вид карты, поэтому
+                # его охват входит в отпечаток.
+                canvas = self._canvas()
+                if canvas is not None:
+                    extent = canvas.extent()
+                    view = (
+                        round(extent.xMinimum(), 6),
+                        round(extent.yMinimum(), 6),
+                        round(extent.xMaximum(), 6),
+                        round(extent.yMaximum(), 6),
+                        canvas.mapSettings().destinationCrs().authid(),
+                    )
             parts = (
                 project.fileName(),
                 project.crs().authid(),
@@ -2481,6 +2489,7 @@ class ProjectPanel(QWidget):
                 self.page_orientation.currentData(),
                 bool(self.export_grid.isChecked()),
                 sheets,
+                view,
                 tuple(sorted(project.customVariables().items())),
                 tuple(layers),
             )
@@ -2507,6 +2516,7 @@ class ProjectPanel(QWidget):
             _enum(Qt, "CursorShape", "WaitCursor")
         )
         self._preview_busy = True
+        cache_hit = False
         try:
             key = self._preview_cache_key()
             if (
@@ -2514,6 +2524,7 @@ class ProjectPanel(QWidget):
                 and key == self._preview_key
                 and self._preview_images
             ):
+                cache_hit = True
                 return list(self._preview_images)
             layout, atlas = self._configure_layout("preview")
             images = self._render_preview_images(layout, atlas)
@@ -2523,8 +2534,11 @@ class ProjectPanel(QWidget):
             return images
         finally:
             QApplication.restoreOverrideCursor()
-            self._remove_atlas_layer()
-            self._restore_map_layers()
+            if not cache_hit:
+                # Готовые кадры не трогали макет: убирать чужой атлас и
+                # восстанавливать слои в этом случае нельзя.
+                self._remove_atlas_layer()
+                self._restore_map_layers()
             self._unfreeze_canvas(canvas)
             # Служебные слои и возврат макета тоже шлют сигналы проекта;
             # снимаем защиту только после уборки, иначе кэш обнулится сам.
@@ -2608,9 +2622,10 @@ class ProjectPanel(QWidget):
         default = self._default_export_path(extension)
         dialog.setDirectory(str(Path(default).parent))
         dialog.selectFile(default)
-        if atlas_export:
-            # При экспорте атласа файлы получают суффиксы (_1, _2, ...),
-            # базовый файл не перезаписывается — подтверждение не нужно.
+        if len(self._sheets) > 1:
+            # Только у многостраничного атласа файлы получают суффиксы
+            # (_1, _2, ...).  При одном листе имя точное, поэтому
+            # подтверждение перезаписи нужно как у обычного экспорта.
             dialog.setOption(
                 _enum(QFileDialog, "FileDialogOption", "DontConfirmOverwrite"),
                 True,
@@ -2622,6 +2637,7 @@ class ProjectPanel(QWidget):
             dialog.deleteLater()
             return
         files = dialog.selectedFiles()
+        dialog.deleteLater()
         if not files or not files[0]:
             return
         self._export_to(files[0], extension, parent)
