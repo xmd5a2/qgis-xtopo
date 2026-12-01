@@ -222,6 +222,8 @@
   "Листов: {} · выбран {}": "Sheets: {} · selected {}",
   " · выбран {}": " · selected {}",
   "Лист {} добавлен": "Sheet {} added",
+  "Ориентация первого листа задаёт ориентацию всего экспорта; здесь выбирается ориентация новых листов": "The first sheet sets the orientation of the whole export; this choice applies to new sheets",
+  "Ориентация листа и экспорта": "Sheet and export orientation",
   "Лист {} удалён": "Sheet {} deleted",
   "Предпросмотр": "Preview",
   "Собрать листы в HD и открыть просмотрщик": "Build sheets in HD and open the viewer",

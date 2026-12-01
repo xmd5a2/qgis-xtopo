@@ -1229,6 +1229,65 @@ class PipelineIntegrationTest(unittest.TestCase):
             canvas.deleteLater()
             self.app.processEvents()
 
+    def test_project_orientation_follows_first_sheet(self):
+        """Ориентацию экспорта задаёт первый лист, а не комбобокс."""
+        from qgis.core import (
+            QgsCoordinateReferenceSystem, QgsRectangle,
+        )
+        from qgis.gui import QgsMapCanvas
+        from qgis_xtopo.gui.projectpanel import ProjectPanel
+
+        class Iface:
+            def __init__(self, canvas):
+                self._canvas = canvas
+
+            def mapCanvas(self):
+                return self._canvas
+
+        canvas = QgsMapCanvas()
+        canvas.setDestinationCrs(
+            QgsCoordinateReferenceSystem("EPSG:3857")
+        )
+        panel = ProjectPanel(Iface(canvas))
+        try:
+            panel.page_format.setCurrentIndex(
+                panel.page_format.findData("A4")
+            )
+            panel.page_orientation.setCurrentIndex(
+                panel.page_orientation.findData("portrait")
+            )
+            panel._sheet_drawn(QgsRectangle(0, 0, 707, 1000))
+            # Второй лист рисуем уже в альбомной ориентации.
+            panel.page_orientation.setCurrentIndex(
+                panel.page_orientation.findData("landscape")
+            )
+            panel._sheet_drawn(QgsRectangle(0, 1000, 1000, 1707))
+            self.assertEqual(panel._project_orientation(), "portrait")
+            self.assertEqual(panel._sheet_orientation(1), "landscape")
+            self.assertEqual(panel._sheet_rotation(0), 0)
+            self.assertEqual(panel._sheet_rotation(1), 90)
+            self.assertEqual(panel._project_page_size_mm(), (210.0, 297.0))
+            # Ширина для масштабной подписи берётся по листу, а не по
+            # текущему комбобоксу.
+            self.assertEqual(
+                panel._sheet_items[0][2].page_width_mm, 210.0
+            )
+            self.assertEqual(
+                panel._sheet_items[1][2].page_width_mm, 297.0
+            )
+            # Удалили первый лист — ориентация перешла к следующему.
+            panel._set_active_sheet(0)
+            panel._remove_last_sheet()
+            self.assertEqual(panel._project_orientation(), "landscape")
+            self.assertEqual(panel._sheet_rotation(0), 0)
+            panel._clear_sheets(notify=False)
+            self.assertEqual(panel._project_orientation(), "landscape")
+        finally:
+            panel.clear_atlas()
+            panel.deleteLater()
+            canvas.deleteLater()
+            self.app.processEvents()
+
     def test_sheet_edit_tool_move_and_resize(self):
         from qgis.core import (
             QgsCoordinateReferenceSystem, QgsPointXY, QgsRectangle,
@@ -2251,7 +2310,7 @@ class PipelineIntegrationTest(unittest.TestCase):
         try:
             panel._sheets = [
                 (
-                    QgsRectangle(0, 0, 1000, 707),
+                    QgsRectangle(0, 0, 707, 1000),
                     canvas.mapSettings().destinationCrs(),
                 ),
                 (
@@ -2259,6 +2318,10 @@ class PipelineIntegrationTest(unittest.TestCase):
                     canvas.mapSettings().destinationCrs(),
                 ),
             ]
+            prepared = []
+            map_item.preparedForAtlas.connect(
+                lambda: prepared.append(QgsRectangle(map_item.extent()))
+            )
             images = panel._render_export_preview()
             self.assertEqual(len(images), 2)
             for image in images:
@@ -2267,6 +2330,24 @@ class PipelineIntegrationTest(unittest.TestCase):
                     max(image.width(), image.height()),
                     projectpanel.PREVIEW_LONG_SIDE,
                 )
+            # Первый лист портретный, второй альбомный: предпросмотр
+            # показывает каждый в его ориентации, севером вверх.
+            self.assertGreater(images[0].height(), images[0].width())
+            self.assertGreater(images[1].width(), images[1].height())
+            # И охват каждого кадра совпадает с размеченным листом.
+            self.assertEqual(len(prepared), 2)
+            for rectangle, extent in zip(
+                (QgsRectangle(0, 0, 707, 1000),
+                 QgsRectangle(1000, 0, 2000, 707)),
+                prepared,
+            ):
+                for actual, expected in (
+                    (extent.xMinimum(), rectangle.xMinimum()),
+                    (extent.yMinimum(), rectangle.yMinimum()),
+                    (extent.xMaximum(), rectangle.xMaximum()),
+                    (extent.yMaximum(), rectangle.yMaximum()),
+                ):
+                    self.assertAlmostEqual(actual, expected, places=1)
             # Штатная шкала возвращается после рендера: она не должна
             # исчезать из проекта из-за предпросмотра.
             self.assertIsNotNone(panel._scale_bar_geometry)
@@ -2287,9 +2368,103 @@ class PipelineIntegrationTest(unittest.TestCase):
             self.assertIsNone(panel._atlas_layer)
             self.assertFalse(layout.atlas().enabled())
             self.assertIsNone(panel._layout_original_layers)
+            page_size = layout.pageCollection().page(0).pageSize()
+            self.assertAlmostEqual(page_size.width(), 297.0, places=3)
+            self.assertAlmostEqual(page_size.height(), 210.0, places=3)
         finally:
             panel.deleteLater()
             project.clear()
+            canvas.deleteLater()
+            self.app.processEvents()
+
+    def test_export_pages_rotate_foreign_sheets(self):
+        """Экспорт единый, а карта чужого листа повёрнута на 90°."""
+        from qgis.core import (
+            QgsCoordinateReferenceSystem, QgsGeometry, QgsLayoutExporter,
+            QgsLayoutItemMap, QgsLayoutObject, QgsLayoutPoint,
+            QgsLayoutSize, QgsPrintLayout, QgsProject, QgsRectangle,
+            QgsUnitTypes,
+        )
+        from qgis.gui import QgsMapCanvas
+        from qgis.PyQt.QtCore import QSize
+        from qgis_xtopo.gui.projectpanel import ProjectPanel
+
+        project = QgsProject.instance()
+        project.clear()
+        project.setCrs(QgsCoordinateReferenceSystem("EPSG:3857"))
+        layout = QgsPrintLayout(project)
+        layout.initializeDefaults()
+        layout.setName("Detailed")
+        map_item = QgsLayoutItemMap(layout)
+        map_item.attemptMove(
+            QgsLayoutPoint(0, 0, QgsUnitTypes.LayoutMillimeters)
+        )
+        map_item.attemptResize(
+            QgsLayoutSize(297, 210, QgsUnitTypes.LayoutMillimeters)
+        )
+        map_item.setCrs(project.crs())
+        layout.addLayoutItem(map_item)
+        project.layoutManager().addLayout(layout)
+
+        class Iface:
+            def __init__(self, canvas):
+                self._canvas = canvas
+
+            def mapCanvas(self):
+                return self._canvas
+
+        canvas = QgsMapCanvas()
+        canvas.setDestinationCrs(project.crs())
+        panel = ProjectPanel(Iface(canvas))
+        crs = project.crs()
+        sheets = [
+            QgsRectangle(0, 0, 1000, 707),
+            QgsRectangle(2000, 0, 2707, 1000),
+        ]
+        panel._sheets = [(rectangle, crs) for rectangle in sheets]
+        try:
+            configured, atlas = panel._configure_layout("export_test")
+            exporter = QgsLayoutExporter(configured)
+            images = []
+            rotations = []
+            visible = []
+            atlas.beginRender()
+            try:
+                while atlas.next():
+                    images.append(
+                        exporter.renderPageToImage(0, QSize(), 96)
+                    )
+                    rotation = map_item.mapRotation()
+                    rotations.append(rotation)
+                    extent = QgsRectangle(map_item.extent())
+                    geometry = QgsGeometry.fromRect(extent)
+                    if rotation:
+                        geometry.rotate(rotation, extent.center())
+                    visible.append(geometry.boundingBox())
+            finally:
+                atlas.endRender()
+            self.assertEqual(rotations, [0.0, 90.0])
+            self.assertEqual(len({(image.width(), image.height())
+                                  for image in images}), 1)
+            for rectangle, box in zip(sheets, visible):
+                for actual, expected in (
+                    (box.xMinimum(), rectangle.xMinimum()),
+                    (box.yMinimum(), rectangle.yMinimum()),
+                    (box.xMaximum(), rectangle.xMaximum()),
+                    (box.yMaximum(), rectangle.yMaximum()),
+                ):
+                    self.assertAlmostEqual(actual, expected, places=3)
+        finally:
+            panel._remove_atlas_layer()
+            panel._restore_map_layers()
+            self.assertFalse(
+                map_item.dataDefinedProperties().isActive(
+                    QgsLayoutObject.DataDefinedProperty.MapRotation
+                )
+            )
+            panel.clear_atlas()
+            project.clear()
+            panel.deleteLater()
             canvas.deleteLater()
             self.app.processEvents()
 

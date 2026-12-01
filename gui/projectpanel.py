@@ -21,9 +21,11 @@ from qgis.core import (
     QgsLayoutItemLabel,
     QgsLayoutItemMap,
     QgsLayoutItemScaleBar,
+    QgsLayoutObject,
     QgsLayoutPoint,
     QgsLayoutSize,
     QgsProject,
+    QgsProperty,
     QgsRasterLayer,
     QgsReadWriteContext,
     QgsRectangle,
@@ -1494,6 +1496,15 @@ class ProjectPanel(QWidget):
             text = i18n.tr("Листов: 0 — будет экспортирован текущий вид")
         self.sheets_label.setText(i18n.tr(text))
         self._fit_wrapped_labels()
+        if count:
+            self.page_orientation.setToolTip(i18n.tr(
+                "Ориентация первого листа задаёт ориентацию всего "
+                "экспорта; здесь выбирается ориентация новых листов"
+            ))
+        else:
+            self.page_orientation.setToolTip(
+                i18n.tr("Ориентация листа и экспорта")
+            )
         self.edit_sheet_button.setEnabled(count > 0)
         self.remove_sheet_button.setEnabled(count > 0)
         self.remove_sheet_button.setToolTip(
@@ -1507,16 +1518,54 @@ class ProjectPanel(QWidget):
         if not count and self.edit_sheet_button.isChecked():
             self.edit_sheet_button.setChecked(False)
 
-    def _page_size_mm(self):
+    def _oriented_page_size_mm(self, orientation):
+        """Размер текущего формата в заданной ориентации."""
         width, height = PAGE_FORMATS.get(
             self.page_format.currentData(), PAGE_FORMATS["A4"]
         )
-        landscape = self.page_orientation.currentData() == "landscape"
-        if landscape and width < height:
-            width, height = height, width
-        elif not landscape and width > height:
-            width, height = height, width
-        return width, height
+        if orientation == "landscape":
+            return max(width, height), min(width, height)
+        return min(width, height), max(width, height)
+
+    def _page_size_mm(self):
+        """Страница для рисования новых листов и экспорта без листов."""
+        return self._oriented_page_size_mm(
+            self.page_orientation.currentData() or "landscape"
+        )
+
+    @staticmethod
+    def _rectangle_orientation(rectangle):
+        return (
+            "landscape"
+            if rectangle.width() >= rectangle.height()
+            else "portrait"
+        )
+
+    def _sheet_orientation(self, index):
+        return self._rectangle_orientation(self._sheets[index][0])
+
+    def _project_orientation(self):
+        """Ориентация экспорта: её задаёт первый лист атласа.
+
+        Смена комбобокса не переворачивает уже нарисованный атлас: новый
+        выбор относится только к новым листам.  Если первый лист удалён,
+        ориентация переходит к следующему первому листу; без листов она
+        берётся из комбобокса.
+        """
+        if self._sheets:
+            return self._sheet_orientation(0)
+        return self.page_orientation.currentData() or "landscape"
+
+    def _project_page_size_mm(self):
+        return self._oriented_page_size_mm(self._project_orientation())
+
+    def _sheet_rotation(self, index):
+        """0 для листа ориентации проекта, 90 для повёрнутого."""
+        if index < 0 or index >= len(self._sheets):
+            return 0
+        if self._sheet_orientation(index) == self._project_orientation():
+            return 0
+        return 90
 
     def _page_aspect(self):
         width, height = self._page_size_mm()
@@ -1679,10 +1728,13 @@ class ProjectPanel(QWidget):
         marker = SheetMarker(canvas, number)
         marker.set_map_point(rectangle.center())
         marker.show()
-        # Размеры страницы вдоль границ прямоугольника.
-        labels = SheetSizeLabels(
-            canvas, page_width_mm=self._page_size_mm()[0]
-        )
+        # Размеры страницы вдоль границ прямоугольника.  Ширина берётся
+        # по ориентации самого листа: у листа бывает своя ориентация,
+        # если её сменили после рисования.
+        page_width = self._oriented_page_size_mm(
+            self._rectangle_orientation(rectangle)
+        )[0]
+        labels = SheetSizeLabels(canvas, page_width_mm=page_width)
         labels.set_color(color)
         labels.set_rectangle(rectangle, crs)
         labels.show()
@@ -1940,12 +1992,23 @@ class ProjectPanel(QWidget):
             None,
         )
         if original is not None:
+            # Позиция штатной шкалы относится к исходной странице
+            # макета, а не к той, которую сейчас ставит плагин.  Иначе
+            # после смены ориентации шкала уезжает от нижнего края.
+            base_height = page_height
+            if self._layout_snapshot is not None:
+                try:
+                    base_height = self._layout_snapshot[
+                        "page_size"
+                    ].height()
+                except (KeyError, AttributeError):
+                    pass
             self._scale_bar_geometry = (
                 original.referencePoint(),
                 original.zValue(),
                 original.positionWithUnits(),
                 original.sizeWithUnits(),
-                page_height,
+                base_height,
             )
             self._layout_scale_bar_original = (layout, original)
             layout.removeLayoutItem(original)
@@ -2000,16 +2063,18 @@ class ProjectPanel(QWidget):
             except Exception:
                 pass
 
-    def _create_atlas_layer(self, map_crs):
+    def _create_atlas_layer(self, map_crs, preview=False):
         self._remove_atlas_layer()
         crs_id = map_crs.authid() or "EPSG:3857"
         layer = QgsVectorLayer(
-            f"Polygon?crs={crs_id}&field=sheet:integer",
+            f"Polygon?crs={crs_id}&field=sheet:integer"
+            "&field=rotation:integer",
             "Xtopo atlas sheets",
             "memory",
         )
         provider = layer.dataProvider()
         sheet_index = layer.fields().indexOf("sheet")
+        rotation_index = layer.fields().indexOf("rotation")
         for number, (rectangle, crs) in enumerate(self._sheets, 1):
             if crs != map_crs:
                 transform = QgsCoordinateTransform(
@@ -2018,6 +2083,10 @@ class ProjectPanel(QWidget):
                 rectangle = transform.transformBoundingBox(rectangle)
             feature = QgsFeature(layer.fields())
             feature.setAttribute(sheet_index, number)
+            feature.setAttribute(
+                rotation_index,
+                0 if preview else self._sheet_rotation(number - 1),
+            )
             feature.setGeometry(QgsGeometry.fromRect(rectangle))
             provider.addFeature(feature)
         layer.updateExtents()
@@ -2089,6 +2158,12 @@ class ProjectPanel(QWidget):
             "map_position": map_item.positionWithUnits(),
             "map_size": map_item.sizeWithUnits(),
             "map_extent": QgsRectangle(map_item.extent()),
+            "map_rotation": map_item.mapRotation(),
+            "map_rotation_property": QgsProperty(
+                map_item.dataDefinedProperties().property(
+                    QgsLayoutObject.DataDefinedProperty.MapRotation
+                )
+            ),
             "map_atlas_driven": map_item.atlasDriven(),
             "map_atlas_scaling": map_item.atlasScalingMode(),
             "map_atlas_margin": map_item.atlasMargin(),
@@ -2123,6 +2198,11 @@ class ProjectPanel(QWidget):
             extent = snapshot["map_extent"]
             if extent is not None and not extent.isEmpty():
                 map_item.zoomToExtent(extent)
+            map_item.setMapRotation(snapshot["map_rotation"])
+            map_item.dataDefinedProperties().setProperty(
+                QgsLayoutObject.DataDefinedProperty.MapRotation,
+                QgsProperty(snapshot["map_rotation_property"]),
+            )
             map_item.setAtlasDriven(snapshot["map_atlas_driven"])
             map_item.setAtlasScalingMode(snapshot["map_atlas_scaling"])
             map_item.setAtlasMargin(snapshot["map_atlas_margin"])
@@ -2152,11 +2232,14 @@ class ProjectPanel(QWidget):
         except Exception:
             pass
 
-    def _configure_layout(self, filename_prefix=None):
+    def _configure_layout(self, filename_prefix=None, preview=False):
         layout = QgsProject.instance().layoutManager().layoutByName("Detailed")
         if layout is None:
             raise RuntimeError("В проекте нет макета печати «Detailed»")
-        width, height = self._page_size_mm()
+        if self._sheets:
+            width, height = self._project_page_size_mm()
+        else:
+            width, height = self._page_size_mm()
         units = _enum(QgsUnitTypes, "LayoutUnit", "LayoutMillimeters")
         page = layout.pageCollection().page(0)
         map_item = next(
@@ -2172,6 +2255,26 @@ class ProjectPanel(QWidget):
             map_item.setCrs(project_crs)
         map_item.attemptMove(QgsLayoutPoint(0, 0, units))
         map_item.attemptResize(QgsLayoutSize(width, height, units))
+        if self._sheets:
+            if preview:
+                # В предпросмотре каждый лист показывается севером
+                # вверх; страницу под его ориентацию переключает
+                # _render_preview_images.
+                map_item.dataDefinedProperties().setProperty(
+                    QgsLayoutObject.DataDefinedProperty.MapRotation,
+                    QgsProperty(),
+                )
+                map_item.setMapRotation(0)
+            else:
+                # Страница остаётся в ориентации проекта, а карта
+                # чужого листа поворачивается на 90°: тогда атлас
+                # точно вписывает размеченный прямоугольник.
+                map_item.dataDefinedProperties().setProperty(
+                    QgsLayoutObject.DataDefinedProperty.MapRotation,
+                    QgsProperty.fromExpression(
+                        "attribute(@atlas_feature, 'rotation')"
+                    ),
+                )
         number_item = next(
             (
                 item for item in layout.items()
@@ -2251,7 +2354,7 @@ class ProjectPanel(QWidget):
         self._configure_export_grid(map_item)
         self._replace_layout_scale_bar(layout, map_item, height)
         if self._sheets:
-            layer = self._create_atlas_layer(map_item.crs())
+            layer = self._create_atlas_layer(map_item.crs(), preview=preview)
             atlas.setCoverageLayer(layer)
             atlas.setEnabled(True)
             atlas.setSortFeatures(True)
@@ -2488,6 +2591,11 @@ class ProjectPanel(QWidget):
                 layout_xml,
                 self.page_format.currentData(),
                 self.page_orientation.currentData(),
+                self._project_orientation(),
+                tuple(
+                    self._sheet_rotation(index)
+                    for index in range(len(self._sheets))
+                ),
                 bool(self.export_grid.isChecked()),
                 sheets,
                 view,
@@ -2527,7 +2635,7 @@ class ProjectPanel(QWidget):
             ):
                 cache_hit = True
                 return list(self._preview_images)
-            layout, atlas = self._configure_layout("preview")
+            layout, atlas = self._configure_layout("preview", preview=True)
             images = self._render_preview_images(layout, atlas)
             if images is not None and key is not None:
                 self._preview_key = key
@@ -2545,9 +2653,72 @@ class ProjectPanel(QWidget):
             # снимаем защиту только после уборки, иначе кэш обнулится сам.
             self._preview_busy = False
 
+    @staticmethod
+    def _layout_map_item(layout):
+        return next(
+            (
+                item for item in layout.items()
+                if isinstance(item, QgsLayoutItemMap)
+            ),
+            None,
+        )
+
+    @staticmethod
+    def _layout_copyright_label(layout):
+        return next(
+            (
+                item for item in layout.items()
+                if isinstance(item, QgsLayoutItemLabel)
+                and "OpenStreetMap" in item.text()
+            ),
+            None,
+        )
+
+    def _resize_export_grid(self, map_item):
+        """Держит координатную сетку по размеру карты на каждой странице."""
+        state = self._export_grid_item
+        if state is None:
+            return
+        _layout, item = state
+        position = map_item.pagePositionWithUnits()
+        item.attemptMove(
+            QgsLayoutPoint(position.x(), position.y(), position.units())
+        )
+        item.attemptResize(map_item.sizeWithUnits())
+
+    def _apply_preview_page(self, layout, index):
+        """Ставит страницу предпросмотра по ориентации листа."""
+        width, height = self._oriented_page_size_mm(
+            self._sheet_orientation(index)
+        )
+        units = _enum(QgsUnitTypes, "LayoutUnit", "LayoutMillimeters")
+        page = layout.pageCollection().page(0)
+        page.setPageSize(QgsLayoutSize(width, height, units))
+        map_item = self._layout_map_item(layout)
+        if map_item is None:
+            return
+        # В предпросмотре лист показывается севером вверх: страница
+        # повторяет его ориентацию, а карта не поворачивается.
+        map_item.setMapRotation(0)
+        map_item.attemptMove(QgsLayoutPoint(0, 0, units))
+        map_item.attemptResize(QgsLayoutSize(width, height, units))
+        copyright_item = self._layout_copyright_label(layout)
+        if copyright_item is not None:
+            copyright_item.setReferencePoint(
+                _enum(QgsLayoutItem, "ReferencePoint", "LowerRight")
+            )
+            copyright_item.attemptMove(
+                QgsLayoutPoint(width, height, units)
+            )
+        self._replace_layout_scale_bar(layout, map_item, height)
+        self._resize_export_grid(map_item)
+
     def _render_preview_images(self, layout, atlas):
         """Рендерит листы в память с длинной стороной PREVIEW_LONG_SIDE."""
-        width, height = self._page_size_mm()
+        if self._sheets:
+            width, height = self._project_page_size_mm()
+        else:
+            width, height = self._page_size_mm()
         dpi = PREVIEW_LONG_SIDE * 25.4 / max(width, height, 1.0)
         total = max(1, len(self._sheets))
         progress = QProgressDialog(
@@ -2580,9 +2751,14 @@ class ProjectPanel(QWidget):
                         i18n.tr("В атласе нет листов для экспорта")
                     )
                 try:
-                    while atlas.next():
+                    for index in range(total):
                         if progress.wasCanceled():
                             return None
+                        # Страница переключается до atlas.next(): от неё
+                        # зависит, какой охват атлас впишет в карту.
+                        self._apply_preview_page(layout, index)
+                        if not atlas.next():
+                            break
                         progress.setLabelText(i18n.trf(
                             "Предпросмотр: лист {} из {}…",
                             len(images) + 1,
@@ -2644,7 +2820,10 @@ class ProjectPanel(QWidget):
         self._export_to(files[0], extension, parent)
 
     def _estimate_export_memory(self, layout, dpi):
-        width, height = self._page_size_mm()
+        if self._sheets:
+            width, height = self._project_page_size_mm()
+        else:
+            width, height = self._page_size_mm()
         pixels = (width / 25.4 * dpi) * (height / 25.4 * dpi)
         # The map is painted directly onto the page image; full-size per-layer
         # buffers are only needed for raster layers and layers with blending.
