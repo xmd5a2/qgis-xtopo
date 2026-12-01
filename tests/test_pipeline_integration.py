@@ -3227,7 +3227,7 @@ class PipelineIntegrationTest(unittest.TestCase):
 
         iface = FakeIface()
         self.assertTrue(project_module.set_canvas_magnification(iface))
-        self.assertAlmostEqual(iface.canvas.factor, 1.5, places=6)
+        self.assertAlmostEqual(iface.canvas.factor, 2.0, places=6)
 
         class OldCanvas:
             def setExtent(self, extent):
@@ -3247,7 +3247,7 @@ class PipelineIntegrationTest(unittest.TestCase):
         from qgis_xtopo.core import project as project_module
 
         self.assertEqual(project_module.DEFAULT_ZOOM, 1.0)
-        self.assertEqual(project_module.MAGNIFICATION_FACTOR, 1.5)
+        self.assertEqual(project_module.MAGNIFICATION_FACTOR, 2.0)
 
         project = QgsProject.instance()
         project.clear()

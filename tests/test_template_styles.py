@@ -2392,6 +2392,344 @@ class LocalityScaleTest(unittest.TestCase):
                     )
 
 
+class VillageOverviewTest(unittest.TestCase):
+    """Деревни на 1:1M и мельче остаются только на LOD 6.
+
+    На LOD 5 видны крупные деревни (население или административный
+    центр), на LOD 2–4 — только города и посёлки.  Ближе 1:1M деревни
+    видны при любом уровне детализации.  Условие одинаковое у значка и
+    у подписи.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layer = next(
+            layer for layer in _template_root().iter("maplayer")
+            if layer.findtext("layername") == "places main"
+        )
+
+    def _rule(self, container):
+        node = self.layer.find(container)
+        self.assertIsNotNone(node, container)
+        for rule in node.iter("rule"):
+            if (rule.get("filter") or "").startswith("(place = 'village')"):
+                return rule
+        self.fail(f"нет правила village в {container}")
+
+    def _visible(self, rule, scale, lod, population="", admin="false"):
+        from qgis.core import (
+            QgsExpression, QgsExpressionContext, QgsExpressionContextScope,
+            QgsFeature, QgsField, QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        fields = QgsFields()
+        fields.append(QgsField("place", QVariant.String))
+        fields.append(QgsField("population", QVariant.String))
+        fields.append(QgsField("admin_centre_4", QVariant.String))
+        feature = QgsFeature(fields)
+        feature.setAttribute("place", "village")
+        feature.setAttribute("population", population)
+        feature.setAttribute("admin_centre_4", admin)
+        context = QgsExpressionContext()
+        scope = QgsExpressionContextScope("village")
+        scope.setVariable("map_scale", scale)
+        scope.setVariable("level_of_detail", lod)
+        context.appendScope(scope)
+        context.setFeature(feature)
+        expression = QgsExpression(rule.get("filter") or "")
+        self.assertFalse(
+            expression.hasParserError(), expression.parserErrorString()
+        )
+        return bool(expression.evaluate(context))
+
+    def test_visibility_matrix(self):
+        checks = (
+            (999999, 4, "10", "false", True),
+            (1000000, 4, "5000", "true", False),
+            (1000000, 5, "500", "false", False),
+            (1000000, 5, "2000", "false", True),
+            (1000000, 5, "10", "true", True),
+            (2000000, 5, "2000", "false", True),
+            (2000000, 6, "10", "false", True),
+        )
+        for container in ("renderer-v2", "labeling"):
+            rule = self._rule(container)
+            for scale, lod, population, admin, expected in checks:
+                with self.subTest(
+                    container=container, scale=scale, lod=lod,
+                    population=population, admin=admin,
+                ):
+                    self.assertEqual(
+                        self._visible(
+                            rule, scale, lod, population, admin,
+                        ),
+                        expected,
+                    )
+
+
+class PeakPriorityTest(unittest.TestCase):
+    """Приоритет пика: имя, высота и wiki-теги."""
+
+    @classmethod
+    def setUpClass(cls):
+        from tests import qgis_app
+
+        cls.app = qgis_app()
+
+    @staticmethod
+    def _feature(**values):
+        from qgis.core import QgsFeature, QgsField, QgsFields
+        from qgis.PyQt.QtCore import QVariant
+
+        fields = QgsFields()
+        for name in ("name", "wikidata", "wikipedia", "ele", "ele_calc_dem"):
+            fields.append(QgsField(name, QVariant.String))
+        feature = QgsFeature(fields)
+        for name, value in values.items():
+            feature.setAttribute(name, value)
+        return feature
+
+    def _priority(self, feature):
+        named = poi_icons._feature_is_named(feature)
+        return poi_icons._peak_priority(feature, named)
+
+    def test_name_weighs_more_than_height_and_wiki(self):
+        named = self._feature(name="Elbrus", ele_calc_dem="1000")
+        unnamed = self._feature(
+            wikidata="Q1", ele_calc_dem="5000",
+        )
+        self.assertLess(self._priority(named)[0],
+                        self._priority(unnamed)[0])
+
+    def test_height_breaks_equal_score(self):
+        low = self._feature(name="Low", ele_calc_dem="2000")
+        high = self._feature(name="High", ele_calc_dem="4000")
+        self.assertLess(self._priority(high)[0],
+                        self._priority(low)[0])
+
+    def test_wiki_breaks_equal_height(self):
+        plain = self._feature(name="Peak", ele_calc_dem="3000")
+        wiki = self._feature(
+            name="Peak", wikidata="Q2", ele_calc_dem="3000",
+        )
+        self.assertLess(self._priority(wiki)[0],
+                        self._priority(plain)[0])
+
+    def test_ele_calc_dem_wins_over_ele(self):
+        feature = self._feature(ele="1000", ele_calc_dem="2500")
+        self.assertEqual(poi_icons._elevation(feature), 2500.0)
+        feature = self._feature(ele="1000 m")
+        self.assertEqual(poi_icons._elevation(feature), 1000.0)
+
+    def test_unnamed_peaks_keep_priority_order(self):
+        from qgis_xtopo.core.poi_icons import _Point, _lower_unnamed_peaks
+
+        settlement = _Point(
+            rank=100.5, lon=0, lat=0, name="places main",
+        )
+        peaks = [
+            _Point(
+                rank=2.1 + index / 10.0, lon=index / 1000.0, lat=0,
+                name="peak", named=False,
+            )
+            for index in range(3)
+        ]
+        _lower_unnamed_peaks([settlement] + peaks)
+        ranks = [peak.rank for peak in peaks]
+        self.assertEqual(ranks, sorted(ranks))
+        self.assertGreater(ranks[0], settlement.rank)
+
+
+class PeakOverviewRadiusTest(unittest.TestCase):
+    """С 1:1M пики вытесняются на большем радиусе, чем их значок."""
+
+    @classmethod
+    def setUpClass(cls):
+        from tests import qgis_app
+
+        cls.app = qgis_app()
+        layers = poi_icons.read_template_poi()
+        cls.layer = next(
+            layer for layer in layers if layer.name == poi_icons.PEAK_LAYER
+        )
+        cls.bands = poi_icons.canonical_bands(layers)
+        cls.leaf = next(
+            leaf for leaf in poi_icons.leaves(cls.layer.root)
+            if leaf.minimum == 300000
+        )
+
+    def _visible(self, scale, lod, hide):
+        from qgis.core import (
+            QgsExpression, QgsExpressionContext, QgsExpressionContextScope,
+            QgsFeature, QgsField, QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        slots = len(self.bands) * len(poi_icons.LOD_LEVELS)
+        fields = QgsFields()
+        fields.append(QgsField("hide", QVariant.String))
+        feature = QgsFeature(fields)
+        feature.setAttribute("hide", ";".join([str(hide)] * slots))
+        context = QgsExpressionContext()
+        scope = QgsExpressionContextScope("peak")
+        scope.setVariable("map_scale", scale)
+        scope.setVariable("level_of_detail", lod)
+        context.appendScope(scope)
+        context.setFeature(feature)
+        expression = QgsExpression(self.leaf.filter)
+        self.assertFalse(
+            expression.hasParserError(), expression.parserErrorString()
+        )
+        return bool(expression.evaluate(context))
+
+    def test_radius_depends_on_lod(self):
+        # 1:1M, LOD 4 — 3,0 мм: скрыт при пороге 2999 м, виден при 3001 м.
+        self.assertFalse(self._visible(1000000, 4, 2999))
+        self.assertTrue(self._visible(1000000, 4, 3001))
+        # LOD 2 — 4,0 мм.
+        self.assertFalse(self._visible(1000000, 2, 3999))
+        self.assertTrue(self._visible(1000000, 2, 4001))
+        # LOD 5 — 2,5 мм.
+        self.assertFalse(self._visible(1000000, 5, 2499))
+        self.assertTrue(self._visible(1000000, 5, 2501))
+
+    def test_below_one_million_uses_icon_size(self):
+        # 1:900000, значок 1,653125 мм — порог около 1488 м.
+        self.assertFalse(self._visible(900000, 4, 1400))
+        self.assertTrue(self._visible(900000, 4, 1500))
+
+
+class RoadOverviewLodTest(unittest.TestCase):
+    """На 1:1M и мельче обзорные дороги ограничены уровнем детализации."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layer = next(
+            layer for layer in _template_root().iter("maplayer")
+            if layer.findtext("layername") == "highway main overview"
+        )
+
+    def _rule(self, base):
+        for rule in self.layer.find("renderer-v2/rules").findall("rule"):
+            if (rule.get("filter") or "").startswith(base):
+                return rule
+        self.fail(f"нет правила {base}")
+
+    def _visible(self, rule, scale, lod, highway):
+        from qgis.core import (
+            QgsExpression, QgsExpressionContext, QgsExpressionContextScope,
+            QgsFeature, QgsField, QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        fields = QgsFields()
+        fields.append(QgsField("highway", QVariant.String))
+        feature = QgsFeature(fields)
+        feature.setAttribute("highway", highway)
+        context = QgsExpressionContext()
+        scope = QgsExpressionContextScope("road")
+        scope.setVariable("map_scale", scale)
+        scope.setVariable("level_of_detail", lod)
+        context.appendScope(scope)
+        context.setFeature(feature)
+        expression = QgsExpression(rule.get("filter") or "")
+        self.assertFalse(
+            expression.hasParserError(), expression.parserErrorString()
+        )
+        return bool(expression.evaluate(context))
+
+    def test_secondary_requires_lod5(self):
+        rule = self._rule("(highway = 'secondary')")
+        self.assertTrue(self._visible(rule, 999999, 4, "secondary"))
+        self.assertFalse(self._visible(rule, 1000000, 4, "secondary"))
+        self.assertTrue(self._visible(rule, 1000000, 5, "secondary"))
+
+    def test_tertiary_requires_lod6(self):
+        for base, highway in (
+            ("(highway = 'tertiary' OR highway = 'secondary_link')",
+             "tertiary"),
+            ("(highway = 'tertiary_link')", "tertiary_link"),
+            ("(\"highway\" = 'unclassified')", "unclassified"),
+        ):
+            rule = self._rule(base)
+            self.assertTrue(self._visible(rule, 999999, 2, highway))
+            self.assertFalse(self._visible(rule, 1000000, 5, highway))
+            self.assertTrue(self._visible(rule, 1000000, 6, highway))
+
+    def test_motorway_trunk_primary_are_unrestricted(self):
+        for base, highway in (
+            ("highway = 'motorway'", "motorway"),
+            ("highway = 'trunk' OR highway = 'motorway_link'", "trunk"),
+            ("highway = 'primary' OR highway = 'trunk_link'", "primary"),
+        ):
+            rule = self._rule(base)
+            self.assertNotIn("@level_of_detail", rule.get("filter") or "")
+            self.assertTrue(self._visible(rule, 2000000, 2, highway))
+
+
+class RoadOverviewWidthTest(unittest.TestCase):
+    """На 1:1M+ обзорные дороги на 18 % тоньше, цвет не меняется."""
+
+    @classmethod
+    def setUpClass(cls):
+        from tests import qgis_app
+
+        cls.app = qgis_app()
+        layer = next(
+            layer for layer in _template_root().iter("maplayer")
+            if layer.findtext("layername") == "highway main overview"
+        )
+        cls.symbols = layer.find("renderer-v2/symbols")
+
+    @staticmethod
+    def _width_expression(symbol_layer):
+        data = symbol_layer.find("data_defined_properties")
+        if data is None:
+            return None
+        for option in data.iter("Option"):
+            if option.get("name") == "outlineWidth":
+                for item in option.findall("Option"):
+                    if item.get("name") == "expression":
+                        return item.get("value")
+        return None
+
+    def test_widths_are_reduced_at_one_million(self):
+        from qgis.core import QgsExpression, QgsExpressionContext, QgsExpressionContextScope
+
+        checked = 0
+        for symbol in self.symbols.findall("symbol"):
+            if not (symbol.get("name") or "").startswith("700_"):
+                continue
+            for symbol_layer in symbol.findall("layer"):
+                if symbol_layer.get("class") != "SimpleLine":
+                    continue
+                expression_text = self._width_expression(symbol_layer)
+                self.assertIsNotNone(
+                    expression_text, (symbol.get("name"), "width"),
+                )
+                baseline = next(
+                    float(option.get("value"))
+                    for option in symbol_layer.findall("Option/Option")
+                    if option.get("name") == "line_width"
+                )
+                for scale, expected in (
+                    (900000, baseline),
+                    (1000000, baseline * 0.82),
+                ):
+                    context = QgsExpressionContext()
+                    scope = QgsExpressionContextScope("width")
+                    scope.setVariable("map_scale", scale)
+                    context.appendScope(scope)
+                    value = QgsExpression(expression_text).evaluate(context)
+                    self.assertAlmostEqual(
+                        float(value), expected, places=6,
+                        msg=(symbol.get("name"), scale),
+                    )
+                checked += 1
+        self.assertTrue(checked, "нет символов 700_*")
+
+
 class SpringLodTest(unittest.TestCase):
     """Родники скрываются на обзорных масштабах по уровню детализации.
 
@@ -2495,15 +2833,18 @@ class SpringLodTest(unittest.TestCase):
             self.assertLess(lower, 200000, (lower, upper))
             self.assertLessEqual(upper, 200000, (lower, upper))
 
-    def test_scale_bands_are_unchanged(self):
-        """Границы диапазонов не менялись: слоты поля `hide` остаются
-        на своих местах, подготовленные данные не нужно пересобирать."""
+    def test_scale_bands_include_overview(self):
+        """К полосам добавлены обзорные 1:1M–2M и 2M+.
+
+        Слоты поля `hide` сдвигаются, поэтому данные пересобираются
+        вместе с шаблоном.
+        """
         bands = poi_icons.canonical_bands(poi_icons.read_template_poi())
         self.assertEqual(
             [upper for _lower, upper in bands],
             [15000, 20000, 30000, 40000, 50000, 60000, 66000, 70000,
              80000, 97791, 100000, 130000, 150000, 170000, 200000,
-             300000, 500000, 0],
+             300000, 500000, 1000000, 2000000, 0],
         )
 
 
@@ -5123,9 +5464,12 @@ class PoiScaleBoundaryTest(unittest.TestCase):
             if layer.name == "tower communication"
         )
         cls.leaves = poi_icons.leaves(cls.layer.root)
+        cls.slots = len(poi_icons.canonical_bands(layers)) * len(
+            poi_icons.LOD_LEVELS
+        )
 
-    @staticmethod
-    def _visible(leaf, scale, hide=""):
+    @classmethod
+    def _visible(cls, leaf, scale, hide=""):
         from qgis.core import (
             QgsExpression, QgsExpressionContext, QgsExpressionContextScope,
             QgsFeature, QgsField, QgsFields,
@@ -5136,7 +5480,7 @@ class PoiScaleBoundaryTest(unittest.TestCase):
         fields.append(QgsField("hide", QVariant.String))
         feature = QgsFeature(fields)
         feature.setAttribute(
-            "hide", ";".join([hide] * 90) if hide else "",
+            "hide", ";".join([hide] * cls.slots) if hide else "",
         )
         context = QgsExpressionContext()
         scope = QgsExpressionContextScope("test")

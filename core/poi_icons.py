@@ -101,14 +101,32 @@ NEVER_RANK = 99999
 # вытеснении уступает всем остальным значкам.
 LOWEST_ICON_LAYERS = ("cemetery icons",)
 
-# Слои, у которых приоритет внутри слоя задаётся данными объекта, а не
-# только координатами: у населённых пунктов важнее город, чем посёлок,
-# а внутри одного типа — большее население.
-SELF_RANKED_LAYERS = ("places main", "places main major")
-
 # Слои населённых пунктов: безымянный пик не должен их подавлять.
 SETTLEMENT_LAYERS = ("places main", "places main major")
 PEAK_LAYER = "peak"
+
+# Слои, у которых приоритет внутри слоя задаётся данными объекта, а не
+# только координатами: у населённых пунктов важнее город, чем посёлок,
+# а внутри одного типа — большее население.  У пиков приоритет
+# складывается из имени, высоты и wiki-тегов.
+SELF_RANKED_LAYERS = ("places main", "places main major", PEAK_LAYER)
+
+# Допуск на границе полосы: соседние правила шаблона перекрываются на
+# 0,5 знаменателя, чтобы ровно на круглом масштабе не было разрыва.
+BAND_TOLERANCE = 0.5
+
+# Полосы масштаба, до которых продолжается вытеснение значков на
+# обзоре.  Без них у населённых пунктов после 1:500000 оставалась одна
+# открытая полоса, и порог подавления на 1:1M–2M был один на все
+# масштабы.  Уровни детализации внутри полосы по-прежнему раздельные.
+OVERVIEW_BANDS = (1_000_000.0, 2_000_000.0)
+
+# Мягкий радиус подавления пиков, мм: с 1:1M треугольники идут слишком
+# плотно, и значок уступает соседу на большем расстоянии.  Ниже 1:1M
+# радиус остаётся равным размеру значка.
+PEAK_RADIUS_SCALE = 1_000_000.0
+PEAK_RADII = {2: 4.0, 3: 4.0, 4: 3.0, 5: 2.5, 6: 2.5}
+PEAK_RADIUS_MAX = max(PEAK_RADII.values())
 
 # Ранг типа населённого пункта: меньше — важнее.  Порядок тот же, что
 # в иерархии place в OSM: город, посёлок, деревня, хутор; пригород,
@@ -598,15 +616,16 @@ def leaves(tree):
     return result
 
 
-def canonical_bands(layers):
+def canonical_bands(layers, extra_bounds=OVERVIEW_BANDS):
     """Канонические диапазоны масштаба: список (нижняя, верхняя).
 
     Строятся по границам правил POI-слоёв, правил подписей и по
     границам видимости самих слоёв, чтобы видимость соседа совпадала с
-    его собственными правилами.  0 в верхней границе последнего
-    диапазона означает «без ограничения».
+    его собственными правилами.  ``extra_bounds`` добавляет обзорные
+    полосы, на которых вытеснение продолжается после 1:500000.  0 в
+    верхней границе последнего диапазона означает «без ограничения».
     """
-    bounds = set()
+    bounds = set(extra_bounds)
     for layer in layers:
         bounds.add(layer.minimum)
         bounds.add(layer.maximum)
@@ -828,6 +847,25 @@ def hide_value_expression(band_index):
     )
 
 
+def _suppression_radius(layer, leaf):
+    """Радиус подавления значка в миллиметрах для выражения правила.
+
+    У пиков с 1:1M радиус задаётся уровнем детализации: на обзоре
+    треугольники идут слишком плотно.  Ниже 1:1M остаётся размер
+    значка из правила.
+    """
+    size = f"{leaf.size:g}"
+    if layer.name != PEAK_LAYER:
+        return size
+    return (
+        f"(CASE WHEN @map_scale >= {PEAK_RADIUS_SCALE:g} "
+        f"THEN (CASE WHEN @level_of_detail >= 5 THEN "
+        f"{PEAK_RADII[5]:g} WHEN @level_of_detail = 4 THEN "
+        f"{PEAK_RADII[4]:g} ELSE {PEAK_RADII[2]:g} END) "
+        f"ELSE {size} END)"
+    )
+
+
 def suppression_data_expression(layer, leaf, bands):
     """Условие «значок подавлен» по данным слоя.
 
@@ -837,16 +875,19 @@ def suppression_data_expression(layer, leaf, bands):
     лежит в данных слоя, поэтому выражение не ищет соседей по
     пространственному индексу — оно просто читает поле.
     """
+    radius = _suppression_radius(layer, leaf)
     terms = []
     for index in band_indexes(leaf.minimum, leaf.maximum, bands):
         lower, upper = bands[index]
         scale = []
         if lower:
-            scale.append(f"@map_scale >= {lower:g}")
+            scale.append(
+                f"@map_scale >= {max(lower - BAND_TOLERANCE, 0):.10g}"
+            )
         if upper:
-            scale.append(f"@map_scale < {upper:g}")
+            scale.append(f"@map_scale < {upper + BAND_TOLERANCE:.10g}")
         term = (
-            f"@map_scale * {leaf.size:g} / 1000 > "
+            f"@map_scale * {radius} / 1000 > "
             f"{hide_value_expression(index)}"
         )
         if scale:
@@ -1279,7 +1320,10 @@ def _collect_points(config, layers, bands, cancel=None):
                 sizes={index: size for index, _level, size in visible},
             ))
             if ranked:
-                priorities.append(_settlement_priority(feature))
+                if info.name == PEAK_LAYER:
+                    priorities.append(_peak_priority(feature, named))
+                else:
+                    priorities.append(_settlement_priority(feature))
         if ranked:
             _apply_priorities(points[start:], priorities, info.rank)
     _lower_unnamed_peaks(points)
@@ -1303,7 +1347,9 @@ def _lower_unnamed_peaks(points):
     Пик без имени не должен скрывать значок или подпись населённого
     пункта.  Ранг остаётся меньше следующего целого — места
     нижележащего слоя в дереве, — поэтому порядок относительно
-    остальных объектов не меняется.
+    остальных объектов не меняется.  Внутри безымянных пиков
+    сохраняется порядок по приоритету: высота и wiki-теги уже учтены
+    в ранге, присвоенном ``_apply_priorities``.
     """
     unnamed = [
         point for point in points
@@ -1318,9 +1364,13 @@ def _lower_unnamed_peaks(points):
     if not ranks:
         return
     limit = max(ranks)
-    rank = (limit + math.floor(limit) + 1.0) / 2.0
-    for point in unnamed:
-        point.rank = rank
+    upper = math.floor(limit) + 1.0
+    if upper <= limit:
+        upper = limit + 1e-6
+    unnamed.sort(key=lambda point: point.rank)
+    step = (upper - limit) / (len(unnamed) + 1)
+    for position, point in enumerate(unnamed, start=1):
+        point.rank = limit + step * position
 
 
 def _apply_priorities(points, priorities, rank):
@@ -1381,7 +1431,58 @@ def _settlement_priority(feature):
     return rank, -population
 
 
-def _prune_band(points, index, scale, latitude_max):
+def _peak_priority(feature, named):
+    """Приоритет пика: имя, высота и wiki-теги.
+
+    Чем больше признаков, тем выше приоритет:
+
+    ``10 × (есть имя) + 3 × (есть wikidata/wikipedia) + высота / 1000``.
+
+    Возвращается кортеж для сортировки: сначала больший score, затем
+    большая высота, затем координаты — их добавляет ``_apply_priorities``.
+    """
+    elevation = _elevation(feature)
+    wiki = any(
+        _feature_value(feature, name)
+        for name in ("wikidata", "wikipedia")
+    )
+    score = (
+        (10.0 if named else 0.0)
+        + (3.0 if wiki else 0.0)
+        + elevation / 1000.0
+    )
+    return -score, -elevation
+
+
+def _elevation(feature):
+    """Высота пика в метрах: ``ele_calc_dem``, затем ``ele``."""
+    for name in ("ele_calc_dem", "ele"):
+        value = _feature_value(feature, name)
+        if value is None:
+            continue
+        text = str(value).strip().replace(",", ".")
+        try:
+            return max(float(text.split()[0]), 0.0)
+        except (IndexError, ValueError):
+            continue
+    return 0.0
+
+
+def _prune_size(point, index, lower):
+    """Радиус точки для отбора в служебный слой, мм.
+
+    На обзорных полосах у пика радиус подавления задаётся уровнем
+    детализации и больше размера значка; без этого точка с далёким
+    подавителем выпадала из слоя, и порог не записывался.
+    """
+    size = point.sizes.get(index, 0.0) if point.sizes else 0.0
+    if lower >= PEAK_RADIUS_SCALE and point.name == PEAK_LAYER:
+        level = point.bands.get(index, LOD_LEVELS[0])
+        size = max(size, PEAK_RADII.get(level, 0.0))
+    return size
+
+
+def _prune_band(points, index, scale, latitude_max, lower=0.0):
     """Оставляет точки, которые могут подавить кого-то в диапазоне.
 
     Точка без соседей рядом подавлять нечего: в служебном слое она
@@ -1395,7 +1496,8 @@ def _prune_band(points, index, scale, latitude_max):
     ограничения).  Радиус берётся по размеру значка того объекта,
     который будет скрыт: в выражении шаблона расстояние сравнивается
     именно с ``size`` его правила.  Прежний общий максимум оставлял в
-    слое точки, которые никого не могли подавить.
+    слое точки, которые никого не могли подавить.  ``lower`` — нижняя
+    граница: на обзорных полосах у пиков радиус больше значка.
     """
     entries = [
         point for point in points
@@ -1410,7 +1512,7 @@ def _prune_band(points, index, scale, latitude_max):
     # Радиус и косинус широты считаются один раз на точку: в поиске
     # соседей они нужны для каждой пары.
     limits = [
-        (point.sizes.get(index, 0.0) if point.sizes else 0.0) * scale / 1000.0
+        _prune_size(point, index, lower) * scale / 1000.0
         for point in entries
     ]
     limits_sq = [value * value for value in limits]
@@ -1489,6 +1591,14 @@ def _band_radius(band, candidates, band_index):
     size = max(sizes) if sizes else 0.0
     if not size:
         return 0.0
+    if (
+        lower >= PEAK_RADIUS_SCALE
+        and any(point.name == PEAK_LAYER for point in candidates)
+    ):
+        # У пиков на обзоре радиус больше размера значка: порог должен
+        # искаться до наибольшего из возможных радиусов, иначе часть
+        # подавителей не попадёт в данные.
+        size = max(size, PEAK_RADIUS_MAX)
     if upper:
         return size * upper / 1000.0
     # Последний диапазон: масштаб не ограничен сверху, но значок
@@ -1950,8 +2060,8 @@ def build_poi_icons(config, progress=None, cancel=None):
     records = {}
     total = 0
     for index, band in enumerate(bands):
-        _lower, upper = band
-        kept = _prune_band(points, index, upper, latitude_max)
+        lower, upper = band
+        kept = _prune_band(points, index, upper, latitude_max, lower)
         if not kept:
             continue
         for point in kept:
