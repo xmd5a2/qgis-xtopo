@@ -1110,10 +1110,11 @@ class RelationMemberWaysTest(unittest.TestCase):
         self.assertIn(("w", 1, "outer"), admin_relations["2"][1][0])
 
     def test_admin_relation_outside_bbox_is_not_cached(self):
-        """Отношения за пределами охвата не попадают в кэш подписей.
+        """Границы за пределами охвата не попадают в кэш подписей.
 
         Иначе fallback считал бы их отсутствующими в слое названий и
         тянул бы их границы через osmium getid по всей выгрузке.
+        Внутри отношения остаются только члены, задевающие охват.
         """
         names, index, field_sets, field_names = self._admin_states()
         opl = "\n".join(self.ADMIN_RING + [
@@ -1128,7 +1129,7 @@ class RelationMemberWaysTest(unittest.TestCase):
             (
                 "r1 v1 dV c0 t i0 u "
                 "Tadmin_level=2,boundary=administrative,name=Country "
-                "Mw1@outer"
+                "Mw1@outer,w10@outer"
             ),
             (
                 "r10 v1 dV c0 t i0 u "
@@ -1143,6 +1144,12 @@ class RelationMemberWaysTest(unittest.TestCase):
         )
         self.assertEqual(
             admin_relations["2"][1][1]["name"], "Country"
+        )
+        self.assertIn(
+            ("w", 1, "outer"), admin_relations["2"][1][0]
+        )
+        self.assertNotIn(
+            ("w", 10, "outer"), admin_relations["2"][1][0]
         )
         self.assertNotIn("4", admin_relations)
 

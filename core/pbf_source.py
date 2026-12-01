@@ -781,40 +781,49 @@ def _way_bounds(refs, nodes):
     return min_lon, max_lon, min_lat, max_lat
 
 
-def _relation_touches_bbox(relation, ways, nodes, bbox_geometry):
-    """Пересекает ли граница отношения рамку охвата.
+def _relation_bbox_members(relation, ways, nodes, bbox_geometry):
+    """Члены отношения, которые могут попасть в вырез.
 
-    Границы админ-отношений в полной выгрузке лежат по всему миру, а для
-    подписей нужны только те, что попадают в вырез.  Габариты way-членов
-    достаточны: если ни один член не задевает рамку, отношение не даст
-    ни линии, ни полосы подписи.  Члены за пределами выгрузки пропускаются,
-    а если у присутствующего way не нашлось узлов, решение не принимается —
-    отношение остаётся в кэше.
+    Возвращает ``(members, touches)``: way-члены, чьи габариты задевают
+    рамку (или узлы которых неизвестны), и признак того, что отношение
+    вообще может дать объект в вырезе.  Члены за пределами выгрузки
+    пропускаются: ``osmium getid`` их всё равно не найдёт.
     """
-    if bbox_geometry is None:
-        return True
-    min_lon, max_lon, min_lat, max_lat = bbox_geometry.GetEnvelope()
     members, _tags = relation
-    unknown = False
-    for kind, ref, _role in members:
+    if bbox_geometry is None:
+        return list(members), True
+    min_lon, max_lon, min_lat, max_lat = bbox_geometry.GetEnvelope()
+    selected = []
+    touches = False
+    saw_way = False
+    for member in members:
+        kind, ref, _role = member
         if kind != "w":
+            selected.append(member)
             continue
+        saw_way = True
         if ref not in ways:
             # Член за пределами выгрузки: в вырез он всё равно не
-            # попадёт, поэтому решать по нему нечего.
+            # попадёт.
             continue
         refs, _way_tags = ways[ref]
         bounds = _way_bounds(refs, nodes)
         if bounds is None:
-            unknown = True
+            # Габариты не определить: оставляем, чтобы не потерять
+            # участок, который может оказаться в охвате.
+            selected.append(member)
+            touches = True
             continue
         way_min_lon, way_max_lon, way_min_lat, way_max_lat = bounds
         if (
             way_min_lon <= max_lon and way_max_lon >= min_lon
             and way_min_lat <= max_lat and way_max_lat >= min_lat
         ):
-            return True
-    return unknown
+            selected.append(member)
+            touches = True
+    # Отношение без way-членов (одни подотношения) оценить нечем:
+    # оставляем его целиком.
+    return selected, touches or not saw_way
 
 
 def _recover_relation_member_ways(config, index, handles, feature_files,
@@ -894,9 +903,10 @@ def _recover_relation_member_ways(config, index, handles, feature_files,
             level = tags.get("admin_level", "")
             if level not in ("2", "4"):
                 continue
-            if not _relation_touches_bbox(
+            members, touches = _relation_bbox_members(
                 (members, tags), ways, nodes, bbox_geometry
-            ):
+            )
+            if not touches:
                 continue
             admin_relations.setdefault(level, {}).setdefault(
                 relation_id, (members, tags)
