@@ -1952,12 +1952,13 @@ class IsolineDensityTest(unittest.TestCase):
 
         factors = [isoline_density.factor(name)
                    for name in isoline_density.DENSITIES]
-        self.assertEqual(factors, [0.5, 1.0, 2.0, 4.0, 8.0])
+        self.assertEqual(factors, [0.25, 0.5, 1.0, 2.0, 4.0, 8.0])
         self.assertEqual(isoline_density.DEFAULT, isoline_density.NORMAL)
 
     def test_scaled_thresholds(self):
         from qgis_xtopo.core import isoline_density
 
+        self.assertEqual(isoline_density.scaled(25_000, "very_sparse"), 6_250)
         self.assertEqual(isoline_density.scaled(25_000, "sparse"), 12_500)
         self.assertEqual(isoline_density.scaled(25_000, "normal"), 25_000)
         self.assertEqual(isoline_density.scaled(25_000, "dense"), 50_000)
@@ -2159,6 +2160,29 @@ class IsolineDensityPanelTest(unittest.TestCase):
             for rule in layer.renderer().rootRule().children()
         }
         self.assertEqual(rules[10].minimumScale(), 50_000)
+
+    def test_apply_very_sparse_density(self):
+        from qgis.core import QgsRuleBasedRenderer
+        from qgis_xtopo.core import isoline_density
+        from qgis_xtopo.gui import projectpanel as pp
+
+        self.panel._apply_isoline_density("very_sparse")
+        self.assertEqual(
+            isoline_density.project_density(), "very_sparse"
+        )
+        layer = self.panel._layer(pp.ISOLINES_LAYER)
+        self.assertIsInstance(layer.renderer(), QgsRuleBasedRenderer)
+        rules = {
+            int(rule.label()): rule
+            for rule in layer.renderer().rootRule().children()
+        }
+        self.assertEqual(rules[5].minimumScale(), 6_250)
+        self.assertEqual(rules[10].minimumScale(), 12_500)
+        self.assertEqual(rules[25].minimumScale(), 25_000)
+        self.assertEqual(rules[50].minimumScale(), 75_000)
+        self.assertEqual(rules[100].minimumScale(), 150_000)
+        self.assertEqual(rules[200].minimumScale(), 0)
+        self.assertEqual(rules[1000].minimumScale(), 0)
 
     def test_density_keeps_rule_states(self):
         from qgis_xtopo.gui import projectpanel as pp

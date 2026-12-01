@@ -180,6 +180,7 @@
   "Плотность:": "Density:",
   "Плотность изолиний: как долго подробные горизонтали остаются на карте при уменьшении масштаба. На равнинах выбирается автоматически по крутизне склонов; выбор можно изменить": "Isoline density: how long detailed contours remain visible as the map zooms out. On plains it is selected automatically from slope steepness; the choice can be changed",
   "Для равнин автоматически выбрать кратность 5 м (5 и 25) и включить сглаживание контуров; для остальных типов рельефа — обычную кратность без сглаживания": "For plains, automatically select a 5 m interval (5 and 25) and enable contour smoothing; for other terrain types, the usual interval without smoothing",
+  "Очень редко": "Very sparse",
   "Редко": "Sparse",
   "Обычно": "Normal",
   "Плотно": "Dense",
