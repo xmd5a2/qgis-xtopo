@@ -2006,6 +2006,63 @@ class PipelineIntegrationTest(unittest.TestCase):
             canvas.deleteLater()
             self.app.processEvents()
 
+    def test_single_sheet_export_keeps_user_file_name(self):
+        """Один лист сохраняется под выбранным именем, без суффикса _1."""
+        from qgis.core import (
+            QgsCoordinateReferenceSystem, QgsLayoutItemMap, QgsLayoutPoint,
+            QgsLayoutSize, QgsPrintLayout, QgsProject, QgsRectangle,
+            QgsUnitTypes,
+        )
+        from qgis.gui import QgsMapCanvas
+        from qgis_xtopo.gui.projectpanel import ProjectPanel
+
+        project = QgsProject.instance()
+        project.clear()
+        layout = QgsPrintLayout(project)
+        layout.initializeDefaults()
+        layout.setName("Detailed")
+        map_item = QgsLayoutItemMap(layout)
+        map_item.attemptMove(
+            QgsLayoutPoint(0, 0, QgsUnitTypes.LayoutMillimeters)
+        )
+        map_item.attemptResize(
+            QgsLayoutSize(297, 210, QgsUnitTypes.LayoutMillimeters)
+        )
+        layout.addLayoutItem(map_item)
+        project.layoutManager().addLayout(layout)
+
+        class Iface:
+            def __init__(self, canvas):
+                self._canvas = canvas
+
+            def mapCanvas(self):
+                return self._canvas
+
+        canvas = QgsMapCanvas()
+        canvas.setDestinationCrs(
+            QgsCoordinateReferenceSystem("EPSG:3857")
+        )
+        panel = ProjectPanel(Iface(canvas))
+        panel._sheets = [
+            (
+                QgsRectangle(0, 0, 1000, 707),
+                canvas.mapSettings().destinationCrs(),
+            )
+        ]
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                target = Path(directory) / "map.png"
+                panel._export_to(str(target), "png")
+                names = sorted(path.name for path in Path(directory).iterdir())
+                self.assertEqual(names, ["map.png"])
+                self.assertGreater(target.stat().st_size, 0)
+        finally:
+            panel.clear_atlas()
+            project.clear()
+            panel.deleteLater()
+            canvas.deleteLater()
+            self.app.processEvents()
+
     def test_export_preview_renders_hd_sheets(self):
         from qgis.core import (
             QgsCoordinateReferenceSystem, QgsLayoutItem, QgsLayoutItemMap,

@@ -2273,9 +2273,14 @@ class ProjectPanel(QWidget):
             # Выражение имени файла задаётся здесь, а не перед экспортом:
             # смена выражения во время рендера атласа ломает память в QGIS.
             prefix = (filename_prefix or "sheet").replace("'", "''")
-            atlas.setFilenameExpression(
-                f"'{prefix}_' || @atlas_featurenumber"
-            )
+            if len(self._sheets) == 1:
+                # Один лист сохраняется ровно под именем, которое выбрал
+                # пользователь, без суффикса номера.
+                atlas.setFilenameExpression(f"'{prefix}'")
+            else:
+                atlas.setFilenameExpression(
+                    f"'{prefix}_' || @atlas_featurenumber"
+                )
             map_item.setAtlasDriven(True)
             map_item.setAtlasScalingMode(
                 _enum(QgsLayoutItemMap, "AtlasScalingMode", "Auto")
