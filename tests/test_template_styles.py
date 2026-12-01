@@ -2384,6 +2384,121 @@ class LocalityScaleTest(unittest.TestCase):
                     )
 
 
+class SpringLodTest(unittest.TestCase):
+    """Родники скрываются на обзорных масштабах по уровню детализации.
+
+    Пороги: LOD 2 — с 1:50000, LOD 3 — с 1:100000, LOD 4 — с 1:120000,
+    LOD 5 и 6 — с 1:200000.  Каждая ступень детализации сдвигает
+    границу, поэтому на мелких уровнях родников меньше.  Значок и
+    подпись читают одно условие: подпись без значка не нужна.
+    """
+
+    LAYER = "spring"
+    CHECKS = (
+        (40000, 2, True),
+        (49999, 2, True),
+        (50000, 2, False),
+        (99999, 3, True),
+        (100000, 3, False),
+        (99999, 4, True),
+        (119999, 4, True),
+        (120000, 4, False),
+        (119999, 5, True),
+        (199999, 5, True),
+        (200000, 5, False),
+        (199999, 6, True),
+        (200000, 6, False),
+        (250000, 6, False),
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        from tests import qgis_app
+
+        cls.app = qgis_app()
+        cls.root = _template_root()
+        cls.layer = next(
+            layer for layer in cls.root.iter("maplayer")
+            if layer.findtext("layername") == cls.LAYER
+        )
+
+    @staticmethod
+    def _bounds(rule):
+        lower = float(rule.get("scalemindenom") or 0)
+        upper = float(rule.get("scalemaxdenom") or 0)
+        return (0.0 if lower <= 1.0 else lower), upper
+
+    def _icon_rule(self, scale):
+        """Правило значка, действующее на масштабе (None — нет правила)."""
+        for rule in self.layer.findall("renderer-v2/rules/rule"):
+            lower, upper = self._bounds(rule)
+            if lower <= scale and (not upper or scale < upper):
+                return rule
+        return None
+
+    def _visible(self, rule, scale, lod):
+        from qgis.core import (
+            QgsExpression, QgsExpressionContext, QgsExpressionContextScope,
+            QgsFeature, QgsField, QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        expression = QgsExpression(rule.get("filter") or "")
+        self.assertFalse(
+            expression.hasParserError(), expression.parserErrorString()
+        )
+        context = QgsExpressionContext()
+        scope = QgsExpressionContextScope("spring")
+        scope.setVariable("level_of_detail", lod)
+        scope.setVariable("map_scale", scale)
+        context.appendScope(scope)
+        fields = QgsFields()
+        fields.append(QgsField("hide", QVariant.String))
+        feature = QgsFeature(fields)
+        # Пустое подавление: проверяется только условие видимости.
+        feature.setAttribute("hide", "1e30")
+        context.setFeature(feature)
+        return bool(expression.evaluate(context))
+
+    def test_icon_visibility_matrix(self):
+        for scale, lod, expected in self.CHECKS:
+            with self.subTest(scale=scale, lod=lod):
+                rule = self._icon_rule(scale)
+                if rule is None:
+                    self.assertFalse(expected, (scale, lod))
+                    continue
+                self.assertEqual(
+                    self._visible(rule, scale, lod), expected, (scale, lod),
+                )
+
+    def test_label_follows_icon(self):
+        rule = self.layer.find("labeling/rules/rule")
+        self.assertIsNotNone(rule)
+        for scale, lod, expected in self.CHECKS:
+            with self.subTest(scale=scale, lod=lod):
+                self.assertEqual(
+                    self._visible(rule, scale, lod), expected, (scale, lod),
+                )
+
+    def test_no_rules_beyond_200k(self):
+        """Дальше 1:200000 родников нет ни на одном уровне детализации."""
+        for rule in self.layer.findall("renderer-v2/rules/rule"):
+            lower, upper = self._bounds(rule)
+            self.assertLess(lower, 200000, (lower, upper))
+            self.assertLessEqual(upper, 200000, (lower, upper))
+
+    def test_scale_bands_are_unchanged(self):
+        """Границы диапазонов не менялись: слоты поля `hide` остаются
+        на своих местах, подготовленные данные не нужно пересобирать."""
+        bands = poi_icons.canonical_bands(poi_icons.read_template_poi())
+        self.assertEqual(
+            [upper for _lower, upper in bands],
+            [15000, 20000, 30000, 40000, 50000, 60000, 66000, 70000,
+             80000, 97791, 100000, 130000, 150000, 170000, 200000,
+             300000, 500000, 0],
+        )
+
+
 class RuleIntegrityTest(unittest.TestCase):
     """Правила, которые QGIS не сможет прочитать целиком."""
 
