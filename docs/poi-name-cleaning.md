@@ -469,6 +469,23 @@ python3 tools/poi_names_report.py           # статистика и сверк
 python3 tools/poi_names_report.py --update  # переписать примеры
 ```
 
+Том `/mnt/samsung512` есть не на каждой машине; без корпуса инструмент
+не запускается («нет корпуса имён …»).  Корпус восстанавливается из
+истории git — он лежал в репозитории до переноса наружу:
+
+```sh
+mkdir -p "$POI_NAMES_DIR"
+for f in $(git show a3d9482 --name-only --pretty=format: |
+           grep 'docs/poi-name-cleaning/names_.*\.json'); do
+    git show "a3d9482:$f" > "$POI_NAMES_DIR/$(basename "$f")"
+done
+python3 tools/poi_names_report.py --data "$POI_NAMES_DIR" --update
+```
+
+Список файлов берётся из `git show --name-only`, а не из `--stat`: в
+статистике длинные пути обрезаются, и часть файлов не попадает в
+выборку.
+
 ## История итераций
 
 Прототип правил переписывался 20 раз; в репозитории оставлена только

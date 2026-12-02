@@ -136,6 +136,13 @@ QT_QPA_PLATFORM=offscreen python3 tools/check_pbf_coverage.py       # сверк
 - **Мелкие здания и озёра скрываются по LOD и площади**; правила и пороги
   — `docs/agents/styles.md`. Имя речного полигона не дублирует подпись
   линии (`core/riverbank_names.py`) — `docs/agents/labels.md`.
+- **Имена туристических объектов чистятся по словарю**: режется только
+  доказанный мусор («смотровая площадка», «place for tents»), настоящие
+  имена и полезные сведения остаются (`Camp 2`, `Поляна бардов`,
+  `Angry dogs!`); имя без содержимого убирается, оригинал пишется в
+  `name_original`, количество мест — в `capacity:tents`. Правила —
+  `core/poi_name_rules.py`, шаг — `core/poi_names.py`,
+  `docs/poi-name-cleaning.md`.
 - **Родники видны только на близких масштабах**, порог зависит от
   `@level_of_detail` (1:50000 … 1:200000); подпись родника повторяет
   условие значка — `docs/agents/styles.md`.
@@ -210,6 +217,7 @@ QT_QPA_PLATFORM=offscreen python3 tools/check_pbf_coverage.py       # сверк
 | Глобальный порядок объектов по тегу `layer` (исследование) | `docs/layer-support-2026-11-28.md` |
 | Сборка океана из coastline, плотность голосов, растворение воды | `docs/agents/coastline.md` |
 | Язык карты, подписи, сокращения, единицы, вытеснение значков POI | `docs/agents/labels.md` |
+| Очистка имён туристических объектов (правила, корпус, примеры) | `docs/poi-name-cleaning.md` |
 | Источники рельефа, единицы изолиний, мозаика, COG, Sonny, кэш DEM/изолиний | `docs/agents/terrain.md` |
 | GDAL, драйвер OSM, osmium, потерянные way-члены, потери данных | `docs/agents/drivers.md` |
 | Дубли линий границ admin_level, заполнение дырок, подписи стран | `docs/agents/admin-boundaries.md` |
