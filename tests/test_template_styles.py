@@ -2392,6 +2392,93 @@ class LocalityScaleTest(unittest.TestCase):
                     )
 
 
+class TowerCommunicationScaleTest(unittest.TestCase):
+    """Вышки связи скрываются на обзоре по уровню детализации.
+
+    Ближе 1:300k значок и подпись видны при любом LOD; на 300k–500k —
+    с LOD 4, на 500k–1M — с LOD 5, на 1:1M и мельче — только на LOD 6.
+    Условие одинаковое у значка и у подписи.
+    """
+
+    LAYER = "tower communication"
+    CONTAINERS = ("renderer-v2", "labeling")
+    CHECKS = (
+        (100000, 2, True),
+        (299999, 2, True),
+        (300000, 2, False),
+        (300000, 3, False),
+        (300000, 4, True),
+        (499999, 4, True),
+        (500000, 4, False),
+        (500000, 5, True),
+        (999999, 5, True),
+        (1000000, 5, False),
+        (1000000, 6, True),
+        (2000000, 6, True),
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        from tests import qgis_app
+
+        cls.app = qgis_app()
+        cls.root = _template_root()
+
+    @staticmethod
+    def _bounds(rule):
+        lower = float(rule.get("scalemindenom") or 0)
+        upper = float(rule.get("scalemaxdenom") or 0)
+        return (0.0 if lower <= 1.0 else lower), upper
+
+    def _rule_at(self, container, scale):
+        layer = next(
+            layer for layer in self.root.iter("maplayer")
+            if layer.findtext("layername") == self.LAYER
+        )
+        node = layer.find(container)
+        self.assertIsNotNone(node, container)
+        for rule in node.iter("rule"):
+            lower, upper = self._bounds(rule)
+            if lower <= scale and (not upper or scale < upper):
+                return rule
+        return None
+
+    def _visible(self, rule, scale, lod):
+        from qgis.core import (
+            QgsExpression, QgsExpressionContext, QgsExpressionContextScope,
+            QgsFeature, QgsField, QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        expression = QgsExpression(rule.get("filter") or "")
+        self.assertFalse(
+            expression.hasParserError(), expression.parserErrorString()
+        )
+        context = QgsExpressionContext()
+        scope = QgsExpressionContextScope("tower")
+        scope.setVariable("level_of_detail", lod)
+        scope.setVariable("map_scale", scale)
+        context.appendScope(scope)
+        fields = QgsFields()
+        fields.append(QgsField("hide", QVariant.String))
+        feature = QgsFeature(fields)
+        # Бесконечный порог отключает вытеснение значков.
+        feature.setAttribute("hide", "1e30")
+        context.setFeature(feature)
+        return bool(expression.evaluate(context))
+
+    def test_visibility_matrix(self):
+        for container in self.CONTAINERS:
+            for scale, lod, expected in self.CHECKS:
+                with self.subTest(container=container, scale=scale, lod=lod):
+                    rule = self._rule_at(container, scale)
+                    self.assertIsNotNone(rule, (scale, lod))
+                    self.assertEqual(
+                        self._visible(rule, scale, lod), expected,
+                        (scale, lod),
+                    )
+
+
 class VillageOverviewTest(unittest.TestCase):
     """Видимость деревень по масштабу и уровню детализации.
 
