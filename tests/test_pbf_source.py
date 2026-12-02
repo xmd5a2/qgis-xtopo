@@ -1393,3 +1393,65 @@ class ParallelMergeTest(unittest.TestCase):
         self.assertEqual(written, 5)
         self.assertIn(("lines", "way/2"), seen)
         self.assertIn(("points", "node/1"), seen)
+
+    def test_merge_drops_way_polygons_missing_from_source_order(self):
+        """Часть не выпускает way отдельным полигоном, если обычное
+        чтение целой выгрузки этого объекта не отдаёт."""
+        import tempfile
+        from pathlib import Path
+
+        from qgis_xtopo.core.pbf_source import _merge_parts
+
+        def feature(identifier, geometry_type):
+            return (
+                '{"type":"Feature","properties":{"@id":"'
+                + identifier
+                + '","@type":"way"},"geometry":{"type":"'
+                + geometry_type
+                + '","coordinates":[]}}\n'
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            parts = []
+            contents = (
+                {
+                    "island": (
+                        feature("way/1", "MultiPolygon")
+                        + feature("way/2", "MultiPolygon")
+                    ),
+                    "coastline": (
+                        feature("way/1", "MultiPolygon")
+                        + feature("way/4", "LineString")
+                    ),
+                },
+                {"island": feature("way/3", "MultiPolygon")},
+            )
+            for index, files in enumerate(contents):
+                part = root / f"part{index}"
+                part.mkdir()
+                mapping = {}
+                for name, content in files.items():
+                    path = part / f"{name}.ndjson"
+                    path.write_text(content, encoding="utf-8")
+                    mapping[name] = path
+                parts.append(mapping)
+
+            feature_files, _seen, written, _skipped, _names = _merge_parts(
+                parts, root / "merged", set(), None,
+                sorted_parts=1, order={"way/2": 1},
+            )
+
+            island = feature_files["island"].read_text(encoding="utf-8")
+            coastline = feature_files["coastline"].read_text(
+                encoding="utf-8")
+
+        self.assertIn("way/2", island)
+        # Файл горных массивов идёт после частей порядка: его не трогаем.
+        self.assertIn("way/3", island)
+        # Обычное чтение эту way полигоном не отдаёт — части ошиблись.
+        self.assertNotIn("way/1", island)
+        self.assertNotIn("way/1", coastline)
+        # Отсутствие в порядке не повод выбрасывать линию.
+        self.assertIn("way/4", coastline)
+        self.assertEqual(written, 3)

@@ -1815,6 +1815,14 @@ def _merge_parts(part_files, merged_dir, marine_relations, cancel,
     порядком ``Type_then_ID``: их строки сортируются по типу и id, чтобы
     склейка совпала с обычным чтением.  Остальные части (файлы горных
     массивов) идут следом в собственном порядке.
+
+    ``order`` — объекты, которые GDAL отдаёт в обычном чтении целой
+    выгрузки.  Часть с ``types=any`` затягивает в область члены крупных
+    отношений (например, моря).  Если собственное отношение такого way в
+    части неполное, драйвер не подавляет его и выпускает отдельным
+    полигоном — в обычном чтении этого объекта нет.  Такие полигоны
+    отбрасываются: линии не трогаем, их добавляет проход закрытых
+    береговых контуров.
     """
     merged_dir.mkdir(parents=True, exist_ok=True)
     names = sorted({name for files in part_files for name in files})
@@ -1833,6 +1841,10 @@ def _merge_parts(part_files, merged_dir, marine_relations, cancel,
             source = files.get(name)
             if source is None or not Path(source).exists():
                 continue
+            check_order = (
+                order is not None and sorted_parts is not None
+                and position < sorted_parts
+            )
             with Path(source).open("rb") as reader:
                 for line in reader:
                     checked += 1
@@ -1843,6 +1855,17 @@ def _merge_parts(part_files, merged_dir, marine_relations, cancel,
                             )
                     match = _ID_PATTERN.search(line)
                     key = match.group(1) if match is not None else None
+                    identifier = (
+                        key.decode("utf-8", "replace")
+                        if key is not None else None
+                    )
+                    if (check_order and identifier is not None
+                            and identifier.startswith("way/")
+                            and identifier not in order
+                            and b'"geometry"' in line
+                            and b'"MultiPolygon"' in line.split(
+                                b'"geometry"', 1)[1]):
+                        continue
                     if key is not None:
                         if key in ids:
                             continue
