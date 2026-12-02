@@ -5,7 +5,7 @@
 
 | Файл | Назначение |
 |---|---|
-| `reference.json` | bbox, центр, данные Geofabrik, настройки рельефа и рендера |
+| `reference.json` | bbox, центр, вырез PBF, настройки рельефа и рендера |
 | `prepare.py` | один холодный прогон подготовки без скачивания |
 | `series.py` | дата → последний коммит дня → 3 подготовки + 3 рендера на масштаб |
 | `report.py` | CSV → таблица в `docs/benchmarks/antalya-west.md` |
@@ -22,13 +22,14 @@ python3 tools/bench/report.py \
     --md docs/benchmarks/antalya-west.md
 ```
 
-Данные для `prepare.py` лежат вне репозитория:
-`~/.cache/qgis-xtopo-bench/data` (PBF, индекс Geofabrik, SRTM). Хэши и
-URL — в `reference.json`. `series.py` сверяет SHA-256 и копирует данные в
-`/dev/shm/qgis-xtopo-bench/data`, чтобы все прогоны читали их из RAM
-(`--no-ram` отключает, `--keep-ram` оставляет копию). Скачивание в замер
-не входит; прогон идёт в `unshare -Urn`, поэтому попытка скачать карту
-или индекс его роняет.
+Данные для `prepare.py` лежат вне репозитория, в
+`/home/xmd5a/Dropbox/qgis-xtopo-bench-data` (путь задаётся
+`data_dir` в `reference.json`): вырез `antalya-west-2026-11-07.osm.pbf`
+и SRTM `N36E030.hgt`. Хэши — в `reference.json`. `series.py` сверяет
+SHA-256 и копирует данные в `/dev/shm/qgis-xtopo-bench/data`, чтобы все
+прогоны читали их из RAM (`--no-ram` отключает, `--keep-ram` оставляет
+копию). Скачивание в замер не входит; прогон идёт в `unshare -Urn`,
+поэтому попытка выйти в сеть его роняет.
 
 Каждый прогон запускается в отдельном `systemd-run --user --scope`
 (`MemoryAccounting=yes`), чтобы пик памяти не смешивался с другими

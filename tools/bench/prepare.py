@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Один холодный прогон подготовки эталонного охвата.
 
-Источник — карта Geofabrik, но скачивание исключено: PBF и индекс
-Geofabrik заранее лежат в каталоге данных, раннер кладёт их в кэш
-проекта и запускает подготовку. Кэши плагина и профиль QGIS стираются,
-поэтому прогон холодный. Рельеф берётся из локальных тайлов SRTM.
+Источник — локальный вырез PBF (по происхождению — карта Geofabrik).
+Для совместимости поддержан и режим Geofabrik с заранее положенной
+картой в кэш. Скачивание исключено: все данные лежат в каталоге из
+reference.json, раннер только подкладывает их в кэш проекта. Кэши
+плагина и профиль QGIS стираются, поэтому прогон холодный. Рельеф
+берётся из локальных тайлов SRTM.
 
 Запускать в отдельном transient scope, иначе пик памяти cgroup будет
 содержать чужие процессы:
@@ -56,11 +58,9 @@ def parse_args():
     parser.add_argument("--pc", default="PC2", help="machine label")
     parser.add_argument("--run", type=int, default=1, help="run number")
     parser.add_argument("--project-name", default="bench")
-    parser.add_argument("--data-dir",
-                        default=os.environ.get(
-                            "QGIS_XTOPO_BENCH_DATA",
-                            "~/.cache/qgis-xtopo-bench/data"),
-                        help="directory with the pinned PBF, index and SRTM")
+    parser.add_argument("--data-dir", default=None,
+                        help="directory with the PBF extract and SRTM; "
+                             "defaults to data_dir from reference.json")
     parser.add_argument("--reference", default=str(BENCH_DIR / "reference.json"))
     return parser.parse_args()
 
@@ -149,8 +149,13 @@ def main():
     root = Path(args.root).resolve()
     work = Path(args.work).resolve()
     out = Path(args.out).resolve()
-    data_dir = Path(args.data_dir).expanduser().resolve()
     reference = json.loads(Path(args.reference).read_text(encoding="utf-8"))
+    data_dir = Path(
+        args.data_dir
+        or reference.get("data_dir")
+        or os.environ.get("QGIS_XTOPO_BENCH_DATA",
+                          "~/.cache/qgis-xtopo-bench/data")
+    ).expanduser().resolve()
     home = work / "home"
     projects = work / "projects"
 
@@ -191,12 +196,21 @@ def main():
     from qgis_xtopo.core.pipeline import run_project
 
     terrain = reference["terrain"]
+    source = reference["source"]
+    source_mode = source.get("type", "geofabrik")
+    source_kwargs = {}
+    if source_mode == "pbf":
+        source_kwargs["pbf_path"] = str(data_dir / source["file"])
+    elif source_mode == "geofabrik":
+        source_kwargs["geofabrik_maps"] = [source["map"]]
+    else:
+        raise SystemExit(f"неизвестный тип источника: {source_mode}")
     config = Config(
         qgis_projects_dir=str(projects),
         project_name=args.project_name,
         bbox=",".join(str(value) for value in reference["bbox"]),
-        source_mode="geofabrik",
-        geofabrik_maps=[reference["geofabrik"]["map"]],
+        source_mode=source_mode,
+        **source_kwargs,
         parallel_workers=0,
         resolve_polygon_overlaps=True,
         generate_terrain=True,
@@ -217,7 +231,8 @@ def main():
     error = None
     project_path = None
     try:
-        seed_geofabrik(config, reference, data_dir)
+        if source_mode == "geofabrik":
+            seed_geofabrik(config, reference, data_dir)
         started = time.monotonic()
 
         def progress(message):

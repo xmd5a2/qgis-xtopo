@@ -45,10 +45,9 @@ def parse_args():
     parser.add_argument("--pc", default="PC2")
     parser.add_argument("--repo", default=str(REPO))
     parser.add_argument("--reference", default=str(BENCH / "reference.json"))
-    parser.add_argument("--data-dir",
-                        default=os.environ.get(
-                            "QGIS_XTOPO_BENCH_DATA",
-                            "~/.cache/qgis-xtopo-bench/data"))
+    parser.add_argument("--data-dir", default=None,
+                        help="каталог с вырезом PBF и SRTM; по умолчанию "
+                             "data_dir из reference.json")
     parser.add_argument("--work-root",
                         default="~/.cache/qgis-xtopo-bench/work")
     parser.add_argument("--csv", help="CSV с результатами; по умолчанию "
@@ -82,10 +81,8 @@ def _sha256(path):
 
 def verify_data(data_dir, reference):
     """Сверить данные с зафиксированными хэшами из reference.json."""
-    expected = {
-        reference["geofabrik"]["pbf"]: reference["geofabrik"]["sha256"],
-        reference["index"]["file"]: reference["index"]["sha256"],
-    }
+    source = reference["source"]
+    expected = {source["file"]: source["sha256"]}
     for item in reference["srtm"]:
         expected[item["name"]] = item["sha256"]
     for name, wanted in expected.items():
@@ -105,7 +102,7 @@ def stage_ram(data_dir, reference):
     if not shm.is_dir():
         return data_dir
     target = shm / "qgis-xtopo-bench" / "data"
-    names = [reference["geofabrik"]["pbf"], reference["index"]["file"]]
+    names = [reference["source"]["file"]]
     names += [item["name"] for item in reference["srtm"]]
     try:
         need = sum((data_dir / name).stat().st_size for name in names)
@@ -259,9 +256,14 @@ def render_row(base, data, scale, run, status="ok", error=""):
 def main():
     args = parse_args()
     repo = Path(args.repo).resolve()
-    data_dir = Path(args.data_dir).expanduser().resolve()
-    work_root = Path(args.work_root).expanduser().resolve()
     reference = json.loads(Path(args.reference).read_text(encoding="utf-8"))
+    data_dir = Path(
+        args.data_dir
+        or reference.get("data_dir")
+        or os.environ.get("QGIS_XTOPO_BENCH_DATA",
+                          "~/.cache/qgis-xtopo-bench/data")
+    ).expanduser().resolve()
+    work_root = Path(args.work_root).expanduser().resolve()
     csv_path = (Path(args.csv) if args.csv else
                 repo / "docs" / "benchmarks" / "data" /
                 f"{reference['name']}-{args.pc.lower()}.csv")

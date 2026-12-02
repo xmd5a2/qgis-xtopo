@@ -1,22 +1,29 @@
 {
-  "schema": 1,
+  "schema": 2,
   "name": "antalya-west",
   "title": "Анталья-Запад",
-  "bbox": [30.0867, 36.1582, 30.5581, 36.6042],
-  "center_3857": [3375474.13, 4353201.48],
-  "size_km": [42.2, 49.5],
-  "geofabrik": {
-    "map": "turkey",
-    "pbf": "turkey-2026-11-07.osm.pbf",
-    "url": "https://download.geofabrik.de/europe/turkey-latest.osm.pbf",
-    "sha256": "2c663c2e67ae6dc7952b504a297c398bd79edc2dc181d6abf141f9ff5444fe57",
-    "size": 652954922,
-    "snapshot": "2026-11-07"
-  },
-  "index": {
-    "file": "index-v1.json",
-    "url": "https://download.geofabrik.de/index-v1.json",
-    "sha256": "fbbdd6e1e9b3c2ded8023b1040604e41ee9c5b7abc9e706b39b5908820a494a8"
+  "bbox": [
+    30.0867,
+    36.1582,
+    30.5581,
+    36.6042
+  ],
+  "center_3857": [
+    3375474.13,
+    4353201.48
+  ],
+  "size_km": [
+    42.2,
+    49.5
+  ],
+  "data_dir": "/home/xmd5a/Dropbox/qgis-xtopo-bench-data",
+  "source": {
+    "type": "pbf",
+    "file": "antalya-west-2026-11-07.osm.pbf",
+    "sha256": "10a72073ad519b85e1bc1a8eaffb833f5e1fa8db273498d639a87ff0d64f1f8a",
+    "size": 9368873,
+    "origin": "Вырез из Geofabrik turkey 2026-11-07: bbox эталона с полем 0.3°, extract и covering склеены штатной функцией плагина",
+    "origin_url": "https://download.geofabrik.de/europe/turkey-latest.osm.pbf"
   },
   "srtm": [
     {
@@ -35,8 +42,12 @@
     "width": 1435,
     "height": 950,
     "dpi": 144,
-    "scales": [50000, 100000, 300000]
+    "scales": [
+      50000,
+      100000,
+      300000
+    ]
   },
   "runs": 3,
-  "notes": "Холодная подготовка без скачивания: PBF Geofabrik и индекс лежат локально, рельеф из локальных SRTM. Рендер без подложки, центр эталона."
+  "notes": "Источник — готовый вырез, полная карта Geofabrik не нужна. Скачивание в замер не входит; локальная вырезка osmium на маленьком файле входит в этап «источник OSM». Рендер без подложки, центр эталона."
 }
