@@ -5048,6 +5048,114 @@ class PolygonOverlapTest(unittest.TestCase):
         self.assertEqual(name, "field0")
 
 
+    def test_lower_cache_budget_follows_memory(self):
+        from unittest import mock
+
+        from qgis_xtopo.core import memory, polygon_overlaps
+
+        mib = 1024 * 1024
+        with mock.patch.object(
+            memory, "memory_budget", return_value=64 * mib
+        ):
+            self.assertEqual(
+                polygon_overlaps._lower_cache_budget(), 8 * mib,
+            )
+        with mock.patch.object(
+            memory, "memory_budget", return_value=32 * 1024 * mib
+        ):
+            self.assertEqual(
+                polygon_overlaps._lower_cache_budget(),
+                polygon_overlaps.LOWER_CACHE_TOTAL_BYTES,
+            )
+
+
+class PointDifferenceTest(unittest.TestCase):
+    """Точечная разность не запускает native:difference по всем полигонам."""
+
+    def _pipeline(self, directory):
+        config = Config(
+            qgis_projects_dir=directory,
+            project_name="points",
+            bbox="0,0,20,20",
+            array_queries=["island_node"],
+        )
+        config.ensure_directories()
+        return config, Pipeline(config, BBox(0, 0, 20, 20), _FakeRunner(None))
+
+    @staticmethod
+    def _write(path, features):
+        path.write_text(
+            json.dumps({"type": "FeatureCollection", "features": features}),
+            encoding="utf-8",
+        )
+        return path
+
+    def test_points_inside_overlay_are_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config, pipeline = self._pipeline(directory)
+            source = self._write(config.temp_dir / "points.geojson", [
+                {
+                    "type": "Feature",
+                    "properties": {"@id": "node/1"},
+                    "geometry": {"type": "Point", "coordinates": [5, 5]},
+                },
+                {
+                    "type": "Feature",
+                    "properties": {"@id": "node/2"},
+                    "geometry": {"type": "Point", "coordinates": [15, 15]},
+                },
+            ])
+            overlay = self._write(config.temp_dir / "overlay.geojson", [{
+                "type": "Feature",
+                "properties": {},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[0, 0], [10, 0], [10, 10],
+                                     [0, 10], [0, 0]]],
+                },
+            }])
+            result = pipeline._difference_points(
+                "island_node", source, overlay,
+            )
+            self.assertIsNotNone(result)
+            dataset = ogr.Open(str(result))
+            layer = dataset.GetLayer(0)
+            rows = []
+            for feature in layer:
+                geometry = feature.GetGeometryRef()
+                position = None if geometry is None or geometry.IsEmpty() else (
+                    geometry.GetX(), geometry.GetY(),
+                )
+                rows.append((feature.GetField("@id"), position))
+            dataset = None
+        self.assertEqual(
+            rows, [("node/1", (0.0, 0.0)), ("node/2", (15.0, 15.0))]
+        )
+
+    def test_non_point_layer_is_left_to_native(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config, pipeline = self._pipeline(directory)
+            source = self._write(config.temp_dir / "lines.geojson", [{
+                "type": "Feature",
+                "properties": {"@id": "way/1"},
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[0, 0], [10, 10]],
+                },
+            }])
+            overlay = self._write(config.temp_dir / "overlay.geojson", [{
+                "type": "Feature",
+                "properties": {},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[0, 0], [10, 0], [10, 10],
+                                     [0, 10], [0, 0]]],
+                },
+            }])
+            result = pipeline._difference_points("island_node", source, overlay)
+        self.assertIsNone(result)
+
+
 class GeofabrikMergedFallbackTest(unittest.TestCase):
     """Склеенный osmium файл не читается — читаем карты по отдельности."""
 

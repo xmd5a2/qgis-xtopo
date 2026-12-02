@@ -1011,6 +1011,15 @@ class Pipeline:
             self._run_serial(source, query_names)
         else:
             self._run_parallel(source, query_names, workers)
+        return self.warnings
+
+    def run_admin(self, source, query_names):
+        """Дополняет подписи admin_level после сборки слоёв.
+
+        Скачивание полных отношений стран идёт через сеть и не зависит
+        от пересечений полигонов, поэтому этап запускается отдельным
+        потоком и перекрывается следующим этапом подготовки.
+        """
         if {"admin_level_2", "admin_level_4"} & set(query_names):
             names = self._cached_admin_relation_names(source)
             if not names and self._admin_fallback_needed():
@@ -1144,6 +1153,7 @@ class Pipeline:
             return
         if names is None:
             names = self._admin_relation_names(source)
+        prepared = []
         for level, target, source_path, level_number, empty in pending:
             existing = None
             if not empty:
@@ -1154,6 +1164,20 @@ class Pipeline:
                 )
                 absent = (missing or {}).get(level_number) or set()
                 existing = source_ids - absent
+            prepared.append(
+                (level, target, source_path, level_number, existing)
+            )
+        # Полные отношения стран качаются с API OSM и весят десятки
+        # мегабайт.  Их список известен до сборки полос, поэтому загрузка
+        # и разбор идут параллельно: последовательно они занимали до
+        # минуты и больше на архипелагах с десятком стран.
+        needed = set()
+        for _level, _target, source_path, level_number, existing in prepared:
+            needed.update(self._needed_relation_ids(
+                source_path, names, level_number, existing,
+            ))
+        self._prefetch_relation_areas(needed)
+        for level, target, source_path, level_number, existing in prepared:
             created = self._name_polygons_from_lines(
                 source_path, target, f"{level}_relation",
                 names=names, level=level_number,
@@ -1318,6 +1342,111 @@ class Pipeline:
             f"территория страны"
         )
         return area
+
+    def _needed_relation_ids(self, source_path, names, level, existing):
+        """Отношения, для которых понадобится полная территория страны.
+
+        Сторону морской границы и линии без ``left:/right:`` определяет
+        территория страны: её отношение скачивается целиком.  Список
+        собирается заранее, чтобы загрузки шли параллельно, а не по одной
+        в порядке попадания линий в слой.
+        """
+        from osgeo import ogr
+
+        dataset = ogr.Open(str(source_path))
+        if dataset is None:
+            return set()
+        layer = dataset.GetLayer(0)
+        if layer is None:
+            dataset = None
+            return set()
+        entry = (names or {}).get(level or "", {})
+        needed = set()
+        try:
+            for feature in layer:
+                geometry = feature.GetGeometryRef()
+                if geometry is None or geometry.IsEmpty():
+                    continue
+                if _closed_ring_multipolygon(geometry) is not None:
+                    continue
+                relations = _admin_feature_relations(feature, entry)
+                if not relations:
+                    continue
+                # Сторону по территориям стран ищут только у общей
+                # границы: у линии одного отношения сторону задаёт берег
+                # или её вообще не определить.
+                if len(relations) < 2:
+                    continue
+                maritime = _feature_is_maritime(feature)
+                if maritime:
+                    continue
+                for relation_id, tags in relations:
+                    if relation_id is None or relation_id in needed:
+                        continue
+                    if not _admin_name_values(tags):
+                        continue
+                    if existing is not None and relation_id in existing:
+                        continue
+                    if _admin_border_side(feature, tags):
+                        continue
+                    needed.add(relation_id)
+        finally:
+            layer = None
+            dataset = None
+        return needed
+
+    def _prefetch_relation_areas(self, relation_ids):
+        """Загружает и разбирает территории стран параллельно.
+
+        Результат кладётся в тот же кэш, что использует
+        :meth:`_relation_area`, поэтому основной проход читает готовые
+        полигоны.  Ошибки повторяют сообщения последовательного пути;
+        отношение, которое не скачалось, больше не запрашивается.
+        """
+        pending = [
+            relation_id for relation_id in relation_ids
+            if relation_id not in self._admin_areas
+            and relation_id not in self._admin_area_failures
+        ]
+        if not pending:
+            return
+        workers = min(cpu_workers(limit=4), len(pending))
+
+        def load(relation_id):
+            try:
+                return relation_id, admin_relations.country_area(
+                    relation_id, self.config.relations_dir,
+                    cancel=self.cancel,
+                ), None
+            except InterruptedError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - подписи не критичны
+                return relation_id, None, exc
+
+        if workers <= 1:
+            results = [load(relation_id) for relation_id in pending]
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(load, pending))
+        for relation_id, area, error in results:
+            if error is not None:
+                self.warnings.append(
+                    f"admin_level: отношение {relation_id} "
+                    f"не прочитано: {error}"
+                )
+                self._admin_area_failures.add(relation_id)
+            elif area is None:
+                self.warnings.append(
+                    f"admin_level: кольцо отношения {relation_id} "
+                    f"не замкнулось"
+                )
+                self._admin_area_failures.add(relation_id)
+            else:
+                self._admin_areas[relation_id] = area
+                self.progress(
+                    f"admin_level: отношение {relation_id} прочитано, "
+                    f"территория страны"
+                )
 
     def _relation_sides(self, geometry, relations):
         """Стороны общей границы по территориям стран.
@@ -2238,6 +2367,9 @@ class Pipeline:
                 return current
             algorithm = "native:difference" if operation == "difference" else "native:intersection"
             if operation == "difference":
+                points = self._difference_points(name, current, overlay)
+                if points is not None:
+                    return points
                 filtered = self._difference_filtered(
                     name, current, overlay
                 )
@@ -2425,6 +2557,119 @@ class Pipeline:
             if candidate.exists():
                 return candidate
         return None
+
+    def _difference_points(self, name, current, overlay):
+        """Обнуляет геометрию точек, попавших в overlay, без алгоритма QGIS.
+
+        ``native:difference`` для точечного слоя перебирает все полигоны
+        overlay на каждую точку: девять узлов островов на Карибах
+        обрабатывались 19 с.  Для точек достаточно проверить пересечение
+        с подготовленными полигонами по пространственному индексу.
+        Объект при попадании не удаляется: QGIS оставляет его с пустой
+        геометрией, и сохранение записывает её как ``POINT (0 0)``.
+
+        ``None`` — слой не точечный или что-то не подошло: вызывающий
+        считает разность обычным путём.
+        """
+        from osgeo import ogr
+        from qgis.core import QgsFeature, QgsGeometry, QgsSpatialIndex
+
+        flatten = getattr(ogr, "wkbFlatten", None) or ogr.GT_Flatten
+        # Только одиночные точки: у MultiPoint разность может сохранить
+        # непересекающиеся части, и повторять это вручную незачем.
+        point_types = (ogr.wkbPoint,)
+        source = ogr.Open(str(current))
+        if source is None:
+            return None
+        layer = source.GetLayer(0)
+        if layer is None:
+            return None
+        declared = layer.GetGeomType()
+        if (declared != ogr.wkbUnknown
+                and flatten(declared) not in point_types):
+            return None
+        overlay_source = ogr.Open(str(overlay))
+        if overlay_source is None:
+            return None
+        overlay_layer = overlay_source.GetLayer(0)
+        if overlay_layer is None:
+            return None
+
+        index = QgsSpatialIndex()
+        geometries = []
+        prepared = []
+        insert = getattr(index, "addFeature", None) or index.insertFeature
+        for position, feature in enumerate(overlay_layer):
+            if (self.cancel is not None and position % 500 == 0
+                    and self.cancel.is_set()):
+                raise InterruptedError("Preparation cancelled")
+            geometry = feature.GetGeometryRef()
+            if geometry is None or geometry.IsEmpty():
+                continue
+            qgis_geometry = QgsGeometry()
+            qgis_geometry.fromWkb(geometry.ExportToIsoWkb())
+            if qgis_geometry.isNull():
+                continue
+            item = QgsFeature(len(geometries))
+            item.setGeometry(qgis_geometry)
+            insert(item)
+            geometries.append(qgis_geometry)
+            prepared.append(_prepared_geometry(geometry.Clone()))
+        overlay_layer = None
+        overlay_source = None
+        if not geometries:
+            return None
+
+        output_path = self._temp_path(name, "difference")
+        output_path.unlink(missing_ok=True)
+        writer = _GpkgWriter(
+            output_path, name, layer.GetLayerDefn(), layer.GetSpatialRef(),
+            cancel=self.cancel,
+        )
+        try:
+            for position, feature in enumerate(layer):
+                if (self.cancel is not None and position % 500 == 0
+                        and self.cancel.is_set()):
+                    raise InterruptedError("Preparation cancelled")
+                geometry = feature.GetGeometryRef()
+                if geometry is None or geometry.IsEmpty():
+                    writer.add(feature)
+                    continue
+                if flatten(geometry.GetGeometryType()) not in point_types:
+                    # Смешанный слой: обычный путь обработает его целиком.
+                    writer.close(commit=False)
+                    output_path.unlink(missing_ok=True)
+                    return None
+                qgis_geometry = QgsGeometry()
+                qgis_geometry.fromWkb(geometry.ExportToIsoWkb())
+                if qgis_geometry.isNull():
+                    writer.close(commit=False)
+                    output_path.unlink(missing_ok=True)
+                    return None
+                found = False
+                for candidate in index.intersects(qgis_geometry.boundingBox()):
+                    check = prepared[candidate]
+                    if check is not None:
+                        if check.Intersects(geometry):
+                            found = True
+                            break
+                    elif geometries[candidate].intersects(qgis_geometry):
+                        found = True
+                        break
+                if found:
+                    # native:difference оставляет объект в слое, но с
+                    # пустой геометрией; QGIS записывает её как POINT (0 0).
+                    empty = ogr.Geometry(ogr.wkbPoint)
+                    empty.AddPoint_2D(0.0, 0.0)
+                    writer.add(feature, geometry=empty)
+                else:
+                    writer.add(feature)
+        except Exception:
+            writer.close(commit=False)
+            output_path.unlink(missing_ok=True)
+            raise
+        writer.close()
+        return output_path
 
     def _difference_filtered(self, name, current, overlay):
         """``native:difference`` только для объектов у overlay.
@@ -4706,8 +4951,31 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
         timings.add_stage(_LAYER_STAGE, time.monotonic() - started)
         # Предупреждения конвейера не должны теряться: по ним видно,
         # какие слои собраны не полностью.
+        reported_warnings = len(warnings or ())
         for warning in warnings or ():
             report(f"WARNING: {warning}")
+        # Сторона общих границ требует полных отношений стран из API OSM:
+        # это сеть, и она не зависит от пересечений полигонов.  Этап идёт
+        # в своём потоке и перекрывается береговой линией и пересечениями;
+        # результаты нужны только к расчёту полей площади.
+        admin_thread = None
+        admin_errors = []
+        if {"admin_level_2", "admin_level_4"} & set(config.array_queries):
+            def _admin_worker():
+                gdal_log.LOG.install()
+                try:
+                    pipeline.run_admin(prepared, config.array_queries)
+                except InterruptedError:
+                    pass  # отмену проверяет основной поток после join
+                except Exception as exc:  # noqa: BLE001 - всплывёт после join
+                    admin_errors.append(exc)
+                finally:
+                    gdal_log.LOG.restore()
+
+            admin_thread = threading.Thread(
+                target=_admin_worker, name="xtopo-admin", daemon=True,
+            )
+            admin_thread.start()
         if riverbank_names.enabled(config):
             report("Имена речных полигонов")
             started = time.monotonic()
@@ -4917,6 +5185,14 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
                 if isinstance(error, InterruptedError):
                     raise error
                 report(f"WARNING: Пики: {error}; проверка пропущена")
+        if admin_thread is not None:
+            admin_thread.join()
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("Preparation cancelled")
+            if admin_errors:
+                raise admin_errors[0]
+            for warning in pipeline.warnings[reported_warnings:]:
+                report(f"WARNING: {warning}")
         report("Растворение воды")
         started = time.monotonic()
         gdal_log.LOG.install()

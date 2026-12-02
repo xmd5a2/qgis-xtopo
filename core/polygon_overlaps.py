@@ -86,6 +86,61 @@ METRES_PER_DEGREE = 111320.0
 # последовательные Intersection занимают секунды.
 PARALLEL_INTERSECTIONS_MIN = 64
 
+# Нижний слой с малым числом крупных объектов (острова: 122 объекта, но
+# 22 МБ WKB) выгоднее прочитать в память один раз: иначе каждый верхний
+# объект заново разбирает одни и те же многомегабайтные геометрии.
+# Ограничения не дают занять память большим слоем и ужимают суммарный
+# бюджет одного вырезания.
+LOWER_CACHE_MAX_BYTES = 64 * 1024 * 1024
+LOWER_CACHE_TOTAL_BYTES = 128 * 1024 * 1024
+LOWER_CACHE_MAX_FEATURES = 100000
+
+
+def _lower_cache_budget():
+    """Суммарный бюджет кэша нижних слоёв для одной стадии.
+
+    На машине с малым объёмом памяти 128 МБ на каждое вырезание (а они
+    идут параллельно) слишком много, поэтому бюджет делится от общего
+    запаса памяти.  Верхняя граница сохраняется, чтобы на большой машине
+    кэш не рос бесконечно.
+    """
+    from .memory import MIB, memory_budget
+
+    return min(
+        LOWER_CACHE_TOTAL_BYTES,
+        max(8 * MIB, memory_budget() // 32),
+    )
+
+
+class _LayerCache:
+    """Геометрии нижнего слоя в памяти с рамками для отбора.
+
+    ``SetSpatialFilter`` для каждого верхнего объекта заставляет SQLite
+    драйвер заново строить геометрию из WKB.  Для слоя островов это
+    дороже самой разности в десятки раз.  Отбор по рамке может вернуть
+    больше кандидатов, чем точный фильтр драйвера; лишние отсеиваются
+    подготовленной геометрией, поэтому результат не меняется.
+    """
+
+    def __init__(self, layer, cancel=None):
+        self.items = []
+        for feature in layer:
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("Preparation cancelled")
+            geometry = feature.GetGeometryRef()
+            if geometry is None or geometry.IsEmpty():
+                continue
+            self.items.append((geometry.GetEnvelope(), geometry.Clone()))
+
+    def candidates(self, geometry):
+        """Геометрии, чья рамка пересекает рамку ``geometry``."""
+        min_x, max_x, min_y, max_y = geometry.GetEnvelope()
+        return [
+            other for envelope, other in self.items
+            if (envelope[0] <= max_x and envelope[1] >= min_x
+                and envelope[2] <= max_y and envelope[3] >= min_y)
+        ]
+
 
 def _prepared(geometry):
     """Подготовленная геометрия GEOS или None, если она недоступна."""
@@ -328,12 +383,26 @@ def _cut_layer(upper_path, lowers, cancel, intersection_workers=None):
         raise RuntimeError("не удалось открыть слой")
     upper_layer = upper_dataset.GetLayer(0)
     lower_layers = []
+    cache_budget = _lower_cache_budget()
     try:
         for lower_name, lower_path, min_area in lowers:
             dataset = ogr.Open(str(lower_path), 0)
             if dataset is None:
                 raise RuntimeError(f"не удалось открыть {lower_name}")
-            lower_layers.append((lower_name, min_area, dataset, dataset.GetLayer(0)))
+            layer = dataset.GetLayer(0)
+            cache = None
+            try:
+                size = lower_path.stat().st_size
+            except OSError:
+                size = 0
+            if 0 < size <= min(LOWER_CACHE_MAX_BYTES, cache_budget):
+                count = layer.GetFeatureCount()
+                if 0 <= count <= LOWER_CACHE_MAX_FEATURES:
+                    cache = _LayerCache(layer, cancel)
+                    cache_budget -= size
+            lower_layers.append(
+                (lower_name, min_area, dataset, layer, cache)
+            )
     except Exception:
         lower_layers.clear()
         upper_dataset = None
@@ -351,7 +420,7 @@ def _cut_layer(upper_path, lowers, cancel, intersection_workers=None):
     for index in range(source_definition.GetFieldCount()):
         output_layer.CreateField(source_definition.GetFieldDefn(index))
 
-    changed = {lower_name: 0 for lower_name, _, _, _ in lower_layers}
+    changed = {lower_name: 0 for lower_name, _, _, _, _ in lower_layers}
     written = 0
     output_layer.StartTransaction()
     try:
@@ -376,34 +445,55 @@ def _cut_layer(upper_path, lowers, cancel, intersection_workers=None):
                 geometry = _polygonal_parts(geometry) or geometry
                 if geometry is None or geometry.IsEmpty():
                     continue
-            original_area = geometry.Area()
+            original_area = None
             # Подготовленная копия исходной геометрии — надмножество
             # текущей, поэтому её можно использовать для отсева на всех
             # проходах: лишние кандидаты отсеются точной разностью.
+            # Геометрия готовится при первом кандидате: у разреженных
+            # слоёв (лес, кладбища) большинство объектов не пересекает
+            # ни один нижний слой, и подготовка для них — чистая потеря.
             base_geometry = geometry
-            prepared = _prepared(base_geometry)
-            for lower_name, lower_min_area, lower_layer in (
-                (name, area, layer) for name, area, _, layer in lower_layers
+            prepared = None
+            prepared_ready = False
+            for lower_name, lower_min_area, lower_layer, lower_cache in (
+                (name, area, layer, cache)
+                for name, area, _, layer, cache in lower_layers
             ):
-                lower_layer.SetSpatialFilter(geometry)
+                if lower_cache is not None:
+                    source_features = lower_cache.candidates(geometry)
+                else:
+                    lower_layer.SetSpatialFilter(geometry)
+                    source_features = lower_layer
                 candidates = []
-                for candidate in lower_layer:
+                for candidate in source_features:
                     if cancel is not None and cancel.is_set():
                         raise InterruptedError("Preparation cancelled")
-                    lower_geometry = candidate.GetGeometryRef()
+                    if lower_cache is not None:
+                        lower_geometry = candidate
+                    else:
+                        lower_geometry = candidate.GetGeometryRef()
                     if lower_geometry is None or lower_geometry.IsEmpty():
                         continue
                     lower_geometry = _polygonal_parts(lower_geometry)
                     if lower_geometry is None:
                         continue
+                    if original_area is None:
+                        original_area = geometry.Area()
                     if lower_geometry.Area() >= original_area:
                         continue
+                    if not prepared_ready:
+                        prepared = _prepared(base_geometry)
+                        prepared_ready = True
                     if prepared is not None and not _prepared_intersects(
                         prepared, lower_geometry
                     ):
                         continue
-                    candidates.append(lower_geometry.Clone())
-                lower_layer.SetSpatialFilter(None)
+                    candidates.append(
+                        lower_geometry if lower_cache is not None
+                        else lower_geometry.Clone()
+                    )
+                if lower_cache is None:
+                    lower_layer.SetSpatialFilter(None)
                 # Геометрия только уменьшается, поэтому площадь
                 # пересечения с ней не больше исходной: мелкие можно
                 # отсеять, не трогая текущую геометрию.
@@ -442,8 +532,9 @@ def _cut_layer(upper_path, lowers, cancel, intersection_workers=None):
         output_path.unlink(missing_ok=True)
         raise
     finally:
-        for _, _, _, lower_layer in lower_layers:
-            lower_layer.SetSpatialFilter(None)
+        for _, _, _, lower_layer, lower_cache in lower_layers:
+            if lower_cache is None:
+                lower_layer.SetSpatialFilter(None)
         lower_layers.clear()
         output_dataset = None
         upper_dataset = None
