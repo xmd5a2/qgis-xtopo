@@ -47,7 +47,8 @@ def parse_args():
     parser.add_argument("--reference", default=str(BENCH / "reference.json"))
     parser.add_argument("--data-dir", default=None,
                         help="каталог с вырезом PBF и SRTM; по умолчанию "
-                             "data_dir из reference.json")
+                             "QGIS_XTOPO_BENCH_DATA или data_dir из "
+                             "reference.json")
     parser.add_argument("--work-root",
                         default="~/.cache/qgis-xtopo-bench/work")
     parser.add_argument("--csv", help="CSV с результатами; по умолчанию "
@@ -259,9 +260,9 @@ def main():
     reference = json.loads(Path(args.reference).read_text(encoding="utf-8"))
     data_dir = Path(
         args.data_dir
+        or os.environ.get("QGIS_XTOPO_BENCH_DATA")
         or reference.get("data_dir")
-        or os.environ.get("QGIS_XTOPO_BENCH_DATA",
-                          "~/.cache/qgis-xtopo-bench/data")
+        or "~/.cache/qgis-xtopo-bench/data"
     ).expanduser().resolve()
     work_root = Path(args.work_root).expanduser().resolve()
     csv_path = (Path(args.csv) if args.csv else

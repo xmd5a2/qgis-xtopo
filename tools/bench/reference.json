@@ -29,7 +29,8 @@
     {
       "name": "N36E030.hgt",
       "url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi/N36/N36E030.hgt.gz",
-      "sha256": "44ec88f8ea290fc2e0c9bd26abedd8e6d5acb4069699b8c53bb2cab9b91c074c"
+      "sha256": "44ec88f8ea290fc2e0c9bd26abedd8e6d5acb4069699b8c53bb2cab9b91c074c",
+      "size": 25934402
     }
   ],
   "terrain": {

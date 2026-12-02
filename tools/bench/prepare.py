@@ -2,11 +2,10 @@
 """Один холодный прогон подготовки эталонного охвата.
 
 Источник — локальный вырез PBF (по происхождению — карта Geofabrik).
-Для совместимости поддержан и режим Geofabrik с заранее положенной
-картой в кэш. Скачивание исключено: все данные лежат в каталоге из
-reference.json, раннер только подкладывает их в кэш проекта. Кэши
-плагина и профиль QGIS стираются, поэтому прогон холодный. Рельеф
-берётся из локальных тайлов SRTM.
+Скачивание исключено: все данные лежат в каталоге из reference.json,
+раннер только подкладывает их в кэш проекта. Кэши плагина и профиль
+QGIS стираются, поэтому прогон холодный. Рельеф берётся из локальных
+тайлов SRTM.
 
 Запускать в отдельном transient scope, иначе пик памяти cgroup будет
 содержать чужие процессы:
@@ -59,8 +58,9 @@ def parse_args():
     parser.add_argument("--run", type=int, default=1, help="run number")
     parser.add_argument("--project-name", default="bench")
     parser.add_argument("--data-dir", default=None,
-                        help="directory with the PBF extract and SRTM; "
-                             "defaults to data_dir from reference.json")
+                        help="каталог с вырезом PBF и SRTM; по умолчанию "
+                             "QGIS_XTOPO_BENCH_DATA или data_dir из "
+                             "reference.json")
     parser.add_argument("--reference", default=str(BENCH_DIR / "reference.json"))
     return parser.parse_args()
 
@@ -110,40 +110,6 @@ def read_version(root):
     return ""
 
 
-def seed_geofabrik(config, reference, data_dir):
-    """Положить PBF и индекс в кэш проекта, не скачивая их."""
-    from qgis_xtopo.core import geofabrik
-
-    cache = config.geofabrik_dir
-    cache.mkdir(parents=True, exist_ok=True)
-    index_source = data_dir / reference["index"]["file"]
-    shutil.copy2(index_source, cache / "index-v1.json")
-    meta = {
-        "fetched_at": time.time(),
-        "last_modified": "benchmark-pinned",
-        "warning": "",
-    }
-    (cache / "index-meta.json").write_text(
-        json.dumps(meta), encoding="utf-8")
-
-    index = geofabrik.load_index(cache / "index-v1.json")
-    wanted = reference["geofabrik"]["map"]
-    item = next(
-        (entry.map for entry in index.entries if entry.map.id == wanted), None)
-    if item is None:
-        raise SystemExit(f"карта {wanted!r} не найдена в индексе Geofabrik")
-    destination = geofabrik.local_path(config, item)
-    if not destination.exists():
-        source = data_dir / reference["geofabrik"]["pbf"]
-        try:
-            os.link(source, destination)
-        except OSError:
-            os.symlink(source, destination)
-    if not geofabrik.local_ready(config, item):
-        raise SystemExit(f"PBF не читается: {destination}")
-    return destination
-
-
 def main():
     args = parse_args()
     root = Path(args.root).resolve()
@@ -152,9 +118,9 @@ def main():
     reference = json.loads(Path(args.reference).read_text(encoding="utf-8"))
     data_dir = Path(
         args.data_dir
+        or os.environ.get("QGIS_XTOPO_BENCH_DATA")
         or reference.get("data_dir")
-        or os.environ.get("QGIS_XTOPO_BENCH_DATA",
-                          "~/.cache/qgis-xtopo-bench/data")
+        or "~/.cache/qgis-xtopo-bench/data"
     ).expanduser().resolve()
     home = work / "home"
     projects = work / "projects"
@@ -197,20 +163,14 @@ def main():
 
     terrain = reference["terrain"]
     source = reference["source"]
-    source_mode = source.get("type", "geofabrik")
-    source_kwargs = {}
-    if source_mode == "pbf":
-        source_kwargs["pbf_path"] = str(data_dir / source["file"])
-    elif source_mode == "geofabrik":
-        source_kwargs["geofabrik_maps"] = [source["map"]]
-    else:
-        raise SystemExit(f"неизвестный тип источника: {source_mode}")
+    if source.get("type", "pbf") != "pbf":
+        raise SystemExit(f"неподдерживаемый тип источника: {source['type']}")
     config = Config(
         qgis_projects_dir=str(projects),
         project_name=args.project_name,
         bbox=",".join(str(value) for value in reference["bbox"]),
-        source_mode=source_mode,
-        **source_kwargs,
+        source_mode="pbf",
+        pbf_path=str(data_dir / source["file"]),
         parallel_workers=0,
         resolve_polygon_overlaps=True,
         generate_terrain=True,
@@ -231,8 +191,6 @@ def main():
     error = None
     project_path = None
     try:
-        if source_mode == "geofabrik":
-            seed_geofabrik(config, reference, data_dir)
         started = time.monotonic()
 
         def progress(message):

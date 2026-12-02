@@ -29,10 +29,11 @@
 - рельеф — локальный тайл SRTM `N36E030.hgt`, SHA-256
   `44ec88f8…c074c`.
 
-Файлы лежат в `/home/xmd5a/Dropbox/qgis-xtopo-bench-data/`
-(переопределяется `data_dir` в `reference.json` или `--data-dir`).
-Полная карта Турции и индекс Geofabrik для замера не нужны. Перед серией
-SHA-256 сверяется с `reference.json`, а данные копируются в
+Файлы лежат в `/home/xmd5a/Dropbox/qgis-xtopo-bench-data/` (для этой
+машины; на другой задайте `QGIS_XTOPO_BENCH_DATA` или `--data-dir` —
+они важнее `data_dir` из `reference.json`). Полная карта Турции и
+индекс Geofabrik для замера не нужны. Перед серией SHA-256 сверяется с
+`reference.json`, а данные копируются в
 `/dev/shm/qgis-xtopo-bench/data`: все прогоны читают PBF и SRTM из RAM,
 поэтому этап «источник OSM» не зависит от страничного кэша. Сам прогон
 идёт в сетевом namespace (`unshare -Urn`): если код попытается выйти в
@@ -84,6 +85,42 @@ SHA-256 сверяется с `reference.json`, а данные копируют
 версия QGIS и состояние машины пишутся в сырые JSON прогонов. Сравнивать
 версии можно только внутри одной машины: абсолютные секунды на разных
 ПК несравнимы.
+
+## Требования
+
+- Linux x86_64: скрипты читают `/proc`, используют `unshare` и,
+  если есть, `systemd-run`; на Windows стенд не рассчитан.
+- QGIS 3.30+ с Python. Запускать тем же `python3`, у которого есть
+  `qgis` (`python3 -c "import qgis"`).
+- `git`, `tar`, около 100 МБ на данные и временные файлы; рабочая копия
+  на один прогон занимает до ~1 ГБ и удаляется после серии.
+- `systemd-run` и `unshare` необязательны: без них прогон идёт без
+  cgroup-метрики и без сетевого предохранителя.
+
+## Перенос на другую машину
+
+```sh
+# клонировать репозиторий и проверить QGIS
+git clone <repo> qgis-xtopo && cd qgis-xtopo
+python3 -c "import qgis"
+
+# данные: скопировать каталог с настроенной машины и/или скачать SRTM
+export QGIS_XTOPO_BENCH_DATA=/путь/к/qgis-xtopo-bench-data
+python3 tools/bench/setup_data.py \
+    --copy-from /путь/к/qgis-xtopo-bench-data --download-srtm
+python3 tools/bench/setup_data.py
+
+# серия и таблица
+python3 tools/bench/series.py --dates 2026-12-02 --pc PC1
+python3 tools/bench/report.py \
+    --csv docs/benchmarks/data/antalya-west-pc1.csv \
+    --md docs/benchmarks/antalya-west.md
+```
+
+`setup_data.py` сверяет SHA-256 и говорит, какого файла не хватает.
+Вырез PBF не скачивается: его нужно один раз скопировать с машины, где
+стенд уже настроен. Характеристики PC1 в репозиторий не пишутся;
+`machines.json` можно вести рядом с данными вне git.
 
 ## Запуск
 
