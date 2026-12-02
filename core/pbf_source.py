@@ -9,7 +9,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import osmium_prefilter, osmium_tool
-from .osm_convert import AREA_MAN_MADE, AREA_POWER, FieldNames
+from .osm_convert import (
+    AREA_MAN_MADE, AREA_POWER, FieldNames, relation_is_sea_archipelago,
+)
 
 
 # Порядок слоёв драйвера OSM: драйвер читает файл потоково
@@ -741,6 +743,61 @@ def _relation_member_filters(index, names):
 
 def _way_member_filters(index, names):
     return _member_filters(index, names, "way")
+
+
+def _marine_archipelago_ids(relations, ways):
+    """Id отношений-архипелагов, которые описывают море, а не сушу."""
+    result = set()
+    for relation_id, (members, tags) in relations.items():
+        if tags.get("place") != "archipelago":
+            continue
+        member_tags = [
+            ways[ref][1]
+            for kind, ref, _role in members
+            if kind == "w" and ref in ways
+        ]
+        if relation_is_sea_archipelago(tags, member_tags):
+            result.add(f"relation/{relation_id}")
+    return result
+
+
+def _read_marine_archipelagos(executable, source, pbf_dir, position,
+                              cancel=None, warnings=None):
+    """Отношения-архипелаги, которые на самом деле описывают море.
+
+    osmium достаёт ``place=archipelago`` вместе с членами: только по
+    тегам членов видно, собран архипелаг из береговых линий или из
+    морских административных границ.  Без osmium или при ошибке
+    возвращается пустой набор: основной путь чтения PBF от фильтра не
+    зависит.
+    """
+    dump = pbf_dir / f"archipelago_{position}.opl"
+    command = [
+        str(executable), "tags-filter", "--no-progress", "-f", "opl",
+        "-o", str(dump), str(source), "r/place=archipelago",
+    ]
+    try:
+        code, _stdout, stderr = osmium_tool.run_process(
+            command, cancel=cancel
+        )
+        if code != 0:
+            message = stderr.decode("utf-8", "replace").strip()
+            if message and warnings is not None:
+                warnings.append(f"PBF: osmium tags-filter: {message}")
+            return set()
+        with dump.open("r", encoding="utf-8", errors="replace") as reader:
+            _nodes, ways, relations = _parse_opl_objects(reader)
+        return _marine_archipelago_ids(relations, ways)
+    except InterruptedError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - фильтр не критичен
+        if warnings is not None:
+            warnings.append(
+                f"PBF: морские архипелаги не прочитаны: {exc}"
+            )
+        return set()
+    finally:
+        dump.unlink(missing_ok=True)
 
 
 def _ring_geometry(points):
@@ -1492,6 +1549,15 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
     warnings = []
     read_paths = []
     total_files = len(paths)
+    # Морские архипелаги — отношения place=archipelago, собранные из
+    # административных границ: их полигон покрывает море, а не острова.
+    # В island они превращали океан в «остров» и вычитали из него воду.
+    marine_relations = set()
+    marine_skipped = 0
+    archipelago_reader = (
+        osmium_tool.find_osmium(config.temp_dir)
+        if "island" in field_sets else None
+    )
     # Файлы, которые читаются целиком: геометрия объектов в них лежит за
     # пределами области, и фильтр драйвера отбросил бы их целиком.
     unfiltered = {str(Path(item).expanduser()) for item in (unfiltered or ())}
@@ -1510,6 +1576,11 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
             )
             read_paths.append(source)
             temp_files.extend(temporary)
+            if archipelago_reader is not None:
+                marine_relations.update(_read_marine_archipelagos(
+                    archipelago_reader, source, pbf_dir, position,
+                    cancel=cancel, warnings=warnings,
+                ))
             if progress:
                 progress(
                     f"Opening {source.name} with GDAL OSM driver "
@@ -1625,6 +1696,10 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
                             continue
 
                         matched = index.matching_names(kind, properties)
+                        if (marine_relations and "island" in matched
+                                and properties.get("@id") in marine_relations):
+                            matched.discard("island")
+                            marine_skipped += 1
                         if not matched:
                             continue
                         # Геометрию в JSON переводим только для объектов,
@@ -1707,6 +1782,11 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
             "пропущены: "
             + ", ".join(sorted(index.unsupported))
             + ". Для этих слоёв нужен источник Overpass."
+        )
+    if marine_skipped:
+        notes.append(
+            "PBF: морские архипелаги не считаются островами: "
+            f"объектов {marine_skipped}"
         )
     if progress:
         progress(f"PBF: {features_seen} objects, {features_written} feature matches")

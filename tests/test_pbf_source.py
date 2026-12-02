@@ -1204,3 +1204,97 @@ class RelationMemberWaysTest(unittest.TestCase):
         )
         self.assertEqual(written, 1)
         self.assertEqual(set(content), {"admin_level_2"})
+
+
+class MarineArchipelagoFilterTest(unittest.TestCase):
+    """Морской архипелаг не попадает в island.
+
+    Отношение ``place=archipelago``, собранное из административных границ
+    (``maritime=yes``), покрывает море между островами.  Попав в
+    island.sqlite, оно вычиталось из океана вместе с водой: на Филиппинах
+    так исчезло море вокруг Себу (отношение Visayas).
+    """
+
+    BBOX = BBox(43.8127, 41.7225, 44.2264, 41.9738)
+    OPL = "\n".join([
+        "n1 v1 dV c0 t i0 u T x0 y0",
+        "n2 v1 dV c0 t i0 u T x1 y0",
+        "n3 v1 dV c0 t i0 u T x1 y1",
+        "n4 v1 dV c0 t i0 u T x0 y1",
+        (
+            "w1 v1 dV c0 t i0 u Tboundary=administrative,maritime=yes "
+            "Nn1,n2,n3,n4,n1"
+        ),
+        (
+            "w2 v1 dV c0 t i0 u Tnatural=coastline "
+            "Nn1,n2,n3,n4,n1"
+        ),
+        (
+            "r100 v1 dV c0 t i0 u "
+            "Tplace=archipelago,type=multipolygon Mw1@outer"
+        ),
+        (
+            "r200 v1 dV c0 t i0 u "
+            "Tplace=archipelago,type=multipolygon Mw2@outer"
+        ),
+    ])
+
+    def test_maritime_archipelago_is_not_written_to_island(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "extract.osm.pbf"
+            source.write_bytes(b"not a real pbf")
+            config = Config(qgis_projects_dir=str(root / "projects"))
+            config.ensure_directories()
+            layer = _FakeLayer([
+                _FakeFeature(
+                    100,
+                    {"place": "archipelago", "type": "multipolygon"},
+                    44.0, 41.8,
+                ),
+                _FakeFeature(
+                    200,
+                    {"place": "archipelago", "type": "multipolygon"},
+                    44.1, 41.9,
+                ),
+            ], name="multipolygons")
+            commands = []
+
+            def fake_run(command, cancel=None):
+                commands.append(command)
+                target = Path(command[command.index("-o") + 1])
+                target.write_text(self.OPL, encoding="utf-8")
+                return 0, b"", b""
+
+            with mock.patch(
+                "qgis_xtopo.core.pbf_source._open_dataset",
+                return_value=_FakeDataset(layer),
+            ), mock.patch(
+                "qgis_xtopo.core.osmium_prefilter.prefilter_sources",
+                return_value=([str(source)], [], []),
+            ), mock.patch(
+                "qgis_xtopo.core.pbf_source.osmium_tool.find_osmium",
+                return_value="/usr/bin/osmium",
+            ), mock.patch(
+                "qgis_xtopo.core.pbf_source.osmium_tool.run_process",
+                side_effect=fake_run,
+            ):
+                dataset = prepare_dataset(
+                    config, self.BBOX, ["island"],
+                    query_texts={
+                        "island": 'relation["place"="archipelago"];'
+                    },
+                    sources=[str(source)],
+                )
+            content = dataset.feature_files["island"].read_text(
+                encoding="utf-8"
+            )
+        self.assertIn("relation/200", content)
+        self.assertNotIn("relation/100", content)
+        self.assertTrue(any(
+            "морские архипелаги" in note for note in dataset.notes
+        ))
+        self.assertTrue(any(
+            "r/place=archipelago" in " ".join(command)
+            for command in commands
+        ))

@@ -236,6 +236,36 @@ def _ring_contains(ring, point):
     return inside
 
 
+def relation_is_sea_archipelago(tags, member_tags):
+    """Архипелаг, собранный из морских границ, а не из береговых линий.
+
+    ``place=archipelago`` может быть не группой островов, а морской
+    административной границей: её члены — ``boundary=administrative`` и
+    ``maritime=yes``.  Полигон такого отношения покрывает море между
+    островами.  Если записать его в слой island, океан вычитает острова
+    и вместе с ними теряет воду.
+
+    Суша архипелага всегда описана членами ``natural=coastline`` или
+    ``boundary=land_area``.  Поэтому отношение с такими членами остаётся,
+    даже если у него есть и морские границы.  ``member_tags`` — теги
+    way-членов, которые удалось прочитать: без них (например, в ответе
+    Overpass с ``out skel``) признаков моря нет и отношение сохраняется.
+    """
+    if tags.get("place") != "archipelago":
+        return False
+    if tags.get("type") not in ("multipolygon", "boundary"):
+        return False
+    maritime = False
+    for way_tags in member_tags:
+        if (way_tags.get("natural") == "coastline"
+                or way_tags.get("boundary") == "land_area"):
+            return False
+        if (way_tags.get("maritime") == "yes"
+                or way_tags.get("boundary") == "administrative"):
+            maritime = True
+    return maritime
+
+
 def _relation_geometry(members, ways, nodes, tags, stats=None):
     """Геометрия отношения.
 
@@ -486,6 +516,13 @@ def _features(source, nodes, progress=None, cancel=None, field_names=None):
     covered_ways = set()
     for relation_id, members, tags in relations:
         if not tags:
+            continue
+        member_tags = [
+            ways[ref]["tags"]
+            for kind, ref, _role in members
+            if kind == "way" and ref in ways
+        ]
+        if relation_is_sea_archipelago(tags, member_tags):
             continue
         geometry = _relation_geometry(members, ways, nodes, tags, stats)
         if geometry is None:

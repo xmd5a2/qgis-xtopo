@@ -749,6 +749,8 @@
   "PBF: выгрузки объединены в один источник.": "PBF: the extracts are combined into one source.",
   "PBF: запросы по членам отношений не поддерживаются и пропущены: {}. Для этих слоёв нужен источник Overpass.": "PBF: relation-member queries are not supported and were skipped: {}. These layers need an Overpass source.",
   "PBF: восстановлены way-члены отношений: объектов {}": "PBF: recovered way members of relations: {} features",
+  "PBF: морские архипелаги не прочитаны: {}": "PBF: sea archipelagos were not read: {}",
+  "PBF: морские архипелаги не считаются островами: объектов {}": "PBF: sea archipelagos are not counted as islands: {} features",
   "PBF: osmium tags-filter: {}": "PBF: osmium tags-filter: {}",
   "PBF: way-члены отношений не прочитаны: {}": "PBF: relation way members were not read: {}",
   "Свой каталог": "Custom directory",

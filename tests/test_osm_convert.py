@@ -5,6 +5,7 @@ from pathlib import Path
 
 from qgis_xtopo.core.osm_convert import (
     FieldNames, _assemble_rings, _is_area, convert_osm_to_features,
+    relation_is_sea_archipelago,
 )
 from qgis_xtopo.core.pbf_source import filter_features, parse_query
 
@@ -131,6 +132,46 @@ class AssembleRingsTest(unittest.TestCase):
         self.assertEqual(len(rings[0]), 2001)
 
 
+class SeaArchipelagoTest(unittest.TestCase):
+    """Морская административная граница не является сушей архипелага."""
+
+    def test_maritime_members_are_sea(self):
+        self.assertTrue(relation_is_sea_archipelago(
+            {"place": "archipelago", "type": "multipolygon"},
+            [
+                {"boundary": "administrative", "maritime": "yes"},
+                {"maritime": "yes"},
+            ],
+        ))
+
+    def test_coastline_members_are_land(self):
+        self.assertFalse(relation_is_sea_archipelago(
+            {"place": "archipelago", "type": "multipolygon"},
+            [
+                {"boundary": "administrative", "maritime": "yes"},
+                {"natural": "coastline"},
+            ],
+        ))
+
+    def test_land_area_members_are_land(self):
+        self.assertFalse(relation_is_sea_archipelago(
+            {"boundary": "land_area", "type": "boundary"},
+            [{"boundary": "land_area"}, {"natural": "coastline"}],
+        ))
+
+    def test_without_member_tags_relation_is_kept(self):
+        """В ответе Overpass с out skel тегов членов нет — не угадываем."""
+        self.assertFalse(relation_is_sea_archipelago(
+            {"place": "archipelago", "type": "multipolygon"}, [],
+        ))
+
+    def test_non_archipelago_relation_is_kept(self):
+        self.assertFalse(relation_is_sea_archipelago(
+            {"place": "island", "type": "multipolygon"},
+            [{"boundary": "administrative", "maritime": "yes"}],
+        ))
+
+
 class OsmConvertTest(unittest.TestCase):
     def test_features(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -146,6 +187,47 @@ class OsmConvertTest(unittest.TestCase):
         self.assertNotIn("way/10", ids)
         relation = next(feature for feature in features if feature["properties"]["@id"] == "relation/20")
         self.assertIn(relation["geometry"]["type"], ("Polygon", "MultiPolygon"))
+
+    def test_sea_archipelago_relation_is_skipped(self):
+        """Отношение из морских границ не попадает в острова."""
+        osm = """<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6">
+  <node id="1" lat="1.0" lon="1.0"/>
+  <node id="2" lat="1.0" lon="2.0"/>
+  <node id="3" lat="2.0" lon="2.0"/>
+  <node id="4" lat="2.0" lon="1.0"/>
+  <node id="5" lat="3.0" lon="3.0"/>
+  <node id="6" lat="3.0" lon="4.0"/>
+  <node id="7" lat="4.0" lon="4.0"/>
+  <node id="8" lat="4.0" lon="3.0"/>
+  <way id="10">
+    <nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/>
+    <tag k="boundary" v="administrative"/>
+    <tag k="maritime" v="yes"/>
+  </way>
+  <way id="11">
+    <nd ref="5"/><nd ref="6"/><nd ref="7"/><nd ref="8"/><nd ref="5"/>
+    <tag k="natural" v="coastline"/>
+  </way>
+  <relation id="20">
+    <member type="way" ref="10" role="outer"/>
+    <tag k="type" v="multipolygon"/>
+    <tag k="place" v="archipelago"/>
+  </relation>
+  <relation id="21">
+    <member type="way" ref="11" role="outer"/>
+    <tag k="type" v="multipolygon"/>
+    <tag k="place" v="archipelago"/>
+  </relation>
+</osm>
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sea.osm"
+            path.write_text(osm, encoding="utf-8")
+            features = convert_osm_to_features(path)
+        ids = {feature["properties"]["@id"] for feature in features}
+        self.assertNotIn("relation/20", ids)
+        self.assertIn("relation/21", ids)
 
     def test_query_filter(self):
         query = '(\nway["natural"="water"];\nnode["place"="city"];\n);'

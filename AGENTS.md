@@ -88,6 +88,11 @@ QT_QPA_PLATFORM=offscreen python3 tools/check_pbf_coverage.py       # сверк
   наравне с `place=island`; иначе острова без `place` не попадают в
   `island.sqlite`, не вычитаются из океана и остаются под водой.
   `docs/agents/drivers.md`.
+- **Морской архипелаг не считается сушей.** Отношение `place=archipelago`
+  без членов `natural=coastline`/`boundary=land_area`, но с
+  `maritime=yes`/`boundary=administrative`, в `island` не пишется
+  (`relation_is_sea_archipelago`); иначе его полигон покрывает море и
+  вычитание островов удаляет воду. `docs/agents/coastline.md`.
 - **Океан — только по правой стороне coastline и с достаточной плотностью
   голосов; вода растворяется после вырезания пересечений.** Продление
   оборванного берега, пороги голосов и `dissolve_water` —
