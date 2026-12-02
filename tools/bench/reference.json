@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "name": "antalya-west",
+  "title": "Анталья-Запад",
+  "bbox": [30.0867, 36.1582, 30.5581, 36.6042],
+  "center_3857": [3375474.13, 4353201.48],
+  "size_km": [42.2, 49.5],
+  "geofabrik": {
+    "map": "turkey",
+    "pbf": "turkey-2026-11-07.osm.pbf",
+    "url": "https://download.geofabrik.de/europe/turkey-latest.osm.pbf",
+    "sha256": "2c663c2e67ae6dc7952b504a297c398bd79edc2dc181d6abf141f9ff5444fe57",
+    "size": 652954922,
+    "snapshot": "2026-11-07"
+  },
+  "index": {
+    "file": "index-v1.json",
+    "url": "https://download.geofabrik.de/index-v1.json",
+    "sha256": "fbbdd6e1e9b3c2ded8023b1040604e41ee9c5b7abc9e706b39b5908820a494a8"
+  },
+  "srtm": [
+    {
+      "name": "N36E030.hgt",
+      "url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi/N36/N36E030.hgt.gz",
+      "sha256": "44ec88f8ea290fc2e0c9bd26abedd8e6d5acb4069699b8c53bb2cab9b91c074c"
+    }
+  ],
+  "terrain": {
+    "isolines_step": 10,
+    "isolines_units": "m",
+    "smooth_isolines": false,
+    "hillshade_slope": true
+  },
+  "render": {
+    "width": 1435,
+    "height": 950,
+    "dpi": 144,
+    "scales": [50000, 100000, 300000]
+  },
+  "runs": 3,
+  "notes": "Холодная подготовка без скачивания: PBF Geofabrik и индекс лежат локально, рельеф из локальных SRTM. Рендер без подложки, центр эталона."
+}

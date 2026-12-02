@@ -24,9 +24,11 @@
 """
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
+import resource
 import sys
 import time
 from pathlib import Path
@@ -34,13 +36,17 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent / "bench"))
+
+import metrics  # noqa: E402
 
 
-def _register_package():
-    """Корень репозитория — корень пакета плагина."""
+def _register_package(root=None):
+    """Корень тестируемого дерева — корень пакета плагина."""
+    root = Path(root).resolve() if root else ROOT
     spec = importlib.util.spec_from_file_location(
-        "qgis_xtopo", ROOT / "__init__.py",
-        submodule_search_locations=[str(ROOT)])
+        "qgis_xtopo", root / "__init__.py",
+        submodule_search_locations=[str(root)])
     module = importlib.util.module_from_spec(spec)
     sys.modules["qgis_xtopo"] = module
     spec.loader.exec_module(module)
@@ -55,6 +61,10 @@ def _parse_args(argv=None):
 
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--project", required=True, help="путь к .qgz")
+    common.add_argument("--root",
+                        help="корень тестируемого дерева плагина")
+    common.add_argument("--pc", default="", help="метка машины, например PC2")
+    common.add_argument("--commit", default="", help="хэш тестируемого коммита")
     common.add_argument("--width", type=int, default=1435)
     common.add_argument("--height", type=int, default=950)
     common.add_argument("--dpi", type=int, default=144)
@@ -218,9 +228,11 @@ def _extent(project, args):
 def _run(args, label):
     from qgis.core import QgsApplication, QgsProject, QgsMapRendererParallelJob
 
-    _register_package()
+    _register_package(args.root)
+    loadavg_before = metrics.loadavg()
     app = QgsApplication([], False)
     app.initQgis()
+    monitor = metrics.RSSMonitor().start()
     try:
         from qgis_xtopo.core.expressions import load_expressions
 
@@ -230,8 +242,11 @@ def _run(args, label):
 
         project = QgsProject.instance()
         project.clear()
+        load_started = time.perf_counter()
         if not project.read(str(Path(args.project).expanduser())):
             raise SystemExit("не удалось открыть проект")
+        project_load_s = round(time.perf_counter() - load_started, 3)
+        cgroup_peak, cgroup_baseline, cgroup_path = metrics.cgroup_memory()
 
         if args.mutate:
             namespace = {"project": project}
@@ -257,6 +272,7 @@ def _run(args, label):
               f"масштаб 1:{scale:.0f} слоёв {len(layers)}")
 
         walls = []
+        render_ms = []
         image = None
         trees = []
         for run in range(max(1, args.runs)):
@@ -267,21 +283,50 @@ def _run(args, label):
                 raise SystemExit("рендер не уложился в отведённое время")
             image = job.renderedImage()
             walls.append(round(time.perf_counter() - started, 3))
+            render_ms.append(int(job.renderingTime()))
             trees.append(_profile_tree())
             print(f"  прогон {run + 1}: {walls[-1]:.2f} с")
 
+        png_bytes = None
+        png_sha256 = None
+        png_path = Path(args.png) if args.png else Path(args.out) / ".render-probe.png"
+        png_path.parent.mkdir(parents=True, exist_ok=True)
+        image.save(str(png_path))
+        raw = png_path.read_bytes()
+        png_bytes = len(raw)
+        png_sha256 = hashlib.sha256(raw).hexdigest()
         if args.png:
-            path = Path(args.png)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            image.save(str(path))
-            print("  PNG:", path)
+            print("  PNG:", png_path)
+        else:
+            png_path.unlink(missing_ok=True)
+
+        rss = monitor.stop()
+        cgroup_peak, _cgroup_current, _path = metrics.cgroup_memory()
 
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
         payload = {"label": label, "project": args.project,
+                   "root": args.root or str(ROOT),
+                   "pc": args.pc, "commit": args.commit,
                    "extent": extent.toString(1), "scale": round(scale),
                    "width": args.width, "height": args.height,
-                   "dpi": args.dpi, "walls": walls, "runs": trees}
+                   "dpi": args.dpi, "walls": walls, "runs": trees,
+                   "render_ms": render_ms,
+                   "project_load_s": project_load_s,
+                   "visible_layers": len(layers),
+                   "peak_rss_mb": rss["peak_rss_mb"],
+                   "peak_pss_mb": rss["peak_pss_mb"],
+                   "baseline_rss_mb": rss["baseline_rss_mb"],
+                   "baseline_pss_mb": rss["baseline_pss_mb"],
+                   "main_maxrss_mb": round(
+                       resource.getrusage(
+                           resource.RUSAGE_SELF).ru_maxrss / 1024.0, 1),
+                   "cgroup_peak_mb": cgroup_peak,
+                   "cgroup_baseline_mb": cgroup_baseline,
+                   "cgroup": cgroup_path,
+                   "png_bytes": png_bytes, "png_sha256": png_sha256,
+                   "loadavg_before": loadavg_before,
+                   "loadavg_after": metrics.loadavg()}
         (out / f"{label.replace(' ', '_')}.json").write_text(
             json.dumps(payload, indent=2, ensure_ascii=False))
 
