@@ -333,6 +333,16 @@
   `wkbType="MultiPolygon"` и `geometry="Polygon"`; иначе `SimpleFill`
   не рисует ни одной площади. Проверка — `AreaLayerGeometryTest`.
 
+- **Закрытый coastline-way с площадным тегом GDAL не отдаёт ни линией,
+  ни полигоном.** Way `natural=coastline` с `place=island` или
+  `natural=atoll` попадает под `closed_ways_are_polygons`, но драйвер
+  исключает его как берег — в результате остров пропадает из
+  `coastline.sqlite`. На Фиджи так исчезли Matamanoa и Tavua. Дополнительный
+  проход `pbf_source._supplement_closed_coastline` вырезает
+  `natural=coastline` через osmium, открывает вырезку с `osmconf.ini` без
+  `natural`/`place`/`boundary` в `closed_ways_are_polygons` и дописывает
+  контуры линиями; см. `docs/agents/coastline.md`.
+
 ## Потерянные way-члены отношений
 
 - **Симптом.** У водохранилища с `intermittent=yes` пустой центр: по

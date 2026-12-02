@@ -266,6 +266,32 @@ class OsmConvertTest(unittest.TestCase):
             ["archipelago", "islet"],
         )
 
+    def test_island_query_excludes_atoll(self):
+        """natural=atoll — это риф и лагуна, а не суша.
+
+        Полигон Ari Atoll (way/671807122) покрывает всю лагуну и при
+        вычитании из океана оставлял воду только по краям охвата.
+        """
+        query = (
+            Path(__file__).resolve().parents[1]
+            / "resources/queries/island.txt"
+        ).read_text(encoding="utf-8")
+        features = [
+            {"properties": {"@type": "way", "place": "archipelago",
+                            "natural": "atoll"},
+             "geometry": {"type": "Polygon"}},
+            {"properties": {"@type": "relation", "place": "archipelago",
+                            "natural": "atoll"},
+             "geometry": {"type": "MultiPolygon"}},
+            {"properties": {"@type": "relation", "place": "archipelago"},
+             "geometry": {"type": "MultiPolygon"}},
+        ]
+        selected = filter_features(features, query)
+        self.assertEqual(
+            [feature["properties"]["@type"] for feature in selected],
+            ["relation"],
+        )
+
     def test_island_query_includes_land_area(self):
         """Суша острова может быть только в relation boundary=land_area.
 

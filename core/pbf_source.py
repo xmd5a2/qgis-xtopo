@@ -2267,6 +2267,171 @@ def _default_field_sets(query_names, field_sets=None):
     }
 
 
+def _closed_coastline_osm_config(config):
+    """osmconf.ini, где закрытые coastline-way остаются линиями.
+
+    GDAL OSM считает закрытые way с ``natural=*`` полигонами, но
+    закрытый контур ``natural=coastline`` при этом не отдаёт ни в
+    ``lines``, ни в ``multipolygons``: на Фиджи так пропали целые
+    острова, и океан залил их.  Для дополнительного прохода убираем
+    ``natural``/``place``/``boundary`` из ``closed_ways_are_polygons``:
+    закрытые береговые контуры приходят линиями, а запрос
+    ``way["natural"="coastline"]`` их принимает.
+    """
+    source = ensure_osm_config(config)
+    if source is None:
+        return None
+    text = source.read_text(encoding="utf-8", errors="replace")
+    lines = []
+    # natural, place и boundary — все ключи, с которыми береговой контур
+    # острова становится полигоном.  Остальные площадные ключи не
+    # трогаем: иначе в lines попали бы все закрытые здания и леса.
+    flatten = {"natural", "place", "boundary"}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("closed_ways_are_polygons="):
+            tokens = [
+                token.strip()
+                for token in stripped.split("=", 1)[1].split(",")
+                if token.strip() and token.strip() not in flatten
+            ]
+            line = "closed_ways_are_polygons=" + ",".join(tokens)
+        lines.append(line)
+    target = source.with_name("osmconf_no_natural_polygons.ini")
+    content = "\n".join(lines) + "\n"
+    if not target.exists() or target.read_text(
+            encoding="utf-8", errors="replace") != content:
+        target.write_text(content, encoding="utf-8")
+    return target
+
+
+def _supplement_closed_coastline(config, source, bbox, bbox_geometry, index,
+                                 handles, feature_files, field_names,
+                                 field_sets, seen, pbf_dir, position, partial,
+                                 cancel):
+    """Добавляет закрытые coastline-way, которые не отдал основной проход.
+
+    Основной набор данных открыт с обычным osmconf.ini; здесь файл
+    читается ещё раз с конфигом без ``natural``/``place``/``boundary`` в
+    площадных ключах.  Чтобы не разбирать выгрузку второй раз целиком,
+    osmium сначала оставляет только ``natural=coastline``.  Уже
+    прочитанные объекты отсеиваются по ``@id`` независимо от слоя: один и
+    тот же контур мог прийти полигоном или линией.
+    """
+    from osgeo import gdal
+
+    if "coastline" not in field_sets:
+        return 0
+    if Path(source).suffix.lower() != ".pbf":
+        return 0
+    variant = _closed_coastline_osm_config(config)
+    if variant is None:
+        return 0
+    executable = osmium_tool.find_osmium(config.temp_dir)
+    filtered = None
+    read_source = source
+    if executable is not None:
+        filtered = pbf_dir / f"coastline_closed_{position}.osm.pbf"
+        try:
+            osmium_tool.run(
+                executable,
+                [
+                    "tags-filter", "-o", str(filtered), "--overwrite",
+                    str(source), "w/natural=coastline",
+                ],
+                cancel=cancel,
+            )
+            read_source = filtered
+        except InterruptedError:
+            raise
+        except Exception:  # noqa: BLE001 - дополнительный проход не критичен
+            filtered = None
+            read_source = source
+    existing = {
+        value for _layer, value in seen if value
+    }
+    previous = gdal.GetConfigOption("OSM_CONFIG_FILE")
+    dataset = None
+    written = 0
+    try:
+        gdal.SetConfigOption("OSM_CONFIG_FILE", str(variant))
+        options = [
+            "INTERLEAVED_READING=NO" if filtered is not None
+            else "INTERLEAVED_READING=YES",
+            "USE_CUSTOM_INDEXING=YES",
+            "MAX_TMPFILE_SIZE=100",
+            "TAGS_FORMAT=JSON",
+        ]
+        dataset, _error = _open_with_options(gdal, read_source, options)
+        if dataset is None:
+            return 0
+        layer = dataset.GetLayerByName("lines")
+        if layer is None:
+            return 0
+        _apply_spatial_filter([layer], read_source, bbox)
+        definition = layer.GetLayerDefn()
+        field_cache = {}
+        fields = _field_entries(definition, field_cache)
+        internal = _internal_indexes(definition, field_cache)
+        if filtered is not None:
+            features = ((feature, "lines") for feature in layer)
+        else:
+            features = (
+                (feature, layer_name)
+                for feature, layer_name in _iter_features(dataset, cancel)
+                if layer_name == "lines"
+            )
+        for feature, _layer_name in features:
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("PBF processing cancelled")
+            raw = _feature_geometry(feature)
+            if raw is None or raw.IsEmpty():
+                continue
+            try:
+                envelope = raw.GetEnvelope()
+            except Exception:
+                envelope = None
+            if envelope is None or not (
+                bbox.lon_min <= envelope[0]
+                and envelope[1] <= bbox.lon_max
+                and bbox.lat_min <= envelope[2]
+                and envelope[3] <= bbox.lat_max
+            ):
+                try:
+                    if not raw.Intersects(bbox_geometry):
+                        continue
+                except Exception:
+                    continue
+            properties = _feature_properties(
+                feature, definition, "way", fields, internal,
+            )
+            if not properties:
+                continue
+            identity_id = properties.get("@id")
+            if identity_id and identity_id in existing:
+                continue
+            if "coastline" not in index.matching_names("way", properties):
+                continue
+            geometry = _feature_geometry_json(raw)
+            if geometry is None:
+                continue
+            if identity_id:
+                existing.add(identity_id)
+                seen.add(("lines", identity_id))
+            _write_matches(
+                handles, feature_files, field_names, pbf_dir,
+                {"coastline"}, properties, geometry, field_sets,
+                resolve_names=not partial,
+            )
+            written += 1
+    finally:
+        dataset = None
+        gdal.SetConfigOption("OSM_CONFIG_FILE", previous)
+        if filtered is not None:
+            filtered.unlink(missing_ok=True)
+    return written
+
+
 def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
                       progress=None, sources=None, _custom_indexing=True,
                       unfiltered=None, field_sets=None, partial=False):
@@ -2530,6 +2695,19 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
                     break
             finally:
                 dataset = None
+            try:
+                features_written += _supplement_closed_coastline(
+                    config, source, bbox, bbox_geometry, index, handles,
+                    feature_files, field_names, field_sets, seen, pbf_dir,
+                    position, partial, cancel,
+                )
+            except InterruptedError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - проход не критичен
+                warnings.append(
+                    "PBF: закрытые береговые контуры не прочитаны: "
+                    f"{exc}"
+                )
             if progress and total_files > 1:
                 progress(f"PBF: file {position}/{total_files} processed")
 

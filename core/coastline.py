@@ -71,6 +71,14 @@ OCEAN_MIN_DENSITY_SHARE = 0.1
 # продление по одному сегменту уводит берег в море или в сушу.
 OCEAN_EXTENSION_TAIL = 0.01
 
+# Короткий обрывок берега, целиком лежащий внутри охвата, — это чаще
+# всего незамкнутое кольцо маленького острова, а не берег, оборванный
+# границей выгрузки.  Продлённый через весь охват, он режет море ложной
+# линией и оставляет в water_dissolved только одну часть.  Порог — доля
+# от большей стороны охвата; более длинные линии по-прежнему
+# продлеваются.
+OCEAN_EXTENSION_MIN_SHARE = 0.02
+
 
 def _line_geometries(geometry):
     if geometry is None or geometry.IsEmpty():
@@ -259,19 +267,37 @@ def _extend_open_lines(source, destination, distance, bbox=None):
                     continue
                 points = [part.GetPoint(index)[:2]
                           for index in range(part.GetPointCount())]
-                start = _extended_end(
-                    part, True, distance, OCEAN_EXTENSION_TAIL
-                )
-                end = _extended_end(
-                    part, False, distance, OCEAN_EXTENSION_TAIL
-                )
+                short_fragment = False
                 if bbox is not None:
-                    if start is not None and not _inside_bbox(
-                            bbox, points[0][0], points[0][1]):
-                        start = None
-                    if end is not None and not _inside_bbox(
-                            bbox, points[-1][0], points[-1][1]):
-                        end = None
+                    span = max(
+                        bbox.lon_max - bbox.lon_min,
+                        bbox.lat_max - bbox.lat_min,
+                    )
+                    short_fragment = (
+                        span > 0
+                        and part.Length() <= span * OCEAN_EXTENSION_MIN_SHARE
+                        and _inside_bbox(bbox, points[0][0], points[0][1])
+                        and _inside_bbox(bbox, points[-1][0], points[-1][1])
+                    )
+                if short_fragment:
+                    # Оставляем линию как есть: она не делит охват и не
+                    # создаёт ложную границу моря.
+                    start = None
+                    end = None
+                else:
+                    start = _extended_end(
+                        part, True, distance, OCEAN_EXTENSION_TAIL
+                    )
+                    end = _extended_end(
+                        part, False, distance, OCEAN_EXTENSION_TAIL
+                    )
+                    if bbox is not None:
+                        if start is not None and not _inside_bbox(
+                                bbox, points[0][0], points[0][1]):
+                            start = None
+                        if end is not None and not _inside_bbox(
+                                bbox, points[-1][0], points[-1][1]):
+                            end = None
                 if start is None and end is None:
                     # Линия, пересекающая охват целиком, не продлевается,
                     # но должна остаться в слое: именно она делит рамку на

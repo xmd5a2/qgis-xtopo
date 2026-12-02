@@ -73,6 +73,37 @@ class PbfSourceTest(unittest.TestCase):
                 self.assertNotIn("area", lowered)
                 self.assertNotIn("fixme", lowered)
 
+    def test_closed_coastline_config_keeps_other_polygons(self):
+        """Для дополнительного прохода flatten только ключи островов."""
+        from qgis_xtopo.core.pbf_source import _closed_coastline_osm_config
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(
+                qgis_projects_dir=directory,
+                project_name="osm",
+                bbox="1,2,3,4",
+            )
+            config.ensure_directories()
+            path = _closed_coastline_osm_config(config)
+            self.assertTrue(path.exists())
+            polygon_lines = [
+                line for line in path.read_text(
+                    encoding="utf-8").splitlines()
+                if line.startswith("closed_ways_are_polygons=")
+            ]
+            self.assertTrue(polygon_lines)
+            tokens = {
+                token.strip()
+                for token in polygon_lines[0].split("=", 1)[1].split(",")
+            }
+            # Закрытые береговые контуры с этими ключами — ещё не суша.
+            self.assertNotIn("natural", tokens)
+            self.assertNotIn("place", tokens)
+            self.assertNotIn("boundary", tokens)
+            # Остальные площадные ключи не должны попасть в lines.
+            self.assertIn("building", tokens)
+            self.assertIn("landuse", tokens)
+
     def test_osm_config_adds_area_man_made(self):
         from qgis_xtopo.core.osm_convert import AREA_MAN_MADE
         from qgis_xtopo.core.pbf_source import ensure_osm_config

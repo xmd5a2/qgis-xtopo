@@ -3624,6 +3624,47 @@ class CoastlineIntermediateTest(unittest.TestCase):
             self.assertEqual(geometry.GetPoint(count - 1)[:2], (1.5, 0.6))
             dataset = None
 
+    def test_short_fragment_inside_bbox_is_not_extended(self):
+        """Короткий обрывок берега не режет охват через всё море.
+
+        На атолле несколько незамкнутых колец маленьких островов длиной
+        30–150 м продлевались до края охвата и делили океан на части.
+        """
+        from osgeo import ogr
+
+        from qgis_xtopo.core.bbox import BBox
+        from qgis_xtopo.core.coastline import _extend_open_lines
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            source = base / "open.gpkg"
+            dataset = ogr.GetDriverByName("GPKG").CreateDataSource(str(source))
+            layer = dataset.CreateLayer("coastline", geom_type=ogr.wkbLineString)
+            line = ogr.Geometry(ogr.wkbLineString)
+            for x, y in ((72.8000, 3.4870), (72.8005, 3.4875),
+                         (72.8010, 3.4880)):
+                line.AddPoint_2D(x, y)
+            feature = ogr.Feature(layer.GetLayerDefn())
+            feature.SetGeometry(line)
+            layer.CreateFeature(feature)
+            dataset = None
+
+            bbox = BBox(72.645, 3.4689, 73.095, 3.9211)
+            result = _extend_open_lines(
+                source, base / "extended.gpkg", 2.0, bbox
+            )
+            dataset = ogr.Open(str(result))
+            feature = dataset.GetLayer(0).GetNextFeature()
+            geometry = feature.GetGeometryRef().Clone()
+            feature = None
+            self.assertEqual(geometry.GetPointCount(), line.GetPointCount())
+            self.assertEqual(geometry.GetPoint(0)[:2], (72.8000, 3.4870))
+            self.assertEqual(
+                geometry.GetPoint(geometry.GetPointCount() - 1)[:2],
+                (72.8010, 3.4880),
+            )
+            dataset = None
+
     def test_inland_water_is_not_dissolved_into_ocean(self):
         """Озеро у берега не должно сливаться с океаном.
 
