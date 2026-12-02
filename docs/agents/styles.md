@@ -306,12 +306,17 @@
   населению. Переключатель `@use_place_icon` удалён из шаблона: он всегда
   был равен `true`, но его выражение вычислялось на каждый объект.
   Проверки — `SettlementScaleTest` и `PlaceIconSwitchTest`.
-- **Деревни на 1:1M и мельче.** У правила `village` в `places main`
-  (значок и подпись) условие `@map_scale < 1000000 OR @level_of_detail >= 6
-  OR (@level_of_detail >= 5 AND (population >= 1000 OR
-  admin_centre_4='true'))`. Ближе 1:1M деревни видны при любом LOD; на
-  1:1M–2M при LOD 2–4 их нет, на LOD 5 остаются крупные, на LOD 6 — все.
-  Проверка — `VillageOverviewTest`.
+- **Деревни: масштаб и уровень детализации.** У правила `village` в
+  `places main` (значок и подпись) видимость задана ступенями:
+  ближе 1:300k деревни видны при любом LOD; на 300k–500k — с LOD 3;
+  на 500k–1M — с LOD 4; на 1:1M и мельче — с LOD 6, а на LOD 5
+  остаются только крупные (`population >= 1000` или
+  `admin_centre_4='true'`). Полное условие:
+  `@map_scale < 300000 OR (@map_scale < 500000 AND @level_of_detail >= 3)
+  OR (@map_scale < 1000000 AND @level_of_detail >= 4)
+  OR (@map_scale >= 1000000 AND (@level_of_detail >= 6 OR
+  (@level_of_detail >= 5 AND (population >= 1000 OR
+  admin_centre_4='true'))))`. Проверка — `VillageOverviewTest`.
 - **Полосы подавления продолжены до 1:2M.** `core/poi_icons.OVERVIEW_BANDS`
   добавляет 1M и 2M к каноническим диапазонам: у `places main` появляются
   полосы 500k–1M, 1M–2M и 2M+, поэтому деревни на LOD 6 вытесняются и на
