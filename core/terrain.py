@@ -4646,13 +4646,17 @@ def prepare_terrain_raster(config, bbox, progress=None, cancel=None,
 
 
 def prepare_terrain_relief(config, bbox, dem_key, progress=None,
-                           cancel=None):
+                           cancel=None, after_mask=None):
     """Маска воды, уклон и отмывка по готовому сырому DEM.
 
     Сырой DEM можно готовить параллельно со слоями, но маска воды
     зависит от ``water_dissolved`` и строится только после береговой
     линии.  Поэтому уклон, отмывка и изолинии считаются здесь, а не в
     :func:`prepare_terrain_raster`.
+
+    ``after_mask`` вызывается, когда маскированный DEM уже лежит в
+    каталоге проекта, но уклон и отмывка ещё считаются: по этому
+    сигналу проверка пиков запускается параллельно с ними.
     """
     if not config.generate_terrain or dem_key is None:
         return
@@ -4663,8 +4667,12 @@ def prepare_terrain_relief(config, bbox, dem_key, progress=None,
                 "Использован кэш маскированного рельефа: "
                 "повторная обработка не требуется"
             )
+        if after_mask is not None:
+            after_mask()
         return
     mask_dem_by_water(config, progress=progress, cancel=cancel)
+    if after_mask is not None:
+        after_mask()
     if config.generate_terrain_hillshade_slope:
         generate_hillshade_slope(
             config, bbox, progress=progress, cancel=cancel,

@@ -182,21 +182,25 @@ def pack(directory, name, cancel=None):
     )
 
 
-def pack_all(directory, cancel=None, progress=None):
+def pack_all(directory, cancel=None, progress=None, skip=()):
     """Пакует площади, здания, точки и простые линии после полей.
 
     Слои независимы и пишутся в свои файлы, поэтому крупнейший идёт
     первым, а остальные пакуются параллельно.  Так здание больше не
     держит простаивающие ядра, пока пакуются мелкие слои.
+
+    ``skip`` — имена уже упакованных слоёв (например, здание пакуется
+    сразу после сохранения).
     """
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     from .memory import layer_worker_limit
 
     base = Path(directory)
+    skipped = set(skip)
     names = [
         name for name in POST_PASS_LAYERS
-        if (base / f"{name}.sqlite").exists()
+        if name not in skipped and (base / f"{name}.sqlite").exists()
     ]
     names.sort(
         key=lambda name: (base / f"{name}.sqlite").stat().st_size,

@@ -424,30 +424,34 @@ class QueryIndex:
         условием) не проверяются повторно.
         """
         names = set()
-        for key, table in self._eq_tables.get(kind, {}).items():
-            value = properties.get(key)
-            if value is None:
-                continue
-            items = table.get(value)
-            if not items:
-                continue
-            for spec, query_filter, simple in items:
-                if spec.name in names:
+        eq_tables = self._eq_tables.get(kind)
+        if eq_tables:
+            for key, value in properties.items():
+                table = eq_tables.get(key)
+                if not table:
                     continue
-                if simple or _matches_properties(
-                    kind, properties, query_filter
-                ):
-                    names.add(spec.name)
-        for key, items in self._exists_tables.get(kind, {}).items():
-            if properties.get(key) is None:
-                continue
-            for spec, query_filter, simple in items:
-                if spec.name in names:
+                items = table.get(value)
+                if not items:
                     continue
-                if simple or _matches_properties(
-                    kind, properties, query_filter
-                ):
-                    names.add(spec.name)
+                for spec, query_filter, simple in items:
+                    if spec.name in names:
+                        continue
+                    if simple or _matches_properties(
+                        kind, properties, query_filter
+                    ):
+                        names.add(spec.name)
+        exists_tables = self._exists_tables.get(kind)
+        if exists_tables:
+            for key, items in exists_tables.items():
+                if properties.get(key) is None:
+                    continue
+                for spec, query_filter, simple in items:
+                    if spec.name in names:
+                        continue
+                    if simple or _matches_properties(
+                        kind, properties, query_filter
+                    ):
+                        names.add(spec.name)
         for spec, query_filter, simple in self._other_by_kind.get(kind, ()):
             if spec.name in names:
                 continue

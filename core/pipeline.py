@@ -964,7 +964,8 @@ class _GpkgWriter:
 
 class Pipeline:
     def __init__(self, config, bbox, runner, progress=None, cancel=None,
-                 fraction=None, timings=None, empty_outputs=None):
+                 fraction=None, timings=None, empty_outputs=None,
+                 packed_layers=None, pack_lock=None, pack_state=None):
         self.config = config
         self.bbox = bbox
         self.runner = runner
@@ -985,6 +986,18 @@ class Pipeline:
         # зависимость пуста, предупреждать о её отсутствии не нужно.
         self.empty_outputs = (
             empty_outputs if empty_outputs is not None else set()
+        )
+        # Слои, упакованные сразу после слоя: их не надо упаковывать
+        # повторно на общем этапе.  Набор общий для потоков.
+        self.packed_layers = (
+            packed_layers if packed_layers is not None else set()
+        )
+        self.pack_lock = pack_lock or threading.Lock()
+        # Ранняя упаковка идёт в своём потоке: её результат нужен только
+        # на общем этапе упаковки, а не потоку слоя.
+        self.pack_state = (
+            pack_state if pack_state is not None
+            else {"thread": None, "errors": [], "seconds": [0.0]}
         )
 
     def run(self, source, query_names):
@@ -1833,9 +1846,61 @@ class Pipeline:
                 self.warnings.append(f"{name}: {exc}; layer skipped")
                 self.progress(f"{name}: skipped ({exc})")
                 return False
+            if name == "building":
+                # Здание — самый крупный слой упаковки.  Пакуем его сразу
+                # после сохранения в отдельном потоке, пока основной
+                # поток занят береговой линией и рельефом: общий этап
+                # упаковки перестаёт ждать один этот файл.
+                self._start_building_pack(name)
             return True
         finally:
             gdal_log.LOG.restore()
+
+    def _start_building_pack(self, name):
+        """Запускает упаковку здания после сохранения, не блокируя слой.
+
+        Порядок операций тот же, что на общем этапе: сначала ``area_m2``
+        (по ней считается класс площади), затем упаковка.  Слой не
+        участвует ни в пересечениях полигонов, ни в подсыхании ручьёв,
+        поэтому результат совпадает с поздней упаковкой.
+        """
+        path = self.config.vector_dir / f"{name}.sqlite"
+        if not path.exists():
+            return
+        state = self.pack_state
+        with self.pack_lock:
+            if state["thread"] is not None:
+                return
+            thread = threading.Thread(
+                target=self._building_pack_worker, args=(name,),
+                name="xtopo-building-pack", daemon=True,
+            )
+            state["thread"] = thread
+        thread.start()
+
+    def _building_pack_worker(self, name):
+        started = time.monotonic()
+        path = self.config.vector_dir / f"{name}.sqlite"
+        try:
+            gdal_log.LOG.install()
+            try:
+                area_field.add_area_field(path, cancel=self.cancel)
+                count = road_packing.pack(
+                    self.config.vector_dir, name, cancel=self.cancel,
+                )
+            finally:
+                gdal_log.LOG.restore()
+            if not count:
+                return
+            with self.pack_lock:
+                self.packed_layers.add(name)
+            self.progress(f"{name}: упаковано {count} объектов")
+        except InterruptedError:
+            pass  # отмену проверяет основной поток перед общим этапом
+        except Exception as exc:  # noqa: BLE001 - повторим на общем этапе
+            self.pack_state["errors"].append(exc)
+        finally:
+            self.pack_state["seconds"][0] = time.monotonic() - started
 
     @staticmethod
     def _run_parallel_layer(task, name, source, started, total):
@@ -1891,6 +1956,9 @@ class Pipeline:
                         progress=report, cancel=self.cancel,
                         fraction=self.fraction, timings=self.timings,
                         empty_outputs=self.empty_outputs,
+                        packed_layers=self.packed_layers,
+                        pack_lock=self.pack_lock,
+                        pack_state=self.pack_state,
                     )
                     future = pool.submit(
                         self._run_parallel_layer, task, name, source,
@@ -4501,6 +4569,7 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
     # их прямо во время работы.
     _clean_temp(config)
     prepared = None
+    pipeline = None
     source_thread = None
     source_error = []
     source_result = {}
@@ -4513,6 +4582,8 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
     isolines_thread = None
     isolines_error = []
     isolines_seconds = [0.0]
+    peak_thread = None
+    pack_thread = None
     project_prepare_seconds = 0.0
     # Слои пишутся во временном каталоге, а готовый проект заменяется
     # только после успешной сборки.  Ждать fsync на каждой транзакции
@@ -4720,6 +4791,44 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
             timings.add_stage(
                 "подводные объекты", time.monotonic() - started
             )
+        # Проверка пиков читает только слой пиков и маскированный DEM.
+        # Маска воды появляется в середине подготовки рельефа, поэтому
+        # проверку можно вести параллельно уклону, отмывке и пересечениям
+        # полигонов, а не ждать их по очереди.
+        peak_error = []
+        peak_seconds = [0.0]
+        peak_started = [False]
+
+        def _peaks_worker():
+            started_peaks = time.monotonic()
+            try:
+                gdal_log.LOG.install()
+                try:
+                    peak_filter.filter_peak_layer(
+                        config, bbox, progress=report, cancel=cancel,
+                        fraction=tracker.fraction,
+                        dem_key=terrain_keys.get("dem"),
+                    )
+                finally:
+                    gdal_log.LOG.restore()
+            except InterruptedError:
+                pass  # отмену проверяет основной поток после join
+            except Exception as exc:  # noqa: BLE001 - проверка необязательна
+                peak_error.append(exc)
+            finally:
+                peak_seconds[0] = time.monotonic() - started_peaks
+
+        def _start_peaks():
+            nonlocal peak_thread
+            if peak_started[0] or "peak" not in config.array_queries:
+                return
+            peak_started[0] = True
+            report("Проверка пиков")
+            peak_thread = threading.Thread(
+                target=_peaks_worker, name="xtopo-peaks", daemon=True,
+            )
+            peak_thread.start()
+
         if terrain_thread is not None:
             _report_terrain_stage(terrain_thread, report)
             terrain_thread.join()
@@ -4737,6 +4846,7 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
                 terrain.prepare_terrain_relief(
                     config, bbox, terrain_keys.get("dem"),
                     progress=report, cancel=cancel,
+                    after_mask=_start_peaks,
                 )
             finally:
                 gdal_log.LOG.restore()
@@ -4774,23 +4884,9 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
                 target=_isolines_worker, name="xtopo-isolines", daemon=True,
             )
             isolines_thread.start()
-        if "peak" in config.array_queries:
-            report("Проверка пиков")
-            started = time.monotonic()
-            gdal_log.LOG.install()
-            try:
-                peak_filter.filter_peak_layer(
-                    config, bbox, progress=report, cancel=cancel,
-                    fraction=tracker.fraction,
-                    dem_key=terrain_keys.get("dem"),
-                )
-            except InterruptedError:
-                raise
-            except Exception as exc:
-                report(f"WARNING: Пики: {exc}; проверка пропущена")
-            finally:
-                gdal_log.LOG.restore()
-            timings.add_stage("проверка пиков", time.monotonic() - started)
+        # Если рельеф отключён или маскированный DEM не появился, проверка
+        # всё равно запускается: она сама сообщит об отсутствии рельефа.
+        _start_peaks()
         if config.resolve_polygon_overlaps:
             report("Пересечения полигонов")
             started = time.monotonic()
@@ -4811,6 +4907,16 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
             finally:
                 gdal_log.LOG.restore()
             timings.add_stage("пересечения полигонов", time.monotonic() - started)
+        if peak_thread is not None:
+            peak_thread.join()
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("Preparation cancelled")
+            timings.add_stage("проверка пиков", peak_seconds[0])
+            if peak_error:
+                error = peak_error[0]
+                if isinstance(error, InterruptedError):
+                    raise error
+                report(f"WARNING: Пики: {error}; проверка пропущена")
         report("Растворение воды")
         started = time.monotonic()
         gdal_log.LOG.install()
@@ -4884,32 +4990,6 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
                 "WARNING: значки станций: {}; слой не обновлён", exc,
             ))
         timings.add_stage("значки станций", time.monotonic() - started)
-        report("Размещение значков POI")
-        started = time.monotonic()
-        try:
-            poi_icons.build_poi_icons(
-                config, progress=report, cancel=cancel,
-            )
-        except InterruptedError:
-            raise
-        except Exception as exc:
-            # Без служебного слоя try(...) в правилах оставляет все
-            # значки видимыми, поэтому ошибка не отменяет сборку карты.
-            report(f"WARNING: POI: {exc}; подавление наложений пропущено")
-        timings.add_stage("значки POI", time.monotonic() - started)
-        report("Углы поворота значков")
-        started = time.monotonic()
-        try:
-            icon_angles.compute_icon_angles(
-                config, progress=report, cancel=cancel,
-            )
-        except InterruptedError:
-            raise
-        except Exception as exc:
-            # Без готового угла значок останется неповёрнутым: карта
-            # собирается, поворот пересчитается при следующей сборке.
-            report(f"WARNING: углы значков: {exc}; поворот пропущен")
-        timings.add_stage("углы значков", time.monotonic() - started)
         report("Подсыхание ручьёв")
         started = time.monotonic()
         try:
@@ -4935,14 +5015,98 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
                     fallback_exc,
                 ))
         timings.add_stage("подсыхание ручьёв", time.monotonic() - started)
+        # Ранняя упаковка здания началась сразу после его сохранения;
+        # к общему этапу она давно готова.  Если она не удалась, слой
+        # остаётся непакованным и попадёт в общий список ниже.
+        early_pack = pipeline.pack_state
+        if early_pack["thread"] is not None:
+            early_pack["thread"].join()
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("Preparation cancelled")
+            if early_pack["errors"]:
+                error = early_pack["errors"][0]
+                if isinstance(error, InterruptedError):
+                    raise error
+                report(
+                    "WARNING: building: упаковка сразу после сохранения "
+                    f"не удалась ({error}); повтор на общем этапе"
+                )
+            timings.add_step(
+                "building", "pack_early", early_pack["seconds"][0],
+            )
+        # Упаковка работает только с OGR и SQLite, поэтому её можно вести
+        # в отдельном потоке, пока основной считает значки POI (им нужен
+        # QGIS, и они остаются в главном потоке).  Общий у них один файл —
+        # ``tree``: его пакуем после POI.
+        pack_error = []
+        pack_seconds = [0.0]
+
+        def _pack_worker():
+            started_pack = time.monotonic()
+            try:
+                gdal_log.LOG.install()
+                try:
+                    road_packing.pack_all(
+                        config.vector_dir, cancel=cancel, progress=report,
+                        skip=set(pipeline.packed_layers) | {"tree"},
+                    )
+                finally:
+                    gdal_log.LOG.restore()
+            except InterruptedError:
+                pass  # отмену проверяет основной поток после join
+            except Exception as exc:  # noqa: BLE001 - всплывёт после join
+                pack_error.append(exc)
+            finally:
+                pack_seconds[0] = time.monotonic() - started_pack
+
         report("Упаковка площадей, зданий и линий")
+        pack_thread = threading.Thread(
+            target=_pack_worker, name="xtopo-packing", daemon=True,
+        )
+        pack_thread.start()
+        report("Размещение значков POI")
         started = time.monotonic()
-        road_packing.pack_all(
-            config.vector_dir, cancel=cancel, progress=report,
-        )
+        try:
+            poi_icons.build_poi_icons(
+                config, progress=report, cancel=cancel,
+            )
+        except InterruptedError:
+            raise
+        except Exception as exc:
+            # Без служебного слоя try(...) в правилах оставляет все
+            # значки видимыми, поэтому ошибка не отменяет сборку карты.
+            report(f"WARNING: POI: {exc}; подавление наложений пропущено")
+        timings.add_stage("значки POI", time.monotonic() - started)
+        try:
+            pack_thread.join()
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("Preparation cancelled")
+            if pack_error:
+                raise pack_error[0]
+            count = road_packing.pack(
+                config.vector_dir, "tree", cancel=cancel,
+            )
+            if count:
+                report(f"tree: упаковано {count} объектов")
+        finally:
+            if pack_thread.is_alive():
+                _join_thread(pack_thread, 300)
         timings.add_stage(
-            "упаковка площадей, зданий и линий", time.monotonic() - started
+            "упаковка площадей, зданий и линий", pack_seconds[0]
         )
+        report("Углы поворота значков")
+        started = time.monotonic()
+        try:
+            icon_angles.compute_icon_angles(
+                config, progress=report, cancel=cancel,
+            )
+        except InterruptedError:
+            raise
+        except Exception as exc:
+            # Без готового угла значок останется неповёрнутым: карта
+            # собирается, поворот пересчитается при следующей сборке.
+            report(f"WARNING: углы значков: {exc}; поворот пропущен")
+        timings.add_stage("углы значков", time.monotonic() - started)
         # Изолинии пишут свои файлы и не мешают POI и упаковке, поэтому
         # ждём их только перед очисткой проекта.
         if isolines_thread is not None:
@@ -5025,6 +5189,14 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
             _join_thread(terrain_thread, 300)
         if isolines_thread is not None and isolines_thread.is_alive():
             _join_thread(isolines_thread, 300)
+        if peak_thread is not None and peak_thread.is_alive():
+            _join_thread(peak_thread, 300)
+        if pack_thread is not None and pack_thread.is_alive():
+            _join_thread(pack_thread, 300)
+        if pipeline is not None:
+            early_pack = pipeline.pack_state.get("thread")
+            if early_pack is not None and early_pack.is_alive():
+                _join_thread(early_pack, 300)
         if prepared is not None and prepared.dataset is not None:
             prepared.dataset.close()
         _clean_temp(config)
