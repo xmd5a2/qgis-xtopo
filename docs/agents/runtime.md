@@ -161,7 +161,7 @@ settings.setExpressionContext(context)
 выражений. Для проекта целиком он блокирует event loop, а `overlay_nearest`,
 `layer_property`, `raster_value` и `raster_statistic` из потока рендера ждут
 главный поток — это дедлок. Готовые обёртки с ожиданием через `QEventLoop` —
-`qgis-render-profile/profile_render.py` и `qgis-xtopo-bench/render_project.py`.
+`qgis-render-profile/profile_render.py` и `qgis-render-project/render_project.py`.
 
 ## Windows-инсталлятор
 

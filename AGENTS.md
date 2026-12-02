@@ -216,9 +216,12 @@ QT_QPA_PLATFORM=offscreen python3 tools/check_pbf_coverage.py       # сверк
 | Правило проверки пиков, инструмент, кэш вердиктов | `docs/agents/peaks.md` |
 | Панель, QThread, прокси, сеть, окно охвата, измерения и шкалы, экспорт атласа | `docs/agents/ui.md` |
 | Проверка в реальном QGIS, offscreen-рендер, Windows-инсталлятор | `docs/agents/runtime.md` |
-| Правка `automap.qgz` без GUI: добавить или разделить слой, порядок в дереве | скилл `qgis-qgz-editing` |
-| Макеты печати, шкала атласа, overlay на холсте, перетаскиваемые рамки | скилл `qgis-canvas-layout` |
-| Устройство правил подписей QGIS и их отладка (копии настроек, диапазоны масштаба, `QColor.lighter`, headless-рендер) | скилл `qgis-label-rules` |
+| Правка `automap.qgz` без GUI: слои, subset, мёртвые правила, тип геометрии, дешёвое переключение стиля | скилл `qgis-qgz-editing` |
+| Печатные макеты, сетка, шкала в Web Mercator, атлас | скилл `qgis-print-layout` |
+| Холст и окна без GUI: overlay, центральный стек, Xvfb, QDialog, PyQt, offscreen-проверки проекта и dd-свойств | скилл `qgis-canvas-ui` |
+| Устройство правил подписей QGIS и их отладка (копии настроек, диапазоны масштаба, `QColor.lighter`, размещение) | скилл `qgis-label-rules` |
 | Профилирование рендера, A/B стиля, поиск узких мест | скилл `qgis-render-profile` |
-| Холодные прогоны подготовки, сравнение версий, PNG из `.qgz` | скилл `qgis-xtopo-bench` |
+| Рендер PNG из `.qgz`, headless-подписи, сравнение «до/после» | скилл `qgis-render-project` |
+| Холодные прогоны подготовки, сравнение версий, неизменность данных | скилл `qgis-xtopo-bench` |
+| Диагностика подготовки: дубли, пропавшие объекты, вода, берег, границы, POI | скилл `qgis-xtopo-diagnostics` |
 | Стоимость и отладка масок значков (`MaskMarker`) | скилл `qgis-icon-masks` |
