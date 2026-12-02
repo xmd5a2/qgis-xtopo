@@ -2396,10 +2396,36 @@ class VillageOverviewTest(unittest.TestCase):
     """Видимость деревень по масштабу и уровню детализации.
 
     Ближе 1:300k деревни видны при любом LOD, на 300k–500k — с LOD 3,
-    на 500k–1M — с LOD 4, на 1:1M и мельче — с LOD 6, а на LOD 5
-    остаются только крупные (население или административный центр).
-    Условие одинаковое у значка и у подписи.
+    на 500k–1M — с LOD 4.  На 1:1M и мельче LOD 2–3 скрыты, на LOD 4
+    видны только деревни с population > 5000, на LOD 5 — с населением
+    от 1000 или административным центром, на LOD 6 — все.  Условие
+    одинаковое у значка и у подписи; ветка «by population» не должна
+    рисовать деревню, скрытую правилом village.
     """
+
+    CHECKS = (
+        (299999, 2, "10", "false", True),
+        (300000, 2, "10", "false", False),
+        (300000, 3, "10", "false", True),
+        (499999, 3, "10", "false", True),
+        (500000, 3, "10", "false", False),
+        (500000, 4, "10", "false", True),
+        (999999, 3, "10", "false", False),
+        (999999, 4, "10", "false", True),
+        (1000000, 3, "6000", "false", False),
+        (1000000, 4, "5000", "false", False),
+        (1000000, 4, "5000", "true", False),
+        (1000000, 4, "5001", "false", True),
+        (1041838, 4, "1165", "false", False),
+        (1041838, 4, "6000", "false", True),
+        (1000000, 5, "500", "false", False),
+        (1000000, 5, "2000", "false", True),
+        (1000000, 5, "10", "true", True),
+        (2000000, 4, "5000", "false", False),
+        (2000000, 4, "6000", "false", True),
+        (2000000, 5, "2000", "false", True),
+        (2000000, 6, "10", "false", True),
+    )
 
     @classmethod
     def setUpClass(cls):
@@ -2415,6 +2441,19 @@ class VillageOverviewTest(unittest.TestCase):
             if (rule.get("filter") or "").startswith("(place = 'village')"):
                 return rule
         self.fail(f"нет правила village в {container}")
+
+    def _population_branch(self, container):
+        node = self.layer.find(container)
+        self.assertIsNotNone(node, container)
+        for rule in node.iter("rule"):
+            if (
+                rule.get("description") == "by population"
+                and (rule.get("filter") or "").startswith(
+                    "population IS NOT NULL"
+                )
+            ):
+                return rule
+        self.fail(f"нет ветки by population в {container}")
 
     def _visible(self, rule, scale, lod, population="", admin="false"):
         from qgis.core import (
@@ -2444,26 +2483,9 @@ class VillageOverviewTest(unittest.TestCase):
         return bool(expression.evaluate(context))
 
     def test_visibility_matrix(self):
-        checks = (
-            (299999, 2, "10", "false", True),
-            (300000, 2, "10", "false", False),
-            (300000, 3, "10", "false", True),
-            (499999, 3, "10", "false", True),
-            (500000, 3, "10", "false", False),
-            (500000, 4, "10", "false", True),
-            (999999, 3, "10", "false", False),
-            (999999, 4, "10", "false", True),
-            (1000000, 4, "5000", "true", False),
-            (1000000, 5, "500", "false", False),
-            (1000000, 5, "2000", "false", True),
-            (1000000, 5, "10", "true", True),
-            (2000000, 4, "5000", "true", False),
-            (2000000, 5, "2000", "false", True),
-            (2000000, 6, "10", "false", True),
-        )
         for container in ("renderer-v2", "labeling"):
             rule = self._rule(container)
-            for scale, lod, population, admin, expected in checks:
+            for scale, lod, population, admin, expected in self.CHECKS:
                 with self.subTest(
                     container=container, scale=scale, lod=lod,
                     population=population, admin=admin,
@@ -2474,6 +2496,115 @@ class VillageOverviewTest(unittest.TestCase):
                         ),
                         expected,
                     )
+
+    def test_population_branch_does_not_bypass_visibility(self):
+        for container in ("renderer-v2", "labeling"):
+            branch = self._population_branch(container)
+            for scale, lod, population, admin, expected in self.CHECKS:
+                if lod == 6:
+                    # На LOD 6 разбиение по населению отключено.
+                    continue
+                with self.subTest(
+                    container=container, scale=scale, lod=lod,
+                    population=population, admin=admin,
+                ):
+                    self.assertEqual(
+                        self._visible(
+                            branch, scale, lod, population, admin,
+                        ),
+                        expected,
+                    )
+
+
+class VillageVisibilityEngineTest(unittest.TestCase):
+    """Деревня не рисуется, если её не пропускает ни одна ветка правил.
+
+    Ветка `by population` обходит правило `village`, поэтому проверяется
+    фактический обход дерева рендерера, а не только фильтр одного правила.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from tests import qgis_app
+
+        cls.app = qgis_app()
+        from qgis.core import QgsProject
+
+        cls.project = QgsProject()
+        if not cls.project.read(str(template_path())):
+            raise unittest.SkipTest("шаблон проекта не читается")
+        cls.layer = next(
+            layer for layer in cls.project.mapLayers().values()
+            if layer.name() == "places main"
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.project.clear()
+
+    def _leaves(self, scale, lod, population, admin="false"):
+        from qgis.core import (
+            QgsExpressionContext, QgsExpressionContextScope,
+            QgsFeature, QgsField, QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        fields = QgsFields()
+        for name in ("place", "population", "admin_centre_4", "hide"):
+            fields.append(QgsField(name, QVariant.String))
+        feature = QgsFeature(fields)
+        feature.setAttribute("place", "village")
+        feature.setAttribute("population", population)
+        feature.setAttribute("admin_centre_4", admin)
+        # Бесконечный порог отключает вытеснение значков.
+        feature.setAttribute("hide", "1e30")
+        context = QgsExpressionContext()
+        scope = QgsExpressionContextScope("village")
+        scope.setVariable("map_scale", scale)
+        scope.setVariable("level_of_detail", lod)
+        context.appendScope(scope)
+        context.setFeature(feature)
+
+        leaves = []
+
+        def descend(rule):
+            previous = False
+            for child in rule.children():
+                if not child.active() or not child.isScaleOK(scale):
+                    continue
+                if child.isElse():
+                    allowed = not previous
+                else:
+                    expression = child.filter()
+                    allowed = (
+                        True if expression is None
+                        else bool(expression.evaluate(context))
+                    )
+                    self.assertFalse(
+                        expression is not None and expression.hasEvalError(),
+                        expression.evalErrorString() if expression else "",
+                    )
+                    if allowed:
+                        previous = True
+                if not allowed:
+                    continue
+                if child.children():
+                    descend(child)
+                elif child.symbol() is not None:
+                    leaves.append(child)
+
+        descend(self.layer.renderer().rootRule())
+        return leaves
+
+    def test_visibility_matrix_matches_engine(self):
+        for scale, lod, population, admin, expected in VillageOverviewTest.CHECKS:
+            with self.subTest(
+                scale=scale, lod=lod, population=population, admin=admin,
+            ):
+                self.assertEqual(
+                    bool(self._leaves(scale, lod, population, admin)),
+                    expected,
+                )
 
 
 class PeakPriorityTest(unittest.TestCase):

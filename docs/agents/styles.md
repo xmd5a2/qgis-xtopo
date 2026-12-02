@@ -309,14 +309,20 @@
 - **Деревни: масштаб и уровень детализации.** У правила `village` в
   `places main` (значок и подпись) видимость задана ступенями:
   ближе 1:300k деревни видны при любом LOD; на 300k–500k — с LOD 3;
-  на 500k–1M — с LOD 4; на 1:1M и мельче — с LOD 6, а на LOD 5
-  остаются только крупные (`population >= 1000` или
-  `admin_centre_4='true'`). Полное условие:
+  на 500k–1M — с LOD 4; на 1:1M и мельче — с LOD 6, на LOD 5 —
+  с населением от 1000 или административным центром, на LOD 4 —
+  только при `population > 5000`. Полное условие:
   `@map_scale < 300000 OR (@map_scale < 500000 AND @level_of_detail >= 3)
   OR (@map_scale < 1000000 AND @level_of_detail >= 4)
   OR (@map_scale >= 1000000 AND (@level_of_detail >= 6 OR
   (@level_of_detail >= 5 AND (population >= 1000 OR
-  admin_centre_4='true'))))`. Проверка — `VillageOverviewTest`.
+  admin_centre_4='true')) OR (@level_of_detail >= 4 AND
+  population > 5000)))`.
+  Ветка `by population` при `@level_of_detail < 6` выбирает значок по
+  населению и обходит правило `village`, поэтому в её фильтр добавлено
+  `NOT (place = 'village' AND NOT (<то же условие видимости>))`; иначе
+  деревня с населением 1000–5000 рисуется на 1:1M при LOD 4.
+  Проверка — `VillageOverviewTest`.
 - **Полосы подавления продолжены до 1:2M.** `core/poi_icons.OVERVIEW_BANDS`
   добавляет 1M и 2M к каноническим диапазонам: у `places main` появляются
   полосы 500k–1M, 1M–2M и 2M+, поэтому деревни на LOD 6 вытесняются и на
