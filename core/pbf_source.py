@@ -4,11 +4,12 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import osmium_prefilter, osmium_tool
+from . import i18n, osmium_prefilter, osmium_tool
 from .osm_convert import (
     AREA_MAN_MADE, AREA_POWER, FieldNames, relation_is_sea_archipelago,
 )
@@ -68,6 +69,44 @@ def _gdal():
     ogr.UseExceptions()
     gdal.SetConfigOption("GDAL_CACHEMAX", str(gdal_cache_mb()))
     return gdal, ogr
+
+
+_OGR_BINDINGS = None
+_OGR_FEATURE_TYPE = None
+
+
+def _ogr_bindings():
+    """Сырые SWIG-функции OGR без обёрток osgeo.ogr.
+
+    Обёртки ``Feature.GetFieldAsString`` и ``Feature.GetField`` проверяют
+    тип поля и оборачивают геометрию в weakref на каждом вызове.  На
+    миллионах объектов это несколько секунд, а все поля OSM-слоёв
+    читаются как строки.
+    """
+    global _OGR_BINDINGS
+    if _OGR_BINDINGS is None:
+        try:
+            from osgeo import _ogr as bindings
+        except ImportError:  # pragma: no cover - старые сборки GDAL
+            bindings = False
+        _OGR_BINDINGS = bindings
+    return _OGR_BINDINGS
+
+
+def _swig_feature(feature):
+    """Настоящий объект GDAL, а не подделка из тестов."""
+    global _OGR_FEATURE_TYPE
+    if _OGR_FEATURE_TYPE is None:
+        try:
+            from osgeo import ogr
+        except ImportError:  # pragma: no cover - старые сборки GDAL
+            _OGR_FEATURE_TYPE = False
+        else:
+            _OGR_FEATURE_TYPE = ogr.Feature
+    return (
+        _OGR_FEATURE_TYPE is not False
+        and isinstance(feature, _OGR_FEATURE_TYPE)
+    )
 
 
 # Запасной конфиг OSM-драйвера, если системный osmconf.ini не найден.
@@ -484,6 +523,10 @@ class PbfDataset:
     # для восстановления way-членов, поэтому fallback названий не сканирует
     # файл второй раз: ``уровень -> {id: (члены, теги)}``.
     admin_relations: dict = field(default_factory=dict)
+    # Счётчики для журнала: просмотрено объектов и записано совпадений.
+    # Параллельное чтение складывает их по частям.
+    seen_count: int = 0
+    written_count: int = 0
 
     def close(self):
         self.dataset = None
@@ -544,7 +587,14 @@ def _kind_for_layer(layer_name, feature, internal=None):
             # Поле может отсутствовать в пользовательском osmconf.ini:
             # GetField по имени тогда бросает KeyError.
             index = feature.GetFieldIndex("osm_way_id")
-        way_id = feature.GetField(index) if index is not None and index >= 0 else None
+        if index is not None and index >= 0:
+            bindings = _ogr_bindings()
+            if bindings and _swig_feature(feature):
+                way_id = bindings.Feature_GetFieldAsString(feature, index)
+            else:
+                way_id = feature.GetField(index)
+        else:
+            way_id = None
         if way_id not in (None, "", 0, "0"):
             return "way"
         return "relation"
@@ -566,8 +616,13 @@ def _source_properties(properties, allowed):
 
 
 def _write_matches(handles, feature_files, field_names, pbf_dir, matched,
-                   properties, geometry, field_sets):
-    """Записывает объект в NDJSON всех подходящих запросов."""
+                   properties, geometry, field_sets, resolve_names=True):
+    """Записывает объект в NDJSON всех подходящих запросов.
+
+    ``resolve_names`` выключается у частей параллельного чтения: общее
+    разрешение имён строит проход порядка по целой выгрузке, и склейка
+    применяет его уже к готовым строкам.
+    """
     base_json = None
     for name in matched:
         handle = handles.get(name)
@@ -598,7 +653,10 @@ def _write_matches(handles, feature_files, field_names, pbf_dir, matched,
             )
         # Имена полей приводятся к уникальным без учёта регистра: иначе
         # SQLite не создаёт таблицу.
-        resolved = field_names[name].apply(source_properties)
+        if resolve_names:
+            resolved = field_names[name].apply(source_properties)
+        else:
+            resolved = source_properties
         properties_json = (
             source_json
             if resolved is source_properties
@@ -1097,24 +1155,43 @@ def _feature_properties(feature, definition, kind, fields=None, internal=None):
         internal = _internal_indexes(definition)
     # Сначала известные поля драйвера OSM: они важнее одноимённых тегов из
     # other_tags, иначе тег в другом регистре переименовал бы «name».
+    bindings = _ogr_bindings() if _swig_feature(feature) else None
     properties = {}
-    for index, name in fields:
-        value = feature.GetFieldAsString(index)
-        if value:
-            properties[name] = value
+    if bindings:
+        get_string = bindings.Feature_GetFieldAsString
+        for index, name in fields:
+            value = get_string(feature, index)
+            if value:
+                properties[name] = value
 
-    osm_id = _field_at(feature, internal.get("osm_id"))
-    if kind == "way":
-        osm_id = _field_at(feature, internal.get("osm_way_id")) or osm_id
-    if osm_id in (None, "", 0, "0"):
-        return {}
-    properties["@id"] = f"{kind}/{osm_id}"
-    properties["@type"] = kind
-    # all_tags и other_tags взаимоисключающие: если в конфиге включён
-    # all_tags, читать other_tags бессмысленно.
-    raw_tags = _field_at(feature, internal.get("other_tags"))
-    if not raw_tags:
-        raw_tags = _field_at(feature, internal.get("all_tags"))
+        osm_id = _field_text(feature, internal.get("osm_id"))
+        if kind == "way":
+            osm_id = _field_text(feature, internal.get("osm_way_id")) or osm_id
+        if osm_id in (None, "", 0, "0"):
+            return {}
+        properties["@id"] = f"{kind}/{osm_id}"
+        properties["@type"] = kind
+        # all_tags и other_tags взаимоисключающие: если в конфиге включён
+        # all_tags, читать other_tags бессмысленно.
+        raw_tags = _field_text(feature, internal.get("other_tags"))
+        if not raw_tags:
+            raw_tags = _field_text(feature, internal.get("all_tags"))
+    else:  # pragma: no cover - старые сборки GDAL
+        for index, name in fields:
+            value = feature.GetFieldAsString(index)
+            if value:
+                properties[name] = value
+
+        osm_id = _field_at(feature, internal.get("osm_id"))
+        if kind == "way":
+            osm_id = _field_at(feature, internal.get("osm_way_id")) or osm_id
+        if osm_id in (None, "", 0, "0"):
+            return {}
+        properties["@id"] = f"{kind}/{osm_id}"
+        properties["@type"] = kind
+        raw_tags = _field_at(feature, internal.get("other_tags"))
+        if not raw_tags:
+            raw_tags = _field_at(feature, internal.get("all_tags"))
     for key, value in parse_tags(raw_tags).items():
         if key not in properties:
             properties[key] = value
@@ -1123,6 +1200,21 @@ def _feature_properties(feature, definition, kind, fields=None, internal=None):
 
 def _field_at(feature, index):
     return feature.GetField(index) if index is not None else None
+
+
+def _field_text(feature, index):
+    """Строковое значение служебного поля без обёртки osgeo.ogr."""
+    if index is None:
+        return None
+    return _ogr_bindings().Feature_GetFieldAsString(feature, index)
+
+
+def _feature_geometry(feature):
+    """Геометрия без weakref-обёртки osgeo.ogr, если это возможно."""
+    bindings = _ogr_bindings()
+    if bindings and _swig_feature(feature):
+        return bindings.Feature_GetGeometryRef(feature)
+    return feature.GetGeometryRef()
 
 
 def _point_count(geometry):
@@ -1448,6 +1540,650 @@ def _expected_objects(source, bbox):
     return max(1, int(total * share))
 
 
+# Параллельное чтение источника: выгрузка делится на области, каждая
+# читается своим процессом.  Процессы, а не потоки: разбор объектов и
+# запись NDJSON держат GIL.  Небольшие файлы и машины без osmium читаются
+# прежним путём.
+PARALLEL_MIN_BYTES = 8 * 1024 * 1024
+PARALLEL_MAX_WORKERS = 4
+PARALLEL_WORKER_BYTES = 1024 ** 3
+_ID_PATTERN = re.compile(rb'"@id":"([^"]+)"')
+_JSON_DECODER = json.JSONDecoder()
+
+
+def _parallel_worker_count():
+    """Сколько процессов читают части выгрузки."""
+    from .memory import worker_cap
+
+    cpus = os.cpu_count() or 2
+    if cpus < 4:
+        return 1
+    limit = min(PARALLEL_MAX_WORKERS, max(2, cpus - 1))
+    return worker_cap(PARALLEL_WORKER_BYTES, cpu_limit=limit)
+
+
+def _cell_boxes(bbox, count):
+    """Прямоугольники, на которые делится область."""
+    from .bbox import BBox
+
+    if count <= 1:
+        return [bbox]
+    columns = count if count <= 3 else 2
+    rows = (count + columns - 1) // columns
+    width = (bbox.lon_max - bbox.lon_min) / columns
+    height = (bbox.lat_max - bbox.lat_min) / rows
+    cells = []
+    for row in range(rows):
+        for column in range(columns):
+            if len(cells) >= count:
+                break
+            cells.append(BBox(
+                bbox.lon_min + width * column,
+                bbox.lat_min + height * row,
+                bbox.lon_min + width * (column + 1),
+                bbox.lat_min + height * (row + 1),
+            ))
+    return cells
+
+
+def _split_cells(executable, source, cells, directory, cancel):
+    """Вырезает области osmium-ом; части независимы и режутся параллельно."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    from .memory import osmium_extract_bytes, worker_cap
+
+    def extract(index, cell):
+        osmium_tool.run(
+            executable,
+            [
+                "extract", "-b", cell.as_osmium(),
+                "--strategy=smart", "-S", "types=any",
+                "-o", str(directory / f"cell_{index}.osm.pbf"),
+                "--overwrite", str(source),
+            ],
+            cancel=cancel,
+        )
+
+    workers = min(
+        len(cells),
+        worker_cap(osmium_extract_bytes(source), cpu_limit=len(cells)),
+    )
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        futures = [
+            pool.submit(extract, index, cell)
+            for index, cell in enumerate(cells)
+        ]
+        for future in as_completed(futures):
+            future.result()
+
+
+def _part_python():
+    """Python с GDAL для процессов частей, или ``None``."""
+    from .terrain import _worker_python
+
+    return _worker_python()
+
+
+def _read_worker_result(text):
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except ValueError:
+                continue
+    return None
+
+
+def _run_part_workers(jobs, python, env, workers, progress, cancel):
+    """Читает части процессов; возвращает результаты в порядке частей."""
+    import subprocess
+
+    script = Path(__file__).with_name("pbf_worker.py")
+    pending = list(jobs)
+    running = {}
+    results = {}
+    total = len(jobs)
+    done = 0
+    try:
+        while pending or running:
+            while pending and len(running) < workers:
+                index, job_path, log_path = pending.pop(0)
+                log_file = log_path.open("w", encoding="utf-8")
+                process = subprocess.Popen(
+                    [python, str(script), str(job_path)],
+                    env=env,
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                )
+                running[index] = (process, log_path, log_file)
+            finished = [
+                index for index, (process, _log, _file) in running.items()
+                if process.poll() is not None
+            ]
+            for index in finished:
+                process, log_path, log_file = running.pop(index)
+                log_file.close()
+                try:
+                    text = log_path.read_text(
+                        encoding="utf-8", errors="replace"
+                    )
+                except OSError:
+                    text = ""
+                result = _read_worker_result(text)
+                if process.returncode != 0 or result is None:
+                    tail = "\n".join(text.splitlines()[-20:])
+                    raise RuntimeError(
+                        f"процесс части {index} не отработал: {tail}"
+                    )
+                results[index] = result
+                done += 1
+                if progress:
+                    progress(i18n.trf(
+                        "PBF: часть {}/{} прочитана", done, total,
+                    ))
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("Preparation cancelled")
+            if not finished:
+                time.sleep(0.2)
+    finally:
+        for process, _log_path, log_file in running.values():
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+            log_file.close()
+    return [results[index] for index in sorted(results)]
+
+
+def _source_order(config, bbox, query_names, query_texts, source,
+                  cancel=None):
+    """Порядок объектов в обычном чтении: ``@id -> номер``.
+
+    GDAL отдаёт отношения сразу после того, как прочитан последний член,
+    поэтому порядок не совпадает ни с сортировкой по id, ни с порядком
+    частей.  От него зависят dissolve и упаковка линий, поэтому части
+    склеиваются в этом порядке.  Геометрия и запись здесь не нужны —
+    только теги и подбор запросов.
+    """
+    gdal, ogr = _gdal()
+    try:
+        dataset = _open_dataset(
+            gdal, source, config.temp_dir, custom_indexing=True,
+        )
+    except Exception:
+        return None
+    try:
+        layers = [
+            layer for layer in (
+                dataset.GetLayerByName(name)
+                for name in INTERLEAVED_LAYER_ORDER
+            )
+            if layer is not None
+        ]
+        definitions = {
+            layer.GetName(): layer.GetLayerDefn() for layer in layers
+        }
+        field_cache = {}
+        layer_info = {
+            name: (
+                _field_entries(definition, field_cache),
+                _internal_indexes(definition, field_cache),
+            )
+            for name, definition in definitions.items()
+        }
+        index = QueryIndex({
+            name: query_texts[name] for name in query_names
+            if query_texts and name in query_texts
+        })
+        bbox_geometry = _bbox_geometry(ogr, bbox)
+        order = {}
+        position = 0
+        previous_node = 0
+        point_info = layer_info.get("points")
+        point_id_index = point_info[1].get("osm_id") if point_info else None
+        for feature, layer_name in _iter_features(dataset, cancel):
+            position += 1
+            if layer_name == "points":
+                # Узлы идут по возрастанию id: их порядок восстанавливается
+                # сортировкой, а теги и охват в проходе не нужны.  Если
+                # возрастание нарушено, склеивать части нельзя.
+                text = _field_text(feature, point_id_index)
+                if text:
+                    try:
+                        node_id = int(text)
+                    except (TypeError, ValueError):
+                        node_id = None
+                    if node_id is not None:
+                        # Повтор id тоже нарушает порядок: склейка частей
+                        # оставила бы не ту версию объекта, что обычное
+                        # чтение, поэтому такой файл читается обычным путём.
+                        if node_id <= previous_node:
+                            return None
+                        previous_node = node_id
+                continue
+            raw_geometry = _feature_geometry(feature)
+            if raw_geometry is None or raw_geometry.IsEmpty():
+                continue
+            try:
+                envelope = raw_geometry.GetEnvelope()
+            except Exception:
+                envelope = None
+            if envelope is None or not (
+                bbox.lon_min <= envelope[0]
+                and envelope[1] <= bbox.lon_max
+                and bbox.lat_min <= envelope[2]
+                and envelope[3] <= bbox.lat_max
+            ):
+                try:
+                    if not raw_geometry.Intersects(bbox_geometry):
+                        continue
+                except Exception:
+                    continue
+            info = layer_info.get(layer_name)
+            if info is None:
+                continue
+            fields, internal = info
+            kind = _kind_for_layer(layer_name, feature, internal)
+            properties = _feature_properties(
+                feature, definitions[layer_name], kind, fields, internal,
+            )
+            if not properties:
+                continue
+            if not index.matching_names(kind, properties):
+                continue
+            identifier = properties.get("@id")
+            if identifier is not None:
+                order.setdefault(identifier, position)
+        return order
+    finally:
+        dataset = None
+
+
+def _merge_parts(part_files, merged_dir, marine_relations, cancel,
+                 sorted_parts=None, order=None):
+    """Склеивает NDJSON частей, удаляя пограничные дубликаты.
+
+    Объект, попавший в две области, записан в обе, но с одинаковыми
+    тегами и геометрией: достаточно оставить первое вхождение.  Счётчик
+    ``seen`` нужен восстановлению way-членов отношений.
+
+    ``sorted_parts`` — сколько первых частей прочитано из выгрузки с
+    порядком ``Type_then_ID``: их строки сортируются по типу и id, чтобы
+    склейка совпала с обычным чтением.  Остальные части (файлы горных
+    массивов) идут следом в собственном порядке.
+    """
+    merged_dir.mkdir(parents=True, exist_ok=True)
+    names = sorted({name for files in part_files for name in files})
+    feature_files = {}
+    field_names = {name: FieldNames() for name in names}
+    seen = set()
+    written_ids = set()
+    marine_skipped = 0
+    for name in names:
+        target_path = merged_dir / f"{name}.ndjson"
+        ids = set()
+        main_entries = []
+        extra_entries = []
+        checked = 0
+        for position, files in enumerate(part_files):
+            source = files.get(name)
+            if source is None or not Path(source).exists():
+                continue
+            with Path(source).open("rb") as reader:
+                for line in reader:
+                    checked += 1
+                    if checked % 65536 == 0 and cancel is not None:
+                        if cancel.is_set():
+                            raise InterruptedError(
+                                "Preparation cancelled"
+                            )
+                    match = _ID_PATTERN.search(line)
+                    key = match.group(1) if match is not None else None
+                    if key is not None:
+                        if key in ids:
+                            continue
+                        if name == "island" and key in marine_relations:
+                            # Объект мог попасть в две части: считаем
+                            # его один раз, как при обычном чтении.
+                            ids.add(key)
+                            marine_skipped += 1
+                            continue
+                        ids.add(key)
+                        written_ids.add(key)
+                        if key.startswith(b"way/"):
+                            seen.add((
+                                "lines", key.decode("utf-8", "replace"),
+                            ))
+                        elif key.startswith(b"node/"):
+                            seen.add((
+                                "points", key.decode("utf-8", "replace"),
+                            ))
+                    if sorted_parts is None or position < sorted_parts:
+                        rank = _order_key(key)
+                        if (order is not None and key is not None
+                                and not key.startswith(b"node/")):
+                            rank = (
+                                order.get(
+                                    key.decode("utf-8", "replace"),
+                                    1 << 60,
+                                ),
+                                rank[1],
+                            )
+                        main_entries.append(((rank, _order_key(key)), line))
+                    else:
+                        extra_entries.append(line)
+        if main_entries:
+            main_entries.sort(key=lambda item: item[0])
+        table = field_names[name]
+        with target_path.open("wb") as target:
+            for _key, line in main_entries:
+                target.write(_resolved_line(line, table))
+            for line in extra_entries:
+                target.write(_resolved_line(line, table))
+        if not main_entries and not extra_entries:
+            target_path.unlink(missing_ok=True)
+        else:
+            feature_files[name] = target_path
+    return (
+        feature_files, seen, len(written_ids), marine_skipped, field_names,
+    )
+
+
+_PROPERTIES_MARKER = b'"properties":'
+
+
+def _resolved_line(line, table):
+    """Разрешает имена полей строки так же, как обычная запись.
+
+    Строки склеены в порядке обычного чтения, поэтому последовательность
+    ``apply`` для каждого слоя совпадает с прежней.  Разбираются только
+    свойства: геометрия в строке остаётся байт в байт.
+    """
+    start = line.find(_PROPERTIES_MARKER)
+    if start < 0:
+        return line
+    start += len(_PROPERTIES_MARKER)
+    try:
+        text = line[start:].decode("utf-8")
+        properties, end = _JSON_DECODER.raw_decode(text)
+    except (UnicodeDecodeError, ValueError):
+        return line
+    if not isinstance(properties, dict):
+        return line
+    resolved = table.apply(properties)
+    if resolved is properties:
+        return line
+    payload = json.dumps(
+        resolved, ensure_ascii=False, separators=(",", ":"),
+    ).encode("utf-8")
+    return line[:start] + payload + text[end:].encode("utf-8")
+
+
+def _order_key(identifier):
+    """Ключ порядка исходного PBF: узлы, линии, отношения по id."""
+    if identifier is None:
+        return (3, 0)
+    try:
+        if identifier.startswith(b"node/"):
+            return (0, int(identifier[5:]))
+        if identifier.startswith(b"way/"):
+            return (1, int(identifier[4:]))
+        if identifier.startswith(b"relation/"):
+            return (2, int(identifier[9:]))
+    except ValueError:
+        pass
+    return (3, 0)
+
+
+def _prepare_parallel(config, bbox, query_names, query_texts, paths,
+                      unfiltered, field_sets, progress, cancel):
+    """Читает выгрузку частями в отдельных процессах.
+
+    ``None`` — параллельное чтение неприменимо или не удалось: вызывающий
+    читает файл обычным путём.  Ошибка не должна лишать проект данных.
+    """
+    if not paths:
+        return None
+    main = Path(paths[0]).expanduser()
+    if main.suffix.lower() != ".pbf" or not main.exists():
+        return None
+    if str(main) in {
+        str(Path(item).expanduser()) for item in (unfiltered or ())
+    }:
+        return None
+    try:
+        size = main.stat().st_size
+    except OSError:
+        return None
+    if size < PARALLEL_MIN_BYTES:
+        return None
+    if not query_texts:
+        return None
+    extras = [Path(item).expanduser() for item in paths[1:]]
+    if extras:
+        try:
+            extra_bytes = sum(item.stat().st_size for item in extras)
+        except OSError:
+            return None
+        if extra_bytes > max(PARALLEL_MIN_BYTES, size // 4):
+            return None
+    from .pbf_fast import header_sorting
+
+    if header_sorting(main) not in (None, "Type_then_ID"):
+        # Порядок узлов проверяет проход _source_order; незнакомый
+        # объявленный порядок означает, что на него нельзя положиться.
+        return None
+    executable = osmium_tool.find_osmium(config.temp_dir)
+    if executable is None:
+        return None
+    workers = _parallel_worker_count()
+    if workers < 2:
+        return None
+    python, env = _part_python()
+    if python is None:
+        return None
+    import shutil
+
+    part_root = config.temp_dir / "pbf_parts"
+    shutil.rmtree(part_root, ignore_errors=True)
+    cells_dir = part_root / "cells"
+    cells_dir.mkdir(parents=True)
+    cells = _cell_boxes(bbox, workers)
+    if progress:
+        progress(i18n.trf(
+            "PBF: параллельное чтение {} частями", len(cells),
+        ))
+    try:
+        _split_cells(executable, main, cells, cells_dir, cancel)
+        marine_relations = set()
+        warnings = []
+        if "island" in field_sets:
+            for position, path in enumerate(paths, 1):
+                marine_relations.update(_read_marine_archipelagos(
+                    executable, Path(path).expanduser(), part_root,
+                    position, cancel=cancel, warnings=warnings,
+                ))
+        marine_bytes = {
+            item.encode("utf-8") for item in marine_relations
+        }
+        from osgeo import gdal
+
+        osm_config = gdal.GetConfigOption("OSM_CONFIG_FILE") or ""
+        serial_sets = {
+            name: None if fields is None else sorted(fields)
+            for name, fields in field_sets.items()
+        }
+        jobs = []
+        for index, cell in enumerate(cells):
+            part_dir = part_root / f"part_{index}"
+            part_dir.mkdir()
+            job = {
+                "cell_path": str(cells_dir / f"cell_{index}.osm.pbf"),
+                "cell_bbox": cell.as_osmium(),
+                "bbox": bbox.as_osmium(),
+                "project_dir": str(part_dir / "project"),
+                "query_names": list(query_names),
+                "query_texts": query_texts or {},
+                "field_sets": serial_sets,
+                "osm_config": osm_config,
+            }
+            job_path = part_dir / "job.json"
+            job_path.write_text(
+                json.dumps(job, ensure_ascii=False), encoding="utf-8",
+            )
+            jobs.append((index, job_path, part_dir / "worker.log"))
+        # Порядок строк обычного чтения восстанавливается отдельным
+        # проходом без геометрии и записи: он идёт одновременно с
+        # чтением частей и не удлиняет стадию.
+        order_result = {}
+        order_error = []
+
+        def _order_worker():
+            try:
+                order_result["order"] = _source_order(
+                    config, bbox, query_names, query_texts, main,
+                    cancel=cancel,
+                )
+            except InterruptedError:
+                pass  # отмену проверяет основной поток
+            except Exception as exc:  # noqa: BLE001 - всплывёт после join
+                order_error.append(exc)
+
+        order_thread = threading.Thread(
+            target=_order_worker, name="xtopo-pbf-order", daemon=True,
+        )
+        order_thread.start()
+        try:
+            results = _run_part_workers(
+                jobs, python, env, min(workers, len(jobs)),
+                progress, cancel,
+            )
+        finally:
+            order_thread.join()
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("Preparation cancelled")
+        if order_error:
+            raise order_error[0]
+        order = order_result.get("order")
+        if order is None:
+            raise RuntimeError("порядок объектов источника не определён")
+        for result in results:
+            warnings.extend(result.get("warnings") or [])
+        part_files = [
+            {
+                name: Path(path)
+                for name, path in (result.get("files") or {}).items()
+            }
+            for result in results
+        ]
+        extra_dataset = None
+        if extras:
+            from .config import Config
+
+            extra_config = Config(
+                qgis_projects_dir=str(part_root),
+                project_name="extra",
+                bbox=bbox.as_osmium(),
+                source_mode="pbf",
+                pbf_path=str(extras[0]),
+                array_queries=list(query_names),
+                generate_terrain=False,
+            )
+            extra_config.ensure_directories()
+            extra_dataset = _prepare_dataset(
+                extra_config, bbox, query_names,
+                query_texts=query_texts, sources=extras,
+                unfiltered=unfiltered, field_sets=field_sets,
+                partial=True,
+            )
+            warnings.extend(extra_dataset.warnings)
+            part_files.append(extra_dataset.feature_files)
+        merged_dir = config.temp_dir / "pbf"
+        merged_dir.mkdir(parents=True, exist_ok=True)
+        (feature_files, seen, written, marine_skipped,
+         field_names) = _merge_parts(
+            part_files, merged_dir, marine_bytes, cancel,
+            sorted_parts=len(results), order=order,
+        )
+        index = QueryIndex({
+            name: query_texts[name] for name in query_names
+            if query_texts and name in query_texts
+        })
+        _, ogr = _gdal()
+        bbox_geometry = _bbox_geometry(ogr, bbox)
+        handles = {
+            path.stem: path.open("ab")
+            for path in feature_files.values()
+        }
+        admin_relations = {}
+        try:
+            written += _recover_relation_member_ways(
+                config, index, handles, feature_files, field_names,
+                merged_dir, field_sets, seen,
+                [str(path) for path in paths], bbox_geometry,
+                cancel, progress, warnings,
+                admin_relations=admin_relations,
+            )
+        finally:
+            for handle in handles.values():
+                handle.close()
+        notes = [
+            "PBF: чтение идёт с грубым фильтром по области, "
+            "остальные объекты файла пропускаются."
+        ]
+        if len(paths) > 1:
+            notes.append("PBF: выгрузки объединены в один источник.")
+        if index.unsupported:
+            notes.append(
+                "PBF: запросы по членам отношений не поддерживаются и "
+                "пропущены: "
+                + ", ".join(sorted(index.unsupported))
+                + ". Для этих слоёв нужен источник Overpass."
+            )
+        if marine_skipped:
+            notes.append(
+                "PBF: морские архипелаги не считаются островами: "
+                f"объектов {marine_skipped}"
+            )
+        seen_count = sum(
+            int(result.get("seen") or 0) for result in results
+        )
+        if extra_dataset is not None:
+            seen_count += extra_dataset.seen_count
+        for result in results:
+            for line in result.get("gdal") or ():
+                if progress:
+                    progress(line)
+        if progress:
+            progress(i18n.trf(
+                "PBF: {} объектов, {} совпадений", seen_count, written,
+            ))
+        return PbfDataset(
+            feature_files=feature_files,
+            warnings=warnings,
+            notes=notes,
+            temp_files=[],
+            source_paths=[str(path) for path in paths],
+            admin_relations=admin_relations,
+            seen_count=seen_count,
+            written_count=written,
+        )
+    except InterruptedError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - обычное чтение надёжнее
+        if progress:
+            progress(i18n.trf(
+                "WARNING: параллельное чтение PBF: {}; обычное чтение",
+                exc,
+            ))
+        return None
+    finally:
+        shutil.rmtree(part_root, ignore_errors=True)
+
+
 def prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
                     progress=None, sources=None, use_osmium=True,
                     field_sets=None):
@@ -1482,31 +2218,38 @@ def prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
             )
             unfiltered = {str(Path(item).expanduser()) for item in covering}
         field_sets = _default_field_sets(query_names, field_sets)
-        try:
-            dataset = _prepare_dataset(
-                config, bbox, query_names, query_texts=query_texts,
-                cancel=cancel, progress=progress, sources=paths,
-                _custom_indexing=True, unfiltered=unfiltered,
-                field_sets=field_sets,
-            )
-        except RuntimeError as exc:
-            # Откат к чтению без индекса нужен только для битого индекса
-            # PBF («Non increasing node id»).  Любая другая ошибка —
-            # обрыв файла, отказ драйвера — привела бы к повторному
-            # чтению файла целиком и искажённому сообщению.
-            if not _is_index_error(exc):
-                raise
-            if progress:
-                progress(
-                    "PBF: индекс GDAL не справился с повторяющимися id, "
-                    "файл читается заново без индекса"
+        dataset = _prepare_parallel(
+            config, bbox, query_names, query_texts, paths, unfiltered,
+            field_sets, progress, cancel,
+        )
+        if dataset is None:
+            try:
+                dataset = _prepare_dataset(
+                    config, bbox, query_names, query_texts=query_texts,
+                    cancel=cancel, progress=progress, sources=paths,
+                    _custom_indexing=True, unfiltered=unfiltered,
+                    field_sets=field_sets,
                 )
-            dataset = _prepare_dataset(
-                config, bbox, query_names, query_texts=query_texts,
-                cancel=cancel, progress=progress, sources=paths,
-                _custom_indexing=False, unfiltered=unfiltered,
-                field_sets=field_sets,
-            )
+            except RuntimeError as exc:
+                # Откат к чтению без индекса нужен только для битого
+                # индекса PBF («Non increasing node id»).  Любая другая
+                # ошибка — обрыв файла, отказ драйвера — привела бы к
+                # повторному чтению файла целиком и искажённому
+                # сообщению.
+                if not _is_index_error(exc):
+                    raise
+                if progress:
+                    progress(
+                        "PBF: индекс GDAL не справился с "
+                        "повторяющимися id, файл читается заново без "
+                        "индекса"
+                    )
+                dataset = _prepare_dataset(
+                    config, bbox, query_names, query_texts=query_texts,
+                    cancel=cancel, progress=progress, sources=paths,
+                    _custom_indexing=False, unfiltered=unfiltered,
+                    field_sets=field_sets,
+                )
         dataset.temp_files.extend(temporary)
         return dataset
     finally:
@@ -1526,7 +2269,13 @@ def _default_field_sets(query_names, field_sets=None):
 
 def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
                       progress=None, sources=None, _custom_indexing=True,
-                      unfiltered=None, field_sets=None):
+                      unfiltered=None, field_sets=None, partial=False):
+    """Читает файлы в слои.
+
+    ``partial`` — это одна часть параллельного чтения: морские архипелаги
+    и way-члены отношений разбирает родительский процесс по целой
+    выгрузке, иначе части дали бы разные ответы.
+    """
     gdal, ogr = _gdal()
     paths = [Path(item).expanduser() for item in (sources or [config.pbf_path])]
     for source in paths:
@@ -1560,7 +2309,7 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
     marine_skipped = 0
     archipelago_reader = (
         osmium_tool.find_osmium(config.temp_dir)
-        if "island" in field_sets else None
+        if not partial and "island" in field_sets else None
     )
     # Файлы, которые читаются целиком: геометрия объектов в них лежит за
     # пределами области, и фильтр драйвера отбросил бы их целиком.
@@ -1622,6 +2371,16 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
                         for layer in layers
                     }
                     field_cache = {}
+                    # Поля и служебные индексы не меняются от объекта к
+                    # объекту: берём их один раз на слой, а не на каждом
+                    # объекте, где два вызова SWIG стоили секунды.
+                    layer_info = {
+                        name: (
+                            _field_entries(definition, field_cache),
+                            _internal_indexes(definition, field_cache),
+                        )
+                        for name, definition in definitions.items()
+                    }
                     # Два прохода.  Первый — грубый фильтр GDAL по области
                     # с запасом: драйвер не строит геометрию объектов,
                     # которые заведомо далеко от bbox, и до файла в 500 МБ
@@ -1651,7 +2410,7 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
                     # (см. _iter_features).
                     for feature, layer_name in _iter_features(dataset, cancel):
                         features_seen += 1
-                        raw_geometry = feature.GetGeometryRef()
+                        raw_geometry = _feature_geometry(feature)
                         if use_filter and layer_name != "points":
                             # Рамка прочитанного собирается только по
                             # отфильтрованным слоям: точки фильтра не
@@ -1678,23 +2437,35 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
 
                         if raw_geometry is None or raw_geometry.IsEmpty():
                             continue
+                        # Рамка геометрии дешевле топологической проверки,
+                        # а у 99% объектов она целиком лежит в области:
+                        # пересечение тогда можно не считать.
                         try:
-                            if not raw_geometry.Intersects(bbox_geometry):
-                                continue
+                            envelope = raw_geometry.GetEnvelope()
                         except Exception:
-                            continue
+                            envelope = None
+                        if envelope is None or not (
+                            bbox.lon_min <= envelope[0]
+                            and envelope[1] <= bbox.lon_max
+                            and bbox.lat_min <= envelope[2]
+                            and envelope[3] <= bbox.lat_max
+                        ):
+                            try:
+                                if not raw_geometry.Intersects(bbox_geometry):
+                                    continue
+                            except Exception:
+                                continue
 
-                        definition = definitions.get(layer_name)
-                        if definition is None:
+                        info = layer_info.get(layer_name)
+                        if info is None:
                             continue
-                        internal = _internal_indexes(definition, field_cache)
+                        fields, internal = info
                         kind = _kind_for_layer(
                             layer_name, feature, internal,
                         )
                         properties = _feature_properties(
-                            feature, definition, kind,
-                            _field_entries(definition, field_cache),
-                            internal,
+                            feature, definitions[layer_name], kind,
+                            fields, internal,
                         )
                         if not properties:
                             continue
@@ -1720,9 +2491,11 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
                         _write_matches(
                             handles, feature_files, field_names, pbf_dir,
                             matched, properties, geometry, field_sets,
+                            resolve_names=not partial,
                         )
                         features_written += 1
-                    if use_filter and not _filter_delivered(read_box, area):
+                    if (use_filter and not partial
+                            and not _filter_delivered(read_box, area)):
                         # Фильтр драйвера не доставил нужную область: файл
                         # закрываем и читаем заново целиком.  Сбросить фильтр
                         # на том же датасете нельзя — драйвер продолжает
@@ -1760,11 +2533,12 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
             if progress and total_files > 1:
                 progress(f"PBF: file {position}/{total_files} processed")
 
-        features_written += _recover_relation_member_ways(
-            config, index, handles, feature_files, field_names, pbf_dir,
-            field_sets, seen, read_paths, bbox_geometry, cancel, progress,
-            warnings, admin_relations=admin_relations,
-        )
+        if not partial:
+            features_written += _recover_relation_member_ways(
+                config, index, handles, feature_files, field_names, pbf_dir,
+                field_sets, seen, read_paths, bbox_geometry, cancel, progress,
+                warnings, admin_relations=admin_relations,
+            )
     finally:
         for handle in handles.values():
             handle.close()
@@ -1801,6 +2575,8 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
         temp_files=temp_files,
         source_paths=[str(path) for path in paths],
         admin_relations=admin_relations,
+        seen_count=features_seen,
+        written_count=features_written,
     )
 
 

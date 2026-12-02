@@ -824,5 +824,8 @@
   "Маска воды: {} — {} пикселей": "Water mask: {} — {} pixels",
   "Маска воды: заменено пикселей — {}": "Water mask: pixels replaced — {}",
   "Использован кэш маскированного рельефа: повторная обработка не требуется": "Using cached masked terrain: no reprocessing required",
-  "admin_level: отношение {} прочитано, территория страны": "admin_level: relation {} read, country territory"
+  "admin_level: отношение {} прочитано, территория страны": "admin_level: relation {} read, country territory",
+  "PBF: параллельное чтение {} частями": "PBF: reading in {} parts in parallel",
+  "PBF: часть {}/{} прочитана": "PBF: part {}/{} read",
+  "WARNING: параллельное чтение PBF: {}; обычное чтение": "WARNING: parallel PBF reading: {}; falling back to the regular read"
 }

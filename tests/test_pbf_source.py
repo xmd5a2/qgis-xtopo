@@ -1298,3 +1298,67 @@ class MarineArchipelagoFilterTest(unittest.TestCase):
             "r/place=archipelago" in " ".join(command)
             for command in commands
         ))
+
+
+class ParallelMergeTest(unittest.TestCase):
+    def test_merge_drops_boundary_duplicates_and_sea_archipelagos(self):
+        """Склейка частей: дубликаты границы и морские архипелаги."""
+        import tempfile
+        from pathlib import Path
+
+        from qgis_xtopo.core.pbf_source import _merge_parts
+
+        def line(identifier, geometry=None):
+            return (
+                '{"type":"Feature","properties":{"@id":"'
+                + identifier
+                + '"},"geometry":'
+                + (geometry or '{"type":"Point","coordinates":[0,0]}')
+                + "}\n"
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            parts = []
+            contents = (
+                {
+                    "peak": line("node/1") + line("way/2"),
+                    "island": line("relation/9") + line("relation/8"),
+                },
+                {
+                    "peak": (
+                        line("node/1")
+                        + line("node/3", "null")
+                        + '{"type":"Feature","properties":'
+                        '{"@id":"way/4","FixMe":"x"},"geometry":null}\n'
+                    ),
+                    "island": line("relation/9"),
+                },
+            )
+            for index, files in enumerate(contents):
+                part = root / f"part{index}"
+                part.mkdir()
+                mapping = {}
+                for name, content in files.items():
+                    path = part / f"{name}.ndjson"
+                    path.write_text(content, encoding="utf-8")
+                    mapping[name] = path
+                parts.append(mapping)
+
+            feature_files, seen, written, skipped, _names = _merge_parts(
+                parts, root / "merged", {b"relation/9"}, None,
+            )
+
+            peak = feature_files["peak"].read_text(encoding="utf-8")
+            island = feature_files["island"].read_text(encoding="utf-8")
+
+        self.assertEqual(peak.count("node/1"), 1)
+        self.assertIn("node/3", peak)
+        self.assertIn('"fixme":"x"', peak)
+        self.assertNotIn("FixMe", peak)
+        self.assertEqual(island.count("relation/9"), 0)
+        self.assertIn("relation/8", island)
+        self.assertEqual(skipped, 1)
+        self.assertEqual(written, 5)
+        self.assertIn(("lines", "way/2"), seen)
+        self.assertIn(("points", "node/1"), seen)

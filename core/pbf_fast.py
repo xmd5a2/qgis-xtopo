@@ -565,3 +565,46 @@ def probe_fast(config, bbox, query_names, query_texts=None, cancel=None, progres
         extended_ratio=extended_ratio,
         failed_blobs=len(failed),
     )
+
+
+def header_sorting(path):
+    """Порядок объектов из заголовка PBF (``Type_then_ID`` или ``None``).
+
+    Параллельное чтение склеивает части, поэтому исходный порядок строк
+    восстанавливается только у отсортированных выгрузок.
+    """
+    try:
+        with Path(path).open("rb") as handle:
+            while True:
+                header_size_raw = handle.read(4)
+                if not header_size_raw:
+                    return None
+                if len(header_size_raw) < 4:
+                    return None
+                header_size = struct.unpack(">I", header_size_raw)[0]
+                if header_size > MAX_BLOCK_HEADER:
+                    return None
+                header = handle.read(header_size)
+                blob_type = None
+                data_size = None
+                for number, value in _fields(header):
+                    if number == 1:
+                        blob_type = value.decode("utf-8", "replace")
+                    elif number == 3:
+                        data_size = value
+                if data_size is None:
+                    return None
+                offset = handle.tell()
+                if blob_type != "OSMHeader":
+                    handle.seek(offset + data_size)
+                    continue
+                payload = _blob_payload(handle, offset, data_size)
+                for number, value in _fields(payload):
+                    if number != 5:
+                        continue
+                    text = value.decode("utf-8", "replace")
+                    if text.startswith("Sort."):
+                        return text[len("Sort."):]
+                return None
+    except (OSError, UnsupportedPbf):
+        return None
