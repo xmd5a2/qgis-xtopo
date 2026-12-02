@@ -182,7 +182,7 @@ def main():
 
     load_package(root)
 
-    from qgis.core import QgsApplication
+    from qgis.core import Qgis, QgsApplication
 
     started_init = time.monotonic()
     app = QgsApplication([], False)
@@ -278,6 +278,7 @@ def main():
         "root": str(root),
         "commit": os.environ.get("QGIS_XTOPO_BENCH_COMMIT", ""),
         "version": read_version(root),
+        "qgis_version": Qgis.QGIS_VERSION,
         "bbox": config.bbox,
         "queries": len(config.array_queries),
         "terrain": True,

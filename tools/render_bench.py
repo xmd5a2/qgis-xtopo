@@ -226,7 +226,7 @@ def _extent(project, args):
 
 
 def _run(args, label):
-    from qgis.core import QgsApplication, QgsProject, QgsMapRendererParallelJob
+    from qgis.core import Qgis, QgsApplication, QgsProject, QgsMapRendererParallelJob
 
     _register_package(args.root)
     loadavg_before = metrics.loadavg()
@@ -308,6 +308,7 @@ def _run(args, label):
         payload = {"label": label, "project": args.project,
                    "root": args.root or str(ROOT),
                    "pc": args.pc, "commit": args.commit,
+                   "qgis_version": Qgis.QGIS_VERSION,
                    "extent": extent.toString(1), "scale": round(scale),
                    "width": args.width, "height": args.height,
                    "dpi": args.dpi, "walls": walls, "runs": trees,
