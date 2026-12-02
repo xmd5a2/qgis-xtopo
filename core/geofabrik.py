@@ -798,6 +798,7 @@ def _download_file(config, item, status, transfer, progress, cancel,
                         f"{disk_space.format_decimal(expected / 1073741824)} ГБ"
                     )
                 mode = "ab" if start else "wb"
+                downloaded = start
                 with temporary.open(mode) as handle:
                     while True:
                         if cancel is not None and cancel.is_set():
@@ -809,8 +810,12 @@ def _download_file(config, item, status, transfer, progress, cancel,
                             break
                         handle.write(chunk)
                         transfer.add(len(chunk))
+                        downloaded += len(chunk)
                         if guard is not None:
-                            guard.add(len(chunk))
+                            # Остаток закачки известен: когда он мал,
+                            # сторож молчит и карта докачивается.
+                            guard.add(len(chunk), left=expected - downloaded,
+                                      total=expected)
         except urllib.error.HTTPError as exc:
             if exc.code == 416:
                 # Выгрузку на сервере заменили на меньшую: докачка

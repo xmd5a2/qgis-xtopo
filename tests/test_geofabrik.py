@@ -350,7 +350,9 @@ class GeofabrikDownloadTest(unittest.TestCase):
         """Сторож скорости прерывает загрузку до публикации файла."""
         from qgis_xtopo.core.download_speed import SlowDownload, SpeedGuard
 
-        body = _pbf_bytes()
+        # Файл больше одного блока: остаток после первого куска велик,
+        # сторож успевает сработать.
+        body = _pbf_bytes(6 * 1024 * 1024)
         response = _Response(200, body, {"Content-Length": str(len(body))})
         status = geofabrik.MapStatus(map=self.first, available=True, size=len(body))
         transfer = geofabrik._Transfer(len(body), 1)
@@ -362,6 +364,28 @@ class GeofabrikDownloadTest(unittest.TestCase):
                     guard=guard,
                 )
         self.assertFalse(geofabrik.local_path(self.config, self.first).exists())
+
+    def test_almost_downloaded_map_is_not_interrupted(self):
+        """Остаток меньше 20 %: карта докачивается, сторож молчит."""
+        from qgis_xtopo.core.download_speed import SlowDownload, SpeedGuard
+
+        # Файл чуть больше одного блока: после первого куска остаётся
+        # меньше пятой части, и закачку не прерывают.
+        body = _pbf_bytes(1024 * 1024)
+        response = _Response(200, body, {"Content-Length": str(len(body))})
+        status = geofabrik.MapStatus(map=self.first, available=True, size=len(body))
+        transfer = geofabrik._Transfer(len(body), 1)
+        guard = SpeedGuard(window=0.0, threshold=1024 ** 4)
+        with mock.patch.object(geofabrik, "_urlopen", return_value=response):
+            try:
+                path = geofabrik._download_one(
+                    self.config, self.first, status, transfer, None, None,
+                    guard=guard,
+                )
+            except SlowDownload as exc:  # pragma: no cover - защита теста
+                self.fail(f"закачка прервана сторожом: {exc}")
+        self.assertTrue(path.exists())
+        self.assertTrue(geofabrik._looks_like_pbf(path))
 
     def test_pbf_without_data_block_is_rejected(self):
         """Только заголовка мало: это оборванная загрузка."""

@@ -1,6 +1,7 @@
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -614,6 +615,43 @@ class TerrainTest(unittest.TestCase):
             with self.assertRaises(download_speed.SlowDownload):
                 guard.add(1024)
         self.assertTrue(guard.slow)
+
+    def test_speed_guard_stays_silent_when_almost_done(self):
+        """Остаток мал: сторож не считает источник медленным."""
+        from qgis_xtopo.core import download_speed
+
+        guard = download_speed.SpeedGuard(window=0.0, threshold=1024 ** 4)
+        guard.add(1024, left=10, total=100)
+        self.assertFalse(guard.slow)
+
+    def test_near_completion_by_fraction(self):
+        """Остаток меньше пятой части объёма — закачка почти закончена."""
+        from qgis_xtopo.core import download_speed
+
+        self.assertTrue(download_speed.near_completion(20, 100))
+        self.assertFalse(download_speed.near_completion(21, 100))
+        # Без известного объёма долю остатка посчитать нельзя.
+        self.assertFalse(download_speed.near_completion(20, 0))
+
+    def test_near_completion_by_time(self):
+        """Остаток меньше 10 секунд по измеренной скорости."""
+        from qgis_xtopo.core import download_speed
+
+        self.assertTrue(download_speed.near_completion(50, 100, speed=5))
+        self.assertFalse(download_speed.near_completion(50, 100, speed=4))
+        self.assertTrue(download_speed.near_completion(50, 100, seconds=9))
+        self.assertFalse(download_speed.near_completion(50, 100, seconds=11))
+
+    def test_warp_remainder(self):
+        """Остаток сборки растра известен по доле собранного."""
+        from qgis_xtopo.core import terrain
+
+        state = {"start": time.monotonic() - 600.0}
+        left, seconds = terrain._warp_remainder(0.9, state)
+        self.assertAlmostEqual(left, 0.1, 6)
+        self.assertLess(seconds, 120.0)
+        left, _seconds = terrain._warp_remainder(0.5, state)
+        self.assertAlmostEqual(left, 0.5, 6)
 
     def test_glacier_isolines_are_clipped_by_glaciers(self):
         from osgeo import ogr, osr
@@ -1999,6 +2037,99 @@ class SonnyDatasetTest(unittest.TestCase):
             cancel.set()
             with self.assertRaises(InterruptedError):
                 sonny.refresh_catalogue(directory, cancel=cancel)
+
+    def test_tile_paths_report_tile_progress(self):
+        """Загрузчик тайлов сообщает, сколько тайлов уже готово."""
+        from unittest import mock
+
+        from qgis_xtopo.core import sonny
+
+        catalogue = {
+            "europe-1s": {"N46E009.zip": "id1", "N47E010.zip": "id2"},
+        }
+        seen = []
+
+        def fake_tile(dataset, file_id, name, folder, **_kwargs):
+            path = Path(folder) / (name[:-4] + ".vrt")
+            path.write_text("<VRT/>", encoding="utf-8")
+            return path
+
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(
+                sonny, "download_tile", side_effect=fake_tile
+            ):
+                sonny.tile_paths(
+                    catalogue, directory, "europe-1s", [(46, 9), (47, 10)],
+                    on_tile=lambda done, total: seen.append((done, total)),
+                )
+        self.assertEqual(seen, [(0, 2), (1, 2), (2, 2)])
+
+    def test_sonny_layers_keep_dataset_when_tiles_are_left(self):
+        """Остаток тайлов мал: набор не признаётся медленным."""
+        from unittest import mock
+
+        from qgis_xtopo.core import download_speed, sonny, terrain
+
+        def fake_tile_paths(catalogue, tile_dir, dataset_key, tiles,
+                            progress=None, cancel=None, on_bytes=None,
+                            on_tile=None):
+            if on_tile is not None:
+                on_tile(0, 2)
+                on_tile(2, 2)
+            if on_bytes is not None:
+                on_bytes(1024)
+            return []
+
+        def fast_guard():
+            return download_speed.SpeedGuard(window=0.0, threshold=1024 ** 4)
+
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(
+                sonny, "assign_datasets",
+                return_value={(46, 9): "europe-1s"},
+            ), mock.patch.object(
+                sonny, "tile_paths", side_effect=fake_tile_paths
+            ), mock.patch.object(
+                terrain, "_SpeedGuard", side_effect=fast_guard
+            ):
+                layers = terrain._sonny_layers(
+                    {(46, 9)}, {}, Path(directory), BBox(0, 0, 1, 1), 10, 10,
+                    Path(directory) / "out",
+                )
+        self.assertEqual(layers, [])
+
+    def test_sonny_layers_drop_dataset_when_many_tiles_are_left(self):
+        """Остаток тайлов велик: медленный набор всё же меняется."""
+        from unittest import mock
+
+        from qgis_xtopo.core import download_speed, sonny, terrain
+
+        def fake_tile_paths(catalogue, tile_dir, dataset_key, tiles,
+                            progress=None, cancel=None, on_bytes=None,
+                            on_tile=None):
+            if on_tile is not None:
+                on_tile(0, 10)
+            if on_bytes is not None:
+                on_bytes(1024)
+            return []
+
+        def fast_guard():
+            return download_speed.SpeedGuard(window=0.0, threshold=1024 ** 4)
+
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(
+                sonny, "assign_datasets",
+                return_value={(46, 9): "europe-1s"},
+            ), mock.patch.object(
+                sonny, "tile_paths", side_effect=fake_tile_paths
+            ), mock.patch.object(
+                terrain, "_SpeedGuard", side_effect=fast_guard
+            ):
+                with self.assertRaises(terrain.SlowDownload):
+                    terrain._sonny_layers(
+                        {(46, 9)}, {}, Path(directory), BBox(0, 0, 1, 1), 10,
+                        10, Path(directory) / "out",
+                    )
 
     def test_hgt_vrt_is_reused_until_hgt_changes(self):
         import os

@@ -598,7 +598,9 @@ class DownloadTest(unittest.TestCase):
         """Сторож считает только принятые байты и не публикует файл."""
         from qgis_xtopo.core.download_speed import SlowDownload, SpeedGuard
 
-        payload = self._pbf(40000)
+        # Файл больше пяти порций: после первой остаётся больше пятой
+        # части, и сторож успевает сработать.
+        payload = self._pbf(1024 * 1024)
         guard = SpeedGuard(window=0.0, threshold=1024 ** 4)
         with mock.patch.object(
             extracts, "_urlopen", return_value=_FakeResponse(payload)
@@ -611,6 +613,27 @@ class DownloadTest(unittest.TestCase):
                     guard=guard,
                 )
         self.assertFalse(self.destination.exists())
+
+    def test_almost_downloaded_file_is_not_interrupted(self):
+        """Остаток меньше 20 %: файл докачивается, сторож молчит."""
+        from qgis_xtopo.core.download_speed import SlowDownload, SpeedGuard
+
+        payload = self._pbf(70 * 1024)
+        guard = SpeedGuard(window=0.0, threshold=1024 ** 4)
+        with mock.patch.object(
+            extracts, "_urlopen", return_value=_FakeResponse(payload)
+        ), mock.patch.object(
+            extracts, "head_size", return_value=(True, len(payload), "")
+        ):
+            try:
+                path = extracts.download_file(
+                    "http://example.org/map.osm.pbf", self.destination,
+                    guard=guard,
+                )
+            except SlowDownload as exc:  # pragma: no cover - защита теста
+                self.fail(f"закачка прервана сторожем: {exc}")
+        self.assertTrue(path.exists())
+        self.assertEqual(path.stat().st_size, len(payload))
 
     def test_allows_json_when_pbf_check_disabled(self):
         payload = b'{"type": "FeatureCollection", "features": []}'

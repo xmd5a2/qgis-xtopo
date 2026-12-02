@@ -23,6 +23,11 @@ from .download_speed import (
 
 CHUNK = 256 * 1024
 
+# Сколько секунд должно пройти, прежде чем оценка «сколько осталось»
+# по доле собранного растра станет осмысленной: короткая выборка ничего
+# не говорит о скорости сборки.
+WARP_PROGRESS_SAMPLE = 1.0
+
 # Сколько тайлов SRTM качаем одновременно.
 DEM_DOWNLOAD_WORKERS = 4
 
@@ -727,16 +732,36 @@ def _native_resolution(path):
         dataset = None
 
 
+def _warp_remainder(complete, state):
+    """Остаток работы сборки растра: доля и оценка времени.
+
+    ``complete`` — доля собранного растра по данным GDAL, ``state`` —
+    состояние текущего warp'а.  Время до конца оценивается по уже
+    собранной части работы; пока выборка коротка, оценки нет.
+    """
+    left = max(0.0, 1.0 - complete)
+    elapsed = time.monotonic() - state["start"]
+    if complete <= 0 or elapsed < WARP_PROGRESS_SAMPLE:
+        seconds = float("inf")
+    else:
+        seconds = elapsed * left / complete
+    return left, seconds
+
+
 def _warp_callback(cancel, status, label, guard=None):
     """Обратный вызов GDAL: отмена, сторож скорости и проценты."""
-    state = {"last": 0.0}
+    state = {"last": 0.0, "start": time.monotonic()}
 
     def callback(complete, message, data):
         if cancel is not None and cancel.is_set():
             return 0
-        if guard is not None and guard.check():
-            # Медленный набор прерывается: его тайлы берёт следующий.
-            return 0
+        if guard is not None:
+            # Остаток работы известен по доле собранного растра: когда
+            # он мал, сторож молчит и набор докачивается.
+            left, seconds = _warp_remainder(complete, state)
+            if guard.check(left=left, total=1.0, seconds=seconds):
+                # Медленный набор прерывается: его тайлы берёт следующий.
+                return 0
         now = time.monotonic()
         if status and now - state["last"] >= 0.5:
             state["last"] = now
@@ -1182,10 +1207,30 @@ def _sonny_layers(cells, catalogue, tile_dir, bounds, width, height,
         # Сторож для каждого набора отдельно: локальная сборка слоя
         # между загрузками не должна выглядеть медленной сетью.
         guard = _SpeedGuard() if speed_guard else None
+        state = {"done": 0, "total": 0, "start": time.monotonic()}
+
+        def on_tile(done, total):
+            state["done"] = done
+            state["total"] = total
+
+        def on_bytes(size):
+            # Остаток известен по числу тайлов: когда он мал, сторож
+            # молчит и набор докачивается.  Оценка времени здесь своя:
+            # остаток измеряется в тайлах, а не в байтах.
+            left = max(0, state["total"] - state["done"])
+            done = state["done"]
+            if done:
+                elapsed = time.monotonic() - state["start"]
+                seconds = elapsed / done * left
+            else:
+                seconds = float("inf")
+            guard.add(size, left=left, total=state["total"], seconds=seconds)
+
         paths = sonny.tile_paths(
             catalogue, tile_dir, dataset.key, dataset_cells,
             progress=progress, cancel=cancel,
-            on_bytes=guard.add if guard else None,
+            on_bytes=on_bytes if guard else None,
+            on_tile=on_tile,
         )
         files = [str(path) for _cell, path in paths]
         if not files:

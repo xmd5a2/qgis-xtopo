@@ -176,8 +176,9 @@ QT_QPA_PLATFORM=offscreen python3 tools/check_pbf_coverage.py       # сверк
   `map_units` — только отображение; изолинии при переключении не
   пересчитываются. `docs/agents/terrain.md`, `docs/agents/labels.md`.
 - **Сеть**: urllib-opener с предохранителем `core/net.py`, прокси —
-  `core/proxy.py`; медленная загрузка PBF один раз меняет источник; кэш
-  Geofabrik сам не обновляется. `docs/agents/ui.md`.
+  `core/proxy.py`; медленная загрузка PBF один раз меняет источник, но
+  остаток меньше 20 % объёма или 10 секунд докачивается; то же для
+  рельефа; кэш Geofabrik сам не обновляется. `docs/agents/ui.md`.
 - **Тег `layer` поддержан только у дорог и не глобально.** План и
   ограничения — `docs/layer-support-2026-11-28.md`,
   `docs/agents/template.md`.

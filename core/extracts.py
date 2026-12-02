@@ -340,7 +340,10 @@ def _download_file(url, destination, progress=None, cancel=None,
                         body_read += len(chunk)
                         received += len(chunk)
                         if guard is not None:
-                            guard.add(len(chunk))
+                            # Остаток закачки известен: когда он мал,
+                            # сторож молчит и файл докачивается.
+                            guard.add(len(chunk), left=total - received,
+                                      total=total)
                         if progress and received - reported >= progress_step:
                             reported = received
                             progress(

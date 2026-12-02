@@ -493,16 +493,21 @@ def download_tile(dataset, file_id, name, destination, progress=None,
 
 
 def tile_paths(catalogue, tile_dir, dataset_key, tiles, progress=None,
-               cancel=None, on_bytes=None):
+               cancel=None, on_bytes=None, on_tile=None):
     """Скачивает тайлы набора и возвращает пути для чтения GDAL.
 
     Файлы кладутся в кэш, поэтому повторная сборка проекта не качает их
     заново.  ``on_bytes`` получает длину каждой прочитанной порции.
+    ``on_tile`` — сколько тайлов уже готово и сколько их всего.
     """
     dataset = DATASET_BY_KEY[dataset_key]
     folder = Path(tile_dir) / dataset_key
     result = []
-    for tile, file_id in tile_sources(catalogue, dataset_key, tiles):
+    sources = tile_sources(catalogue, dataset_key, tiles)
+    total = len(sources)
+    if on_tile is not None:
+        on_tile(0, total)
+    for tile, file_id in sources:
         if cancel is not None and cancel.is_set():
             raise InterruptedError("DEM download cancelled")
         folder.mkdir(parents=True, exist_ok=True)
@@ -525,4 +530,6 @@ def tile_paths(catalogue, tile_dir, dataset_key, tiles, progress=None,
         ):
             path = hgt_vrt(target, dataset.step, dataset.samples)
         result.append((tile, path))
+        if on_tile is not None:
+            on_tile(len(result), total)
     return result
