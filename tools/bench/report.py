@@ -19,7 +19,8 @@ END = "<!-- bench:end -->"
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--csv", required=True)
+    parser.add_argument("--csv", required=True, nargs="+",
+                        help="один или несколько CSV серий")
     parser.add_argument("--md", required=True)
     return parser.parse_args()
 
@@ -124,8 +125,10 @@ def build_table(rows):
 
 def main():
     args = parse_args()
-    with Path(args.csv).open(encoding="utf-8", newline="") as handle:
-        rows = list(csv.DictReader(handle))
+    rows = []
+    for path in args.csv:
+        with Path(path).open(encoding="utf-8", newline="") as handle:
+            rows.extend(csv.DictReader(handle))
     table = build_table(rows)
 
     md = Path(args.md)

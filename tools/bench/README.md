@@ -19,9 +19,13 @@ python3 tools/bench/series.py \
     --dates 2026-12-02,2026-11-30,2026-11-28 --pc PC2
 
 python3 tools/bench/report.py \
-    --csv docs/benchmarks/data/antalya-west-pc2.csv \
+    --csv docs/benchmarks/data/antalya-west-pc1.csv \
+          docs/benchmarks/data/antalya-west-pc2.csv \
     --md docs/benchmarks/antalya-west.md
 ```
+
+`report.py` принимает несколько CSV: в таблицу попадают строки всех
+перечисленных машин, сравнение «предыдущая строка» идёт внутри ПК.
 
 Данные для `prepare.py` лежат вне репозитория. Каталог стенда задаётся
 переменной `QGIS_XTOPO_BENCH_DATA` или `--data-dir`; если ни то, ни

@@ -114,6 +114,7 @@ python3 tools/bench/setup_data.py
 python3 tools/bench/series.py --dates 2026-12-02 --pc PC1
 python3 tools/bench/report.py \
     --csv docs/benchmarks/data/antalya-west-pc1.csv \
+          docs/benchmarks/data/antalya-west-pc2.csv \
     --md docs/benchmarks/antalya-west.md
 ```
 
@@ -131,7 +132,8 @@ python3 tools/bench/series.py \
 
 # таблица в отчёт
 python3 tools/bench/report.py \
-    --csv docs/benchmarks/data/antalya-west-pc2.csv \
+    --csv docs/benchmarks/data/antalya-west-pc1.csv \
+          docs/benchmarks/data/antalya-west-pc2.csv \
     --md docs/benchmarks/antalya-west.md
 ```
 
