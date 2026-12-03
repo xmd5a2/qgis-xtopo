@@ -61,6 +61,15 @@ def group_rows(rows):
 
 def build_table(rows):
     groups = group_rows(rows)
+    # Коммиты одного дня идут в порядке CSV, а не по хэшу: при ручном
+    # объединении строк «до/после» хэш нового коммита может оказаться
+    # между старыми, и сравнение с предыдущей строкой станет неверным.
+    order = {}
+    for row in rows:
+        if row.get("status") != "ok":
+            continue
+        key = (row["pc"], row["date"], row["commit"])
+        order.setdefault(key, len(order))
     previous = {}
     lines = [
         "| ПК | Дата | Коммит | Версия | Запросов | Подготовка, с | "
@@ -68,7 +77,9 @@ def build_table(rows):
         "Память рендера (PSS), МБ | Слоёв | Примечание |",
         "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
-    for key in sorted(groups):
+    for key in sorted(
+            groups,
+            key=lambda item: (item[0], item[1], order.get(item, len(order)))):
         pc, date, commit = key
         prep = groups[key]["prepare"]
         render = groups[key]["render"]
