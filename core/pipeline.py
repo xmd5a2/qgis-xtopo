@@ -3305,8 +3305,41 @@ def _oriented_ring(ring, clockwise):
 
     if _ring_is_clockwise(ring) == clockwise:
         return ring.Clone()
+    count = ring.GetPointCount()
+    if count < 4:
+        # Вырожденное кольцо: точек мало, прежний обход короче.
+        result = ogr.Geometry(ogr.wkbLinearRing)
+        for index in range(count - 1, -1, -1):
+            x, y = ring.GetPoint(index)[:2]
+            result.AddPoint_2D(x, y)
+        return result
+    # Разворот через WKB: GetPoints — один вызов вместо GetPoint на
+    # каждую точку.  На кольце страны из 73 тыс. точек цикл вызовов
+    # занимал секунды, пока другие слои держали GIL.  Координаты
+    # остаются двумерными, как у AddPoint_2D.
+    import struct
+    from array import array
+
+    points = ring.GetPoints()
+    flat = array("d")
+    for x, y, *_rest in reversed(points):
+        flat.append(x)
+        flat.append(y)
+    wkb = (
+        b"\x01"
+        + struct.pack("<II", ogr.wkbLineString, len(points))
+        + flat.tobytes()
+    )
+    line = ogr.CreateGeometryFromWkb(wkb)
+    if line is not None:
+        try:
+            polygon = ogr.ForceToPolygon(line)
+        except Exception:  # noqa: BLE001 - ниже прежний путь
+            polygon = None
+        if polygon is not None and polygon.GetGeometryCount() == 1:
+            return polygon.GetGeometryRef(0).Clone()
     result = ogr.Geometry(ogr.wkbLinearRing)
-    for index in range(ring.GetPointCount() - 1, -1, -1):
+    for index in range(count - 1, -1, -1):
         x, y = ring.GetPoint(index)[:2]
         result.AddPoint_2D(x, y)
     return result

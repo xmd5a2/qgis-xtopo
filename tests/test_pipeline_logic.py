@@ -2405,6 +2405,63 @@ class AdminNameFallbackTest(unittest.TestCase):
         self.assertFalse(_ring_is_clockwise(oriented.GetGeometryRef(0)))
         self.assertTrue(_ring_is_clockwise(oriented.GetGeometryRef(1)))
 
+    def test_oriented_ring_bulk_reversal_matches_pointwise(self):
+        """Разворот через WKB совпадает с обходом точек побайтно."""
+        import math
+
+        from qgis_xtopo.core.pipeline import _oriented_ring, _ring_is_clockwise
+
+        def pointwise(source):
+            result = ogr.Geometry(ogr.wkbLinearRing)
+            for index in range(source.GetPointCount() - 1, -1, -1):
+                x, y = source.GetPoint(index)[:2]
+                result.AddPoint_2D(x, y)
+            return result
+
+        def ring(points, dimension=3):
+            result = ogr.Geometry(ogr.wkbLinearRing)
+            for point in points:
+                if dimension == 4:
+                    result.AddPointZM(*point)
+                elif dimension == 3:
+                    result.AddPoint(*point)
+                else:
+                    result.AddPoint_2D(*point)
+            return result
+
+        def wkb(source):
+            polygon = ogr.Geometry(ogr.wkbPolygon)
+            polygon.AddGeometry(source)
+            return polygon.ExportToWkb()
+
+        circle = [
+            (
+                round(math.cos(index * 0.002) * 10, 12),
+                round(math.sin(index * 0.002) * 10, 12),
+                float(index % 17),
+            )
+            for index in range(3000)
+        ]
+        circle.append(circle[0])
+        cases = [
+            ring([(0, 0), (0, 1), (1, 1), (1, 0), (0, 0)], 2),
+            ring([(0, 0, 5), (0, 1, 6), (1, 1, 7), (1, 0, 8), (0, 0, 5)], 3),
+            ring(
+                [(0, 0, 5, 1), (0, 1, 6, 2), (1, 1, 7, 3),
+                 (1, 0, 8, 4), (0, 0, 5, 1)],
+                4,
+            ),
+            ring([(0, 0), (1, 1), (0, 0)], 2),
+            ring([(0, 0), (0, 0), (0, 0), (0, 0)], 2),
+            ring(circle, 3),
+        ]
+        for source in cases:
+            clockwise = not _ring_is_clockwise(source)
+            self.assertEqual(
+                wkb(pointwise(source)),
+                wkb(_oriented_ring(source, clockwise)),
+            )
+
     def test_historic_and_disputed_relations_are_skipped(self):
         """Исторические и спорные границы не дают названий и участков."""
         from qgis_xtopo.core.pipeline import _parse_admin_relation_tags
