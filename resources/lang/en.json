@@ -728,6 +728,7 @@
   "osmium: поиск горных массивов в {} ({}/{})…": "osmium: searching mountain ranges in {} ({}/{})…",
   "{}: файл читается целиком (горные массивы, геометрия вне области)": "{}: reading the whole file (mountain ranges, geometry outside the extent)",
   "PBF: индекс GDAL не справился с повторяющимися id, файл читается заново без индекса": "PBF: the GDAL index could not handle duplicate ids, reading the file again without the index",
+  "PBF: локальный вырез читается целиком, без osmium extract": "PBF: the local extract is read whole, without osmium extract",
   "{}: отброшено {} объектов без полигональной геометрии": "{}: dropped {} features without polygon geometry",
   "SliceOSM: загрузка карты плотности узлов": "SliceOSM: loading the node density map",
   "SliceOSM: в очереди {} заданий": "SliceOSM: {} jobs queued",

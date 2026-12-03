@@ -1546,6 +1546,52 @@ def _expected_objects(source, bbox):
 # прежним путём: на малом вырезе резка osmium-ом и склейка дороже самого
 # чтения (10 МБ — 6,5 с против 8,4 с, 31 МБ — 28,6 с против 28,4 с).
 PARALLEL_MIN_BYTES = 32 * 1024 * 1024
+
+# Локальный вырез и SliceOSM уже обрезаны по области: вырезка osmium
+# только повторяет эту работу.  На файле 9,9 МБ чтение целиком заняло
+# 5,7 с против 9,2 с с вырезкой, данные совпали; на 31 МБ — 27,8 против
+# 31,3 с.  На 55 МБ вырезка снова выигрывает (31,1 против 39,6 с),
+# поэтому есть предел размера.
+DIRECT_READ_MODES = ("pbf", "slice", "local", "ssh")
+DIRECT_READ_MAX_BYTES = 32 * 1024 * 1024
+
+
+def _direct_source_read(config, paths, bbox):
+    """Можно ли читать исходный PBF целиком, без вырезки osmium."""
+    if getattr(config, "source_mode", "") not in DIRECT_READ_MODES:
+        return False
+    if not paths:
+        return False
+    from .pbf_fast import _header_bbox
+
+    padded = osmium_prefilter.padded_bbox(bbox)
+    for source in paths:
+        path = Path(source)
+        if not path.name.lower().endswith(".pbf"):
+            return False
+        try:
+            if path.stat().st_size > DIRECT_READ_MAX_BYTES:
+                return False
+            with path.open("rb") as handle:
+                box = _header_bbox(handle)
+        except OSError:
+            return False
+        if box is None:
+            # У выреза, склеенного из extract и covering, заголовка с
+            # рамкой нет; размер уже проверен выше.
+            continue
+        left, right, top, bottom = box
+        # Порядок padded_bbox — (lon_min, lat_min, lon_max, lat_max).
+        if not (
+            left >= padded[0] - 1e-7
+            and right <= padded[2] + 1e-7
+            and bottom >= padded[1] - 1e-7
+            and top <= padded[3] + 1e-7
+        ):
+            return False
+    return True
+
+
 PARALLEL_MAX_WORKERS = 4
 PARALLEL_WORKER_BYTES = 1024 ** 3
 _ID_PATTERN = re.compile(rb'"@id":"([^"]+)"')
@@ -2349,12 +2395,35 @@ def prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
             for item in (sources or [config.pbf_path])
         ]
         temporary = []
+        direct_temporary = []
         unfiltered = set()
         if use_osmium and paths:
-            paths, temporary, covering = osmium_prefilter.prefilter_sources(
-                paths, bbox, config, progress=progress, cancel=cancel
-            )
-            unfiltered = {str(Path(item).expanduser()) for item in covering}
+            if _direct_source_read(config, paths, bbox):
+                if progress:
+                    progress(
+                        "PBF: локальный вырез читается целиком, "
+                        "без osmium extract"
+                    )
+                covering, direct_temporary = (
+                    osmium_prefilter.covering_sources(
+                        paths, bbox, config, progress=progress,
+                        cancel=cancel,
+                    )
+                )
+                paths = list(paths) + [Path(item) for item in covering]
+                unfiltered = {
+                    str(Path(item).expanduser()) for item in covering
+                }
+            else:
+                paths, temporary, covering = (
+                    osmium_prefilter.prefilter_sources(
+                        paths, bbox, config, progress=progress,
+                        cancel=cancel,
+                    )
+                )
+                unfiltered = {
+                    str(Path(item).expanduser()) for item in covering
+                }
         field_sets = _default_field_sets(query_names, field_sets)
         # Параллельное чтение режет уже вырезанный osmium-ом файл.  Если
         # вырезка не состоялась (нет osmium, не хватает памяти, откат
@@ -2395,7 +2464,12 @@ def prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
                     field_sets=field_sets,
                 )
         dataset.temp_files.extend(temporary)
+        dataset.temp_files.extend(direct_temporary)
         return dataset
+    except Exception:
+        for item in direct_temporary:
+            Path(item).unlink(missing_ok=True)
+        raise
     finally:
         _set_osm_config(previous)
 

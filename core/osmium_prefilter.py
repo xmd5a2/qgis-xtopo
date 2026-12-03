@@ -284,6 +284,83 @@ def _store_cache(path, cache_path):
         temporary.unlink(missing_ok=True)
 
 
+def covering_sources(paths, bbox, config, progress=None, cancel=None):
+    """Ищет горные массивы без вырезки области.
+
+    Небольшой локальный вырез или SliceOSM читается целиком быстрее, чем
+    ``osmium extract``: файл уже обрезан по нужной области.  Но покрытие
+    ``region:type=mountain_area``/``natural=massif`` драйвер теряет, если
+    геометрия лежит за пределами области, поэтому отдельный проход
+    ``tags-filter`` остаётся.
+
+    Возвращает ``(пути покрытия, временные файлы)``.  При ошибке —
+    пустые списки: чтение источника от этого не зависит.
+    """
+    original = [str(item) for item in paths]
+    if not original:
+        return [], []
+    executable = osmium_tool.find_osmium(config.temp_dir)
+    if not executable:
+        return [], []
+    directory = _temporary_dir(config)
+    cache_dir = Path(config.osmium_cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    temporary = []
+    covering = []
+    try:
+        for position, source in enumerate(original, 1):
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("PBF processing cancelled")
+            if not _is_pbf(source):
+                continue
+            stem = Path(source).stem.replace(".", "_")
+            covering_path = (
+                directory / f"{stem}_{position}_covering.osm.pbf"
+            )
+            cached = _cache_paths(source, bbox, executable, cache_dir)
+            if (
+                cached is not None
+                and cached[1].exists()
+                and cached[1].stat().st_size
+            ):
+                shutil.copy2(cached[1], covering_path)
+            else:
+                if progress:
+                    progress(
+                        f"osmium: поиск горных массивов в "
+                        f"{Path(source).name} "
+                        f"({position}/{len(original)})…"
+                    )
+                osmium_tool.run(
+                    executable,
+                    [
+                        "tags-filter",
+                        source,
+                        *COVERING_EXPRESSIONS,
+                        "-o", str(covering_path),
+                        "--overwrite",
+                    ],
+                    cancel=cancel,
+                )
+                try:
+                    _store_cache(
+                        covering_path, cached[1] if cached else None
+                    )
+                except OSError:
+                    pass  # кэш не обязателен: покрытие уже готово
+            temporary.append(covering_path)
+            covering.append(str(covering_path))
+    except InterruptedError:
+        for path in temporary:
+            Path(path).unlink(missing_ok=True)
+        raise
+    except Exception:  # noqa: BLE001 - источник прочитается и без покрытия
+        for path in temporary:
+            Path(path).unlink(missing_ok=True)
+        return [], []
+    return covering, [str(path) for path in temporary]
+
+
 def prefilter_sources(paths, bbox, config, progress=None, cancel=None):
     """Готовит уменьшенные копии исходных выгрузок.
 

@@ -1745,3 +1745,101 @@ class ParallelGateTest(unittest.TestCase):
                     sources=[str(source)],
                 )
             parallel.assert_not_called()
+
+
+class DirectSourceReadTest(unittest.TestCase):
+    def test_small_local_extract_is_read_directly(self):
+        from qgis_xtopo.core.pbf_source import _direct_source_read
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.osm.pbf"
+            source.write_bytes(b"not a real pbf")
+            config = Config(source_mode="pbf")
+            self.assertTrue(_direct_source_read(
+                config, [source], BBox(1.0, 2.0, 3.0, 4.0)
+            ))
+
+    def test_large_file_still_uses_extraction(self):
+        from qgis_xtopo.core import pbf_source
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.osm.pbf"
+            source.write_bytes(b"x" * 64)
+            config = Config(source_mode="pbf")
+            with mock.patch.object(
+                pbf_source, "DIRECT_READ_MAX_BYTES", 16
+            ):
+                self.assertFalse(pbf_source._direct_source_read(
+                    config, [source], BBox(1.0, 2.0, 3.0, 4.0)
+                ))
+
+    def test_geofabrik_mode_always_extracts(self):
+        from qgis_xtopo.core.pbf_source import _direct_source_read
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.osm.pbf"
+            source.write_bytes(b"not a real pbf")
+            config = Config(source_mode="geofabrik")
+            self.assertFalse(_direct_source_read(
+                config, [source], BBox(1.0, 2.0, 3.0, 4.0)
+            ))
+
+    def test_header_bbox_must_fit_padded_area(self):
+        from qgis_xtopo.core.pbf_source import _direct_source_read
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.osm.pbf"
+            source.write_bytes(b"not a real pbf")
+            config = Config(source_mode="pbf")
+            bbox = BBox(1.0, 2.0, 3.0, 4.0)
+            with mock.patch(
+                "qgis_xtopo.core.pbf_fast._header_bbox",
+                return_value=(0.0, 10.0, 10.0, 0.0),
+            ):
+                self.assertFalse(_direct_source_read(
+                    config, [source], bbox
+                ))
+            with mock.patch(
+                "qgis_xtopo.core.pbf_fast._header_bbox",
+                return_value=(1.5, 2.5, 3.5, 2.5),
+            ):
+                self.assertTrue(_direct_source_read(
+                    config, [source], bbox
+                ))
+
+    def test_direct_path_keeps_covering_filter(self):
+        from qgis_xtopo.core.pbf_source import PbfDataset
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.osm.pbf"
+            config = Config(
+                qgis_projects_dir=str(Path(directory) / "projects"),
+                source_mode="pbf",
+            )
+            config.ensure_directories()
+            covering = [str(Path(directory) / "covering.osm.pbf")]
+            with mock.patch(
+                "qgis_xtopo.core.pbf_source._direct_source_read",
+                return_value=True,
+            ), mock.patch(
+                "qgis_xtopo.core.osmium_prefilter.prefilter_sources",
+            ) as prefilter, mock.patch(
+                "qgis_xtopo.core.osmium_prefilter.covering_sources",
+                return_value=(covering, []),
+            ) as covering_call, mock.patch(
+                "qgis_xtopo.core.pbf_source._prepare_dataset",
+                return_value=PbfDataset({}),
+            ) as prepare:
+                prepare_dataset(
+                    config, BBox(1.0, 2.0, 3.0, 4.0), ["peak"],
+                    query_texts={"peak": 'node["natural"="peak"];'},
+                    sources=[str(source)],
+                )
+            prefilter.assert_not_called()
+            covering_call.assert_called_once()
+            paths = prepare.call_args.kwargs["sources"]
+            self.assertEqual(
+                [Path(item).name for item in paths],
+                ["source.osm.pbf", "covering.osm.pbf"],
+            )
+
