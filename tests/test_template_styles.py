@@ -2479,6 +2479,132 @@ class TowerCommunicationScaleTest(unittest.TestCase):
                     )
 
 
+class RunwayScaleTest(unittest.TestCase):
+    """Взлётные полосы скрываются на обзоре по уровню детализации.
+
+    Ближе 1:300k полосы видны при любом LOD, на 300k–500k — с LOD 4,
+    на 500k–700k — с LOD 5, на 700k–1M — с LOD 6, мельче 1:1M — нигде.
+    Условие одинаковое у линейного и площадного слоёв. Линейная полоса
+    на 1:300k+ тоньше, чем в полосе 100k–300k.
+    """
+
+    WAY = "aeroway runway way"
+    POLYGON = "aeroway runway polygon"
+    CHECKS = (
+        (25000, 2, True),
+        (299999, 2, True),
+        (300000, 3, False),
+        (300000, 4, True),
+        (499999, 4, True),
+        (500000, 4, False),
+        (500000, 5, True),
+        (699999, 5, True),
+        (700000, 5, False),
+        (700000, 6, True),
+        (999999, 6, True),
+        (1000000, 6, False),
+        (2000000, 6, False),
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        from tests import qgis_app
+
+        cls.app = qgis_app()
+        cls.root = _template_root()
+
+    def _layer(self, name):
+        return next(
+            layer for layer in self.root.iter("maplayer")
+            if layer.findtext("layername") == name
+        )
+
+    @staticmethod
+    def _bounds(rule):
+        lower = float(rule.get("scalemindenom") or 0)
+        upper = float(rule.get("scalemaxdenom") or 0)
+        return (0.0 if lower <= 1.0 else lower), upper
+
+    def _rule_at(self, name, scale):
+        rules = self._layer(name).find("renderer-v2/rules").findall("rule")
+        if name == self.WAY:
+            branches = [
+                rule for rule in rules
+                if (rule.get("filter") or "") == "aeroway = 'runway'"
+            ]
+            self.assertEqual(len(branches), 1)
+            rules = branches[0].findall("rule")
+        for rule in rules:
+            lower, upper = self._bounds(rule)
+            if lower <= scale and (not upper or scale < upper):
+                return rule
+        return None
+
+    def _visible(self, rule, scale, lod):
+        if rule is None:
+            return False
+        from qgis.core import (
+            QgsExpression, QgsExpressionContext, QgsExpressionContextScope,
+            QgsFeature, QgsField, QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        expression = QgsExpression(rule.get("filter") or "")
+        self.assertFalse(
+            expression.hasParserError(), expression.parserErrorString()
+        )
+        context = QgsExpressionContext()
+        scope = QgsExpressionContextScope("runway")
+        scope.setVariable("level_of_detail", lod)
+        scope.setVariable("map_scale", scale)
+        context.appendScope(scope)
+        fields = QgsFields()
+        fields.append(QgsField("abandoned", QVariant.String))
+        fields.append(QgsField("disused", QVariant.String))
+        feature = QgsFeature(fields)
+        feature.setAttribute("abandoned", "")
+        feature.setAttribute("disused", "")
+        context.setFeature(feature)
+        return bool(expression.evaluate(context))
+
+    def test_visibility_matrix_for_both_layers(self):
+        for name in (self.WAY, self.POLYGON):
+            for scale, lod, expected in self.CHECKS:
+                with self.subTest(layer=name, scale=scale, lod=lod):
+                    rule = self._rule_at(name, scale)
+                    self.assertEqual(
+                        self._visible(rule, scale, lod), expected,
+                        (name, scale, lod),
+                    )
+
+    def test_coarse_band_is_thinner(self):
+        """На 1:300k+ линейная полоса тоньше полосы 100k–300k."""
+        layer = self._layer(self.WAY)
+        renderer = layer.find("renderer-v2")
+        symbols = {
+            symbol.get("name"): symbol
+            for symbol in renderer.find("symbols")
+        }
+        fine = self._rule_at(self.WAY, 200000)
+        coarse = self._rule_at(self.WAY, 500000)
+        self.assertIsNotNone(fine)
+        self.assertIsNotNone(coarse)
+
+        def widths(rule):
+            return [
+                float(option.get("value"))
+                for option in symbols[rule.get("symbol")].iter("Option")
+                if option.get("name") == "line_width"
+            ]
+
+        fine_widths = widths(fine)
+        coarse_widths = widths(coarse)
+        self.assertEqual(coarse_widths, [0.46, 0.26])
+        self.assertEqual(len(fine_widths), len(coarse_widths))
+        for fine_width, coarse_width in zip(fine_widths, coarse_widths):
+            self.assertLess(coarse_width, fine_width)
+
+
 class VillageOverviewTest(unittest.TestCase):
     """Видимость деревень по масштабу и уровню детализации.
 
