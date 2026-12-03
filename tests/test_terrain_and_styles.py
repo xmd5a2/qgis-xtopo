@@ -551,6 +551,77 @@ class CliffRecipeTest(unittest.TestCase):
         self.assertIn("cliff_lines", render_fields.LENGTH_LAYERS)
 
 
+class MeasuredFieldTest(unittest.TestCase):
+    """Метрика линий пишется в колонку, не переписывая геометрию."""
+
+    def _layer(self, path, geometry_type, geometry):
+        from osgeo import ogr, osr
+
+        ogr.UseExceptions()
+        dataset = ogr.GetDriverByName("SQLite").CreateDataSource(str(path))
+        srs = osr.SpatialReference()
+        srs.ImportFromEPSG(4326)
+        layer = dataset.CreateLayer("test", srs, geometry_type)
+        feature = ogr.Feature(layer.GetLayerDefn())
+        feature.SetGeometry(geometry)
+        layer.CreateFeature(feature)
+        dataset = None
+
+    def test_length_field_keeps_geometry_blob(self):
+        import sqlite3
+
+        from osgeo import ogr
+
+        from qgis_xtopo.core import length_field
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "line.sqlite"
+            line = ogr.Geometry(ogr.wkbLineString)
+            line.AddPoint(30.0, 36.0)
+            line.AddPoint(30.1, 36.1)
+            self._layer(path, ogr.wkbLineString, line)
+            before = sqlite3.connect(str(path)).execute(
+                "SELECT GEOMETRY FROM test"
+            ).fetchone()[0]
+
+            self.assertTrue(length_field.add_length_field(path))
+            connection = sqlite3.connect(str(path))
+            geometry, stored = connection.execute(
+                "SELECT GEOMETRY, len_m FROM test"
+            ).fetchone()
+            connection.close()
+            self.assertEqual(geometry, before)
+            dataset = ogr.Open(str(path))
+            area = length_field.distance_area(dataset.GetLayer(0))
+            self.assertAlmostEqual(
+                stored, length_field.length_meters(line, area), places=9,
+            )
+            dataset = None
+            # Повторный вызов ничего не меняет.
+            self.assertFalse(length_field.add_length_field(path))
+
+    def test_point_layer_gets_no_length_field(self):
+        import sqlite3
+
+        from osgeo import ogr
+
+        from qgis_xtopo.core import length_field
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "point.sqlite"
+            point = ogr.Geometry(ogr.wkbPoint)
+            point.AddPoint(30.0, 36.0)
+            self._layer(path, ogr.wkbPoint, point)
+
+            self.assertFalse(length_field.add_length_field(path))
+            columns = [
+                row[1] for row in sqlite3.connect(str(path)).execute(
+                    "PRAGMA table_info(test)"
+                )
+            ]
+            self.assertNotIn(length_field.LENGTH_FIELD, columns)
+
+
 class AreaLayerGeometryTest(unittest.TestCase):
     """Площадные слои не должны объявлять линейную геометрию."""
 
