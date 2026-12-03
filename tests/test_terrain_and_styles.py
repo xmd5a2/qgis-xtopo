@@ -2108,9 +2108,11 @@ class IsolineDensityPanelTest(unittest.TestCase):
         self.project = QgsProject.instance()
         self.project.clear()
         self.layers = []
+        missing = []
         for name in pp.ALL_ISOLINE_LAYERS:
             objects = pp._template_layer_objects(name)
             if objects is None:
+                missing.append(name)
                 continue
             renderer, labeling = objects
             layer = QgsVectorLayer(
@@ -2120,6 +2122,11 @@ class IsolineDensityPanelTest(unittest.TestCase):
             layer.setLabeling(labeling)
             self.project.addMapLayer(layer)
             self.layers.append(layer)
+        if missing:
+            self.skipTest(
+                "слои изолиний не прочитаны из шаблона: "
+                + ", ".join(missing)
+            )
         self.panel = pp.ProjectPanel(None)
         self.panel._rebuild_rules()
 

@@ -46,6 +46,7 @@
   "Недостаточно места для рельефа: нужно ≈{}, свободно {}. Подготовка может прерваться.": "Not enough space for terrain: ≈{} is needed, {} is free. The preparation may stop.",
   "Недостаточно места для растра {}: нужно ≈{}, свободно {}.": "Not enough space for the raster {}: ≈{} is needed, {} is free.",
   "Недостаточно места для файла {}: нужно ≈{}, свободно {}.": "Not enough space for the file {}: ≈{} is needed, {} is free.",
+  "Недостаточно места для склейки частей PBF: нужно ≈{}, свободно {}.": "Not enough space to merge the PBF parts: ≈{} is needed, {} is free.",
   "Недостаточно места на диске при записи {}: свободно {}": "Not enough disk space while writing {}: {} is free",
   "Каталог DEM": "DEM directory",
   "Каталог DEM:": "DEM directory:",

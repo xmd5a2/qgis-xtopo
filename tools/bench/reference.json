@@ -16,7 +16,7 @@
     42.2,
     49.5
   ],
-  "data_dir": "/home/xmd5a/Dropbox/qgis-xtopo-bench-data",
+  "data_dir": "",
   "source": {
     "type": "pbf",
     "file": "antalya-west-2026-11-07.osm.pbf",

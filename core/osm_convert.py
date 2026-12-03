@@ -116,14 +116,6 @@ class FieldNames:
             return properties
         return resolved
 
-    def renames(self):
-        """Переименования, накопленные для полей слоя."""
-        return {
-            source: target
-            for source, target in self._mapping.items()
-            if source != target
-        }
-
 
 def _is_area(tags):
     """Площадной ли замкнутый way.

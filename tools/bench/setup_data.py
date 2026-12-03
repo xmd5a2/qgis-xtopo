@@ -31,8 +31,9 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", default=None,
                         help="каталог данных; по умолчанию "
-                             "QGIS_XTOPO_BENCH_DATA или data_dir из "
-                             "reference.json")
+                             "QGIS_XTOPO_BENCH_DATA, data_dir из "
+                             "reference.json или "
+                             "~/.cache/qgis-xtopo-bench/data")
     parser.add_argument("--reference", default=str(BENCH / "reference.json"))
     parser.add_argument("--copy-from",
                         help="каталог, откуда скопировать готовые файлы")

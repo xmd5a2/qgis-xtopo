@@ -47,8 +47,9 @@ def parse_args():
     parser.add_argument("--reference", default=str(BENCH / "reference.json"))
     parser.add_argument("--data-dir", default=None,
                         help="каталог с вырезом PBF и SRTM; по умолчанию "
-                             "QGIS_XTOPO_BENCH_DATA или data_dir из "
-                             "reference.json")
+                             "QGIS_XTOPO_BENCH_DATA, data_dir из "
+                             "reference.json или "
+                             "~/.cache/qgis-xtopo-bench/data")
     parser.add_argument("--work-root",
                         default="~/.cache/qgis-xtopo-bench/work")
     parser.add_argument("--csv", help="CSV с результатами; по умолчанию "
@@ -89,7 +90,11 @@ def verify_data(data_dir, reference):
     for name, wanted in expected.items():
         path = data_dir / name
         if not path.exists():
-            raise SystemExit(f"нет файла данных: {path}")
+            raise SystemExit(
+                f"нет файла данных: {path}\n"
+                "задайте каталог стенда через QGIS_XTOPO_BENCH_DATA "
+                "или --data-dir"
+            )
         actual = _sha256(path)
         if actual != wanted:
             raise SystemExit(
@@ -319,6 +324,9 @@ def main():
             timed_index = run - args.warmups + 1
             work = work_root / "runs" / date / args.pc / f"prepare-{run}"
             out_json = result_dir / f"prepare-{run}.json"
+            # Файл прошлой серии не должен попасть в CSV, если прогон
+            # упадёт до записи результата.
+            out_json.unlink(missing_ok=True)
             command = [
                 sys.executable, str(BENCH / "prepare.py"),
                 "--root", str(tree_dir), "--work", str(work),
@@ -344,7 +352,11 @@ def main():
                 project = data["project"]
             if is_warmup:
                 continue
-            date_rows.append(prepare_row(base, data, timed_index))
+            status = (
+                "error"
+                if data.get("error") or data.get("invalid") else "ok"
+            )
+            date_rows.append(prepare_row(base, data, timed_index, status))
 
         if not project:
             print("  проект не подготовлен, рендер пропущен", flush=True)
@@ -359,6 +371,8 @@ def main():
                 timed_index = run - args.warmups + 1
                 out_dir = result_dir / "render" / str(scale) / f"run-{run}"
                 png = out_dir / "frame.png"
+                baseline_json = out_dir / "baseline.json"
+                baseline_json.unlink(missing_ok=True)
                 command = [
                     sys.executable, str(repo / "tools" / "render_bench.py"),
                     "profile",
@@ -375,7 +389,7 @@ def main():
                 ]
                 log_path = result_dir / "render" / str(scale) / f"run-{run}.log"
                 code = run_command(command, log_path, offline)
-                data = read_json(out_dir / "baseline.json")
+                data = read_json(baseline_json)
                 if data is None:
                     print(f"  рендер 1:{scale} {run}: нет результата, "
                           f"код {code}", flush=True)

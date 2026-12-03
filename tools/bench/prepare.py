@@ -59,8 +59,9 @@ def parse_args():
     parser.add_argument("--project-name", default="bench")
     parser.add_argument("--data-dir", default=None,
                         help="каталог с вырезом PBF и SRTM; по умолчанию "
-                             "QGIS_XTOPO_BENCH_DATA или data_dir из "
-                             "reference.json")
+                             "QGIS_XTOPO_BENCH_DATA, data_dir из "
+                             "reference.json или "
+                             "~/.cache/qgis-xtopo-bench/data")
     parser.add_argument("--reference", default=str(BENCH_DIR / "reference.json"))
     return parser.parse_args()
 
@@ -218,6 +219,9 @@ def main():
         if "Загрузка индекса Geofabrik" in message
         or message.startswith("Скачивание")
         or "скачано" in message.lower()
+        # Полные отношения стран для стороны границы качаются через OSM
+        # API; в офлайновом namespace попытка тоже делает прогон невалидным.
+        or "admin_level: отношение" in message
     ]
     invalid = bool(network) or download_seconds > 0.5
 
@@ -237,7 +241,7 @@ def main():
         "commit": os.environ.get("QGIS_XTOPO_BENCH_COMMIT", ""),
         "version": read_version(root),
         "qgis_version": Qgis.QGIS_VERSION,
-        "bbox": config.bbox,
+        "bbox": list(reference["bbox"]),
         "queries": len(config.array_queries),
         "terrain": True,
         "init_seconds": round(init_seconds, 2),

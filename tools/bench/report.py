@@ -99,7 +99,7 @@ def build_table(rows):
             note.append("тот же коммит")
         if old and prep_seconds and old["prepare"]:
             delta = (prep_seconds / old["prepare"] - 1) * 100
-            if abs(delta) >= 10:
+            if delta >= 10:
                 note.append(f"подготовка {delta:+.0f} %")
         if old:
             for scale in SCALES:

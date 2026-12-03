@@ -23,15 +23,17 @@ python3 tools/bench/report.py \
     --md docs/benchmarks/antalya-west.md
 ```
 
-Данные для `prepare.py` лежат вне репозитория, в
-`/home/xmd5a/Dropbox/qgis-xtopo-bench-data` (для этой машины; на другой
-задайте `QGIS_XTOPO_BENCH_DATA` или `--data-dir`, они важнее `data_dir`
-из `reference.json`): вырез `antalya-west-2026-11-07.osm.pbf` и SRTM
+Данные для `prepare.py` лежат вне репозитория. Каталог стенда задаётся
+переменной `QGIS_XTOPO_BENCH_DATA` или `--data-dir`; если ни то, ни
+другое не задано, используется `~/.cache/qgis-xtopo-bench/data`. В
+`reference.json` абсолютного пути машины, где стенд настраивали, больше
+нет. Нужны вырез `antalya-west-2026-11-07.osm.pbf` и SRTM
 `N36E030.hgt`. Хэши — в `reference.json`. `series.py` сверяет SHA-256 и
 копирует данные в `/dev/shm/qgis-xtopo-bench/data`, чтобы все прогоны
 читали их из RAM (`--no-ram` отключает, `--keep-ram` оставляет копию).
 Скачивание в замер не входит; прогон идёт в `unshare -Urn`, поэтому
-попытка выйти в сеть его роняет.
+попытка выйти в сеть его роняет. Без `unshare` (другая ОС) нужен флаг
+`--no-offline`; без `/proc` и cgroup не будет части метрик памяти.
 
 Каждый прогон запускается в отдельном `systemd-run --user --scope`
 (`MemoryAccounting=yes`), чтобы пик памяти не смешивался с другими

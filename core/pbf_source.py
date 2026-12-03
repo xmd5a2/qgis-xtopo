@@ -1587,11 +1587,29 @@ def _cell_boxes(bbox, count):
     return cells
 
 
+def _parallel_cell_boxes(bbox, count):
+    """Ячейки параллельного чтения: делят область вырезки с запасом.
+
+    osmium оставляет way, у которой хотя бы один узел попал в область.
+    Если резать части ровно по запрошенному bbox, длинные линии и границы
+    с узлами только в запасе исчезают из всех частей.  Ячейки покрывают
+    ту же расширенную область, из которой сделана вырезка.
+    """
+    from .bbox import BBox
+
+    west, south, east, north = osmium_prefilter.padded_bbox(bbox)
+    extent = BBox(
+        max(-180.0, west), max(-90.0, south),
+        min(180.0, east), min(90.0, north),
+    )
+    return _cell_boxes(extent, count)
+
+
 def _split_cells(executable, source, cells, directory, cancel):
     """Вырезает области osmium-ом; части независимы и режутся параллельно."""
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    from .memory import osmium_extract_bytes, worker_cap
+    from .memory import osmium_extract_peak_bytes, worker_cap
 
     def extract(index, cell):
         osmium_tool.run(
@@ -1607,7 +1625,9 @@ def _split_cells(executable, source, cells, directory, cancel):
 
     workers = min(
         len(cells),
-        worker_cap(osmium_extract_bytes(source), cpu_limit=len(cells)),
+        worker_cap(
+            osmium_extract_peak_bytes(source), cpu_limit=len(cells),
+        ),
     )
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         futures = [
@@ -1699,6 +1719,21 @@ def _run_part_workers(jobs, python, env, workers, progress, cancel):
     return [results[index] for index in sorted(results)]
 
 
+def _parallel_order_limit():
+    """Сколько объектов порядка можно собрать без риска OOM.
+
+    Словарь ``@id -> позиция`` на большой стране занимает сотни мегабайт.
+    Ограничение заставляет параллельный путь откатиться на обычное чтение,
+    если порядок не помещается в четверть доступной памяти.
+    """
+    from .memory import memory_state
+
+    _total, available = memory_state()
+    if available is None:
+        return 2_000_000
+    return max(200_000, int(available * 0.25) // 128)
+
+
 def _source_order(config, bbox, query_names, query_texts, source,
                   cancel=None):
     """Порядок объектов в обычном чтении: ``@id -> номер``.
@@ -1741,6 +1776,7 @@ def _source_order(config, bbox, query_names, query_texts, source,
         })
         bbox_geometry = _bbox_geometry(ogr, bbox)
         order = {}
+        order_limit = _parallel_order_limit()
         position = 0
         previous_node = 0
         point_info = layer_info.get("points")
@@ -1797,14 +1833,59 @@ def _source_order(config, bbox, query_names, query_texts, source,
                 continue
             identifier = properties.get("@id")
             if identifier is not None:
-                order.setdefault(identifier, position)
+                if identifier not in order:
+                    if len(order) >= order_limit:
+                        return None
+                    order[identifier] = position
         return order
     finally:
         dataset = None
 
 
+def _check_merge_resources(part_files, merged_dir, order):
+    """Проверяет, что склейка помещается в память и на диск.
+
+    Слой читается в память целиком: строки NDJSON, список и ключи
+    сортировки вместе занимают примерно втрое больше файла.  Сквозные
+    множества ``seen`` и ``written_ids`` растут со всеми слоями, поэтому
+    к оценке добавляется половина суммарного объёма частей.  Если это не
+    помещается в бюджет, лучше сразу вернуться к обычному чтению, чем
+    получить OOM.  На диске одновременно лежат части и слитый файл.
+    """
+    from . import disk_space
+    from .memory import memory_budget
+
+    layer_bytes = {}
+    for files in part_files:
+        for name, path in files.items():
+            try:
+                size = Path(path).stat().st_size
+            except OSError:
+                continue
+            layer_bytes[name] = layer_bytes.get(name, 0) + size
+    total = sum(layer_bytes.values())
+    if total:
+        disk_space.require_space(
+            merged_dir, total,
+            i18n.tr(
+                "Недостаточно места для склейки частей PBF: "
+                "нужно ≈{}, свободно {}."
+            ),
+        )
+    budget = memory_budget()
+    order_bytes = len(order or {}) * 128
+    shared_bytes = total // 2
+    for name, size in sorted(layer_bytes.items()):
+        estimate = size * 3 + shared_bytes + order_bytes
+        if estimate > budget:
+            raise RuntimeError(
+                f"слой {name} не помещается в память при склейке: "
+                f"нужно ~{estimate // (1024 * 1024)} МБ"
+            )
+
+
 def _merge_parts(part_files, merged_dir, marine_relations, cancel,
-                 sorted_parts=None, order=None):
+                 sorted_parts=None, order=None, layer_names=None):
     """Склеивает NDJSON частей, удаляя пограничные дубликаты.
 
     Объект, попавший в две области, записан в обе, но с одинаковыми
@@ -1823,9 +1904,17 @@ def _merge_parts(part_files, merged_dir, marine_relations, cancel,
     полигоном — в обычном чтении этого объекта нет.  Такие полигоны
     отбрасываются: линии не трогаем, их добавляет проход закрытых
     береговых контуров.
+
+    ``layer_names`` — все слои подготовки.  Таблица имён создаётся и для
+    слоя без объектов: иначе восстановление way-членов отношений,
+    дописывающее первый объект уже после склейки, падает на ``KeyError``.
     """
     merged_dir.mkdir(parents=True, exist_ok=True)
-    names = sorted({name for files in part_files for name in files})
+    names = sorted(
+        {name for files in part_files for name in files}
+        | set(layer_names or ())
+    )
+    _check_merge_resources(part_files, merged_dir, order)
     feature_files = {}
     field_names = {name: FieldNames() for name in names}
     seen = set()
@@ -1911,6 +2000,18 @@ def _merge_parts(part_files, merged_dir, marine_relations, cancel,
             target_path.unlink(missing_ok=True)
         else:
             feature_files[name] = target_path
+    if order is not None:
+        missing = [
+            key for key in order
+            if key.encode("utf-8") not in written_ids
+            and key.encode("utf-8") not in marine_relations
+        ]
+        if missing:
+            sample = ", ".join(missing[:3])
+            raise RuntimeError(
+                "склейка частей потеряла объекты порядка: "
+                f"{len(missing)} ({sample})"
+            )
     return (
         feature_files, seen, len(written_ids), marine_skipped, field_names,
     )
@@ -2000,6 +2101,15 @@ def _prepare_parallel(config, bbox, query_names, query_texts, paths,
         # Порядок узлов проверяет проход _source_order; незнакомый
         # объявленный порядок означает, что на него нельзя положиться.
         return None
+    from .memory import (
+        RESERVE_BYTES, TERRAIN_RESERVE_BYTES, osmium_extract_fits,
+    )
+
+    reserve = RESERVE_BYTES
+    if getattr(config, "generate_terrain", False):
+        reserve += TERRAIN_RESERVE_BYTES
+    if not osmium_extract_fits(main, reserve=reserve):
+        return None
     executable = osmium_tool.find_osmium(config.temp_dir)
     if executable is None:
         return None
@@ -2015,7 +2125,7 @@ def _prepare_parallel(config, bbox, query_names, query_texts, paths,
     shutil.rmtree(part_root, ignore_errors=True)
     cells_dir = part_root / "cells"
     cells_dir.mkdir(parents=True)
-    cells = _cell_boxes(bbox, workers)
+    cells = _parallel_cell_boxes(bbox, workers)
     if progress:
         progress(i18n.trf(
             "PBF: параллельное чтение {} частями", len(cells),
@@ -2131,6 +2241,7 @@ def _prepare_parallel(config, bbox, query_names, query_texts, paths,
          field_names) = _merge_parts(
             part_files, merged_dir, marine_bytes, cancel,
             sorted_parts=len(results), order=order,
+            layer_names=field_sets,
         )
         index = QueryIndex({
             name: query_texts[name] for name in query_names
@@ -2203,6 +2314,9 @@ def _prepare_parallel(config, bbox, query_names, query_texts, paths,
                 "WARNING: параллельное чтение PBF: {}; обычное чтение",
                 exc,
             ))
+        # Части склейки — в том же каталоге, куда пишет обычное чтение:
+        # недописанные слои не должны смешаться с результатом отката.
+        shutil.rmtree(config.temp_dir / "pbf", ignore_errors=True)
         return None
     finally:
         shutil.rmtree(part_root, ignore_errors=True)
@@ -2242,10 +2356,16 @@ def prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
             )
             unfiltered = {str(Path(item).expanduser()) for item in covering}
         field_sets = _default_field_sets(query_names, field_sets)
-        dataset = _prepare_parallel(
-            config, bbox, query_names, query_texts, paths, unfiltered,
-            field_sets, progress, cancel,
-        )
+        # Параллельное чтение режет уже вырезанный osmium-ом файл.  Если
+        # вырезка не состоялась (нет osmium, не хватает памяти, откат
+        # use_osmium=False), резать пришлось бы исходную выгрузку и снова
+        # получить тот же OOM — идём обычным путём.
+        dataset = None
+        if temporary:
+            dataset = _prepare_parallel(
+                config, bbox, query_names, query_texts, paths, unfiltered,
+                field_sets, progress, cancel,
+            )
         if dataset is None:
             try:
                 dataset = _prepare_dataset(

@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from qgis_xtopo.core import osmium_tool
 from qgis_xtopo.core.bbox import BBox
 from qgis_xtopo.core.config import Config
 from qgis_xtopo.core.pbf_source import (
@@ -1455,3 +1456,292 @@ class ParallelMergeTest(unittest.TestCase):
         # Отсутствие в порядке не повод выбрасывать линию.
         self.assertIn("way/4", coastline)
         self.assertEqual(written, 3)
+
+    def test_merge_raises_when_source_order_object_missing(self):
+        """Пропажа объекта порядка откатывает параллельное чтение."""
+        import tempfile
+        from pathlib import Path
+
+        from qgis_xtopo.core.pbf_source import _merge_parts
+
+        line = (
+            '{"type":"Feature","properties":{"@id":"node/1"},'
+            '"geometry":{"type":"Point","coordinates":[0,0]}}\n'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            part = root / "part"
+            part.mkdir()
+            path = part / "peak.ndjson"
+            path.write_text(line, encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                _merge_parts(
+                    [{"peak": path}], root / "merged", set(), None,
+                    sorted_parts=1,
+                    order={"node/1": 1, "way/2": 2},
+                )
+
+    def test_merge_creates_field_names_for_all_layers(self):
+        """Восстановленный way-член отношения дописывается без KeyError."""
+        import tempfile
+        from pathlib import Path
+
+        from qgis_xtopo.core.pbf_source import _merge_parts, _write_matches
+
+        line = (
+            '{"type":"Feature","properties":{"@id":"node/1"},'
+            '"geometry":{"type":"Point","coordinates":[0,0]}}\n'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            part = root / "part"
+            part.mkdir()
+            path = part / "peak.ndjson"
+            path.write_text(line, encoding="utf-8")
+            _files, _seen, _written, _skipped, field_names = _merge_parts(
+                [{"peak": path}], root / "merged", set(), None,
+                layer_names=("peak", "water"),
+            )
+            self.assertIn("water", field_names)
+            handles = {}
+            files = {}
+            _write_matches(
+                handles, files, field_names, root / "merged", ["water"],
+                {"@id": "way/9"},
+                '{"type":"LineString","coordinates":[[0,0],[1,1]]}',
+                {"water": None},
+            )
+            for handle in handles.values():
+                handle.close()
+            content = files["water"].read_text(encoding="utf-8")
+        self.assertIn("way/9", content)
+
+    def test_merge_refuses_layer_that_does_not_fit_memory(self):
+        """Склейка, не помещающаяся в бюджет, откатывается до чтения."""
+        import tempfile
+        from pathlib import Path
+
+        from qgis_xtopo.core.pbf_source import _merge_parts
+
+        line = (
+            '{"type":"Feature","properties":{"@id":"node/1"},'
+            '"geometry":{"type":"Point","coordinates":[0,0]}}\n'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            part = root / "part"
+            part.mkdir()
+            path = part / "peak.ndjson"
+            path.write_text(line * 100, encoding="utf-8")
+            with mock.patch(
+                "qgis_xtopo.core.memory.memory_budget", return_value=1000,
+            ):
+                with self.assertRaises(RuntimeError):
+                    _merge_parts(
+                        [{"peak": path}], root / "merged", set(), None,
+                    )
+
+
+class ParallelCellTest(unittest.TestCase):
+    def test_cells_cover_padded_extraction_area(self):
+        """Ячейки делят область с запасом, а не точный bbox."""
+        from qgis_xtopo.core.pbf_source import (
+            _cell_boxes, _parallel_cell_boxes,
+        )
+
+        bbox = BBox(10.0, 20.0, 10.02, 20.02)
+        plain = _cell_boxes(bbox, 4)
+        cells = _parallel_cell_boxes(bbox, 4)
+        self.assertEqual(len(cells), 4)
+        west = min(cell.lon_min for cell in cells)
+        east = max(cell.lon_max for cell in cells)
+        south = min(cell.lat_min for cell in cells)
+        north = max(cell.lat_max for cell in cells)
+        self.assertLessEqual(west, bbox.lon_min)
+        self.assertGreaterEqual(east, bbox.lon_max)
+        self.assertLessEqual(south, bbox.lat_min)
+        self.assertGreaterEqual(north, bbox.lat_max)
+        # Запас 0.3° вокруг области: узлы длинных way за пределами bbox
+        # попадают хоть в одну ячейку.
+        self.assertLess(west, 9.71)
+        self.assertGreater(east, 10.31)
+        self.assertLess(south, 19.71)
+        self.assertGreater(north, 20.31)
+        self.assertLess(west, min(cell.lon_min for cell in plain))
+
+
+PARALLEL_TEST_OSM = """<?xml version='1.0' encoding='UTF-8'?>
+<osm version='0.6' generator='test'>
+  <node id='1' lat='0.0002' lon='-0.2'/>
+  <node id='2' lat='0.0002' lon='0.2'/>
+  <node id='3' lat='0.0003' lon='0.002'/>
+  <node id='4' lat='0.0003' lon='0.008'/>
+  <way id='10'><nd ref='1'/><nd ref='2'/><tag k='highway' v='primary'/></way>
+  <way id='11'><nd ref='3'/><nd ref='4'/><tag k='highway' v='primary'/></way>
+</osm>
+"""
+
+
+@unittest.skipUnless(
+    osmium_tool.find_osmium(), "osmium is not available",
+)
+class ParallelSplitTest(unittest.TestCase):
+    OSM = PARALLEL_TEST_OSM
+
+    def test_split_keeps_way_without_node_inside_bbox(self):
+        """way/10 пересекает bbox, но её узлы лежат только в запасе."""
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        from qgis_xtopo.core.pbf_source import (
+            _parallel_cell_boxes, _split_cells,
+        )
+
+        executable = osmium_tool.find_osmium()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            osm = root / "source.osm"
+            osm.write_text(self.OSM, encoding="utf-8")
+            pbf = root / "source.osm.pbf"
+            subprocess.run(
+                [str(executable), "cat", "-o", str(pbf),
+                 "--overwrite", str(osm)],
+                check=True, capture_output=True,
+            )
+            cells_dir = root / "cells"
+            cells_dir.mkdir()
+            cells = _parallel_cell_boxes(
+                BBox(-0.01, -0.01, 0.01, 0.01), 2,
+            )
+            _split_cells(executable, pbf, cells, cells_dir, None)
+            found = False
+            for cell in sorted(cells_dir.glob("cell_*.osm.pbf")):
+                text = subprocess.run(
+                    [str(executable), "cat", "-f", "opl", str(cell)],
+                    check=True, capture_output=True, text=True,
+                ).stdout
+                found = found or any(
+                    line.startswith("w10 ")
+                    for line in text.splitlines()
+                )
+        self.assertTrue(found)
+
+
+@unittest.skipUnless(
+    osmium_tool.find_osmium(), "osmium is not available",
+)
+class ParallelReadingTest(unittest.TestCase):
+    def test_parallel_read_matches_serial(self):
+        """Параллельное чтение находит ту же way/10, что и обычное."""
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        from qgis_xtopo.core import pbf_source
+        from qgis_xtopo.core.pbf_source import prepare_dataset
+
+        executable = osmium_tool.find_osmium()
+        bbox = BBox(-0.01, -0.01, 0.01, 0.01)
+        query = {"roads": 'way["highway"];'}
+        ids = {}
+        contents = {}
+        messages = {}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            osm = root / "source.osm"
+            osm.write_text(PARALLEL_TEST_OSM, encoding="utf-8")
+            pbf = root / "source.osm.pbf"
+            subprocess.run(
+                [str(executable), "cat", "-o", str(pbf),
+                 "--overwrite", str(osm)],
+                check=True, capture_output=True,
+            )
+            for parallel in (False, True):
+                config = Config(
+                    qgis_projects_dir=str(root / f"p{parallel}"),
+                )
+                config.ensure_directories()
+                log = []
+                patches = [
+                    mock.patch(
+                        "qgis_xtopo.core.osmium_prefilter."
+                        "prefilter_sources",
+                        return_value=(
+                            [str(pbf)],
+                            [str(pbf)] if parallel else [],
+                            [],
+                        ),
+                    ),
+                ]
+                if parallel:
+                    patches += [
+                        mock.patch.object(
+                            pbf_source, "PARALLEL_MIN_BYTES", 0,
+                        ),
+                        mock.patch.object(
+                            pbf_source, "_parallel_worker_count",
+                            return_value=2,
+                        ),
+                    ]
+                for patch in patches:
+                    patch.start()
+                try:
+                    dataset = prepare_dataset(
+                        config, bbox, ["roads"], query_texts=query,
+                        sources=[str(pbf)], progress=log.append,
+                    )
+                finally:
+                    for patch in reversed(patches):
+                        patch.stop()
+                path = dataset.feature_files["roads"]
+                content = path.read_text(encoding="utf-8")
+                contents[parallel] = sorted(content.splitlines())
+                ids[parallel] = sorted(
+                    line.split('"@id":"', 1)[1].split('"', 1)[0]
+                    for line in contents[parallel]
+                    if '"@id":"' in line
+                )
+                messages[parallel] = log
+        self.assertEqual(contents[False], contents[True])
+        self.assertEqual(ids[False], ids[True])
+        self.assertIn("way/10", ids[True])
+        self.assertTrue(any(
+            "PBF: параллельное чтение" in message
+            for message in messages[True]
+        ))
+        self.assertFalse(any(
+            "WARNING: параллельное чтение" in message
+            for message in messages[True]
+        ))
+
+
+class ParallelGateTest(unittest.TestCase):
+    def test_parallel_is_not_started_without_prefilter(self):
+        """Без состоявшейся вырезки исходный PBF читается обычным путём."""
+        import tempfile
+        from pathlib import Path
+
+        from qgis_xtopo.core.pbf_source import PbfDataset, prepare_dataset
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.osm.pbf"
+            source.write_bytes(b"not a real pbf")
+            config = Config(qgis_projects_dir=str(root / "projects"))
+            config.ensure_directories()
+            with mock.patch(
+                "qgis_xtopo.core.osmium_prefilter.prefilter_sources",
+                return_value=([str(source)], [], []),
+            ), mock.patch(
+                "qgis_xtopo.core.pbf_source._prepare_parallel",
+            ) as parallel, mock.patch(
+                "qgis_xtopo.core.pbf_source._prepare_dataset",
+                return_value=PbfDataset({}),
+            ):
+                prepare_dataset(
+                    config, BBox(1.0, 2.0, 3.0, 4.0), ["peak"],
+                    query_texts={"peak": 'node["natural"="peak"];'},
+                    sources=[str(source)],
+                )
+            parallel.assert_not_called()

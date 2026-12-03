@@ -29,9 +29,9 @@
 - рельеф — локальный тайл SRTM `N36E030.hgt`, SHA-256
   `44ec88f8…c074c`.
 
-Файлы лежат в `/home/xmd5a/Dropbox/qgis-xtopo-bench-data/` (для этой
-машины; на другой задайте `QGIS_XTOPO_BENCH_DATA` или `--data-dir` —
-они важнее `data_dir` из `reference.json`). Полная карта Турции и
+Файлы лежат вне репозитория; каталог задаётся переменной
+`QGIS_XTOPO_BENCH_DATA` или `--data-dir` (по умолчанию
+`~/.cache/qgis-xtopo-bench/data`). Полная карта Турции и
 индекс Geofabrik для замера не нужны. Перед серией SHA-256 сверяется с
 `reference.json`, а данные копируются в
 `/dev/shm/qgis-xtopo-bench/data`: все прогоны читают PBF и SRTM из RAM,
