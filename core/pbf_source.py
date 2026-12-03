@@ -1562,6 +1562,11 @@ def _direct_source_read(config, paths, bbox):
         return False
     if not paths:
         return False
+    if len(paths) != 1:
+        # Несколько карт prefilter склеивает apply-changes: последняя
+        # версия объекта важнее первой.  Прямое чтение сохранило бы
+        # порядок файлов и могло бы взять другую версию.
+        return False
     from .pbf_fast import _header_bbox
 
     padded = osmium_prefilter.padded_bbox(bbox)

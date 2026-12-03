@@ -1784,6 +1784,19 @@ class DirectSourceReadTest(unittest.TestCase):
                 config, [source], BBox(1.0, 2.0, 3.0, 4.0)
             ))
 
+    def test_several_maps_are_merged_through_extraction(self):
+        from qgis_xtopo.core.pbf_source import _direct_source_read
+
+        with tempfile.TemporaryDirectory() as directory:
+            first = Path(directory) / "first.osm.pbf"
+            second = Path(directory) / "second.osm.pbf"
+            first.write_bytes(b"not a real pbf")
+            second.write_bytes(b"not a real pbf")
+            config = Config(source_mode="local")
+            self.assertFalse(_direct_source_read(
+                config, [first, second], BBox(1.0, 2.0, 3.0, 4.0)
+            ))
+
     def test_header_bbox_must_fit_padded_area(self):
         from qgis_xtopo.core.pbf_source import _direct_source_read
 
