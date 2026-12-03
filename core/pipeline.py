@@ -3277,8 +3277,16 @@ def _ring_points(line):
 
 
 def _ring_is_clockwise(ring):
-    """Направление линейного кольца OGR по знаку площади."""
+    """Направление линейного кольца OGR по знаку площади.
+
+    ``IsClockwise`` считает тот же знак в C++: на кольце страны из 73 тыс.
+    точек проверка через ``GetPoint`` занимала секунды и держала GIL,
+    пока другие слои ждали.  Для вырожденных колец остаётся прежний
+    расчёт: у пустого кольца ``IsClockwise`` отвечает ``True``.
+    """
     count = ring.GetPointCount()
+    if count >= 4:
+        return bool(ring.IsClockwise())
     area = 0.0
     for index in range(count - 1):
         x1, y1 = ring.GetPoint(index)[:2]
@@ -3320,8 +3328,21 @@ def _oriented_ogr_geometry(geometry):
             geometry.GetGeometryRef(index)
             for index in range(geometry.GetGeometryCount())
         ]
-    result = []
+    # Обычный случай — кольца уже ориентированы: только проверяем их.
+    # Раньше здесь для каждого полигона собиралась новая геометрия,
+    # даже если она тут же выбрасывалась.
     changed = False
+    for polygon in polygons:
+        for index in range(polygon.GetGeometryCount()):
+            ring = polygon.GetGeometryRef(index)
+            if _ring_is_clockwise(ring) != (index > 0):
+                changed = True
+                break
+        if changed:
+            break
+    if not changed:
+        return None
+    result = []
     for polygon in polygons:
         rings = []
         for index in range(polygon.GetGeometryCount()):
@@ -3329,14 +3350,11 @@ def _oriented_ogr_geometry(geometry):
             clockwise = index > 0
             if _ring_is_clockwise(ring) != clockwise:
                 ring = _oriented_ring(ring, clockwise)
-                changed = True
             rings.append(ring)
         oriented = ogr.Geometry(ogr.wkbPolygon)
         for ring in rings:
             oriented.AddGeometry(ring)
         result.append(oriented)
-    if not changed:
-        return None
     if name == "POLYGON":
         return result[0]
     multiple = ogr.Geometry(ogr.wkbMultiPolygon)

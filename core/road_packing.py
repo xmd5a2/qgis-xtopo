@@ -37,6 +37,51 @@ from pathlib import Path
 
 from . import spatialite
 
+_OGR_BINDINGS = None
+
+
+def _ogr_bindings():
+    """Сырые SWIG-функции OGR без обёрток osgeo.ogr.
+
+    Обёртки проверяют тип поля на каждом чтении и регистрируют weakref
+    на каждую геометрию.  На слое здания это десятки тысяч лишних
+    вызовов, поэтому чтение идёт напрямую, как в ``pbf_source``.
+    """
+    global _OGR_BINDINGS
+    if _OGR_BINDINGS is None:
+        try:
+            from osgeo import _ogr as bindings
+        except ImportError:  # pragma: no cover - старые сборки GDAL
+            bindings = False
+        _OGR_BINDINGS = bindings
+    return _OGR_BINDINGS
+
+
+def _field_text(feature, index):
+    """Строковое поле без обёртки osgeo.ogr; None — пустая строка."""
+    if index is None:
+        return ""
+    bindings = _ogr_bindings()
+    if bindings:
+        return bindings.Feature_GetFieldAsString(feature, index)
+    return feature.GetFieldAsString(index)
+
+
+def _feature_geometry(feature):
+    """Геометрия объекта без weakref-обёртки osgeo.ogr."""
+    bindings = _ogr_bindings()
+    if bindings:
+        return bindings.Feature_GetGeometryRef(feature)
+    return feature.GetGeometryRef()
+
+
+def _feature_fid(feature):
+    bindings = _ogr_bindings()
+    if bindings:
+        return bindings.Feature_GetFID(feature)
+    return feature.GetFID()
+
+
 ROAD_LAYERS = ("highway_main", "path", "track", "railway_all")
 SIMPLE_LINE_LAYERS = (
     "stream", "stream_intermittent", "tree_row", "power_minor_line",
@@ -242,7 +287,7 @@ def pack_all(directory, cancel=None, progress=None, skip=()):
 def _feature_text(feature, index):
     if index is None:
         return ""
-    return feature.GetFieldAsString(index).strip()
+    return _field_text(feature, index).strip()
 
 
 def _quote(name):
@@ -293,7 +338,42 @@ def _attribute_values(feature, field_types):
     """Поля первого объекта группы с сохранением типов и NULL."""
     from osgeo import ogr
 
+    bindings = _ogr_bindings()
     values = []
+    if bindings:
+        get_integer = bindings.Feature_GetFieldAsInteger
+        get_integer64 = bindings.Feature_GetFieldAsInteger64
+        get_double = bindings.Feature_GetFieldAsDouble
+        get_string = bindings.Feature_GetFieldAsString
+        is_set = bindings.Feature_IsFieldSet
+        is_null = bindings.Feature_IsFieldNull
+        for index, kind in enumerate(field_types):
+            if kind == ogr.OFTInteger:
+                value = get_integer(feature, index)
+                if value == 0 and (
+                    not is_set(feature, index) or is_null(feature, index)
+                ):
+                    value = None
+            elif kind == ogr.OFTInteger64:
+                value = get_integer64(feature, index)
+                if value == 0 and (
+                    not is_set(feature, index) or is_null(feature, index)
+                ):
+                    value = None
+            elif kind == ogr.OFTReal:
+                value = get_double(feature, index)
+                if value == 0 and (
+                    not is_set(feature, index) or is_null(feature, index)
+                ):
+                    value = None
+            elif kind in (ogr.OFTString, ogr.OFTWideString):
+                value = get_string(feature, index)
+                if value == "" and is_null(feature, index):
+                    value = None
+            else:
+                value = feature.GetField(index)
+            values.append(value)
+        return tuple(values)
     for index, kind in enumerate(field_types):
         if kind == ogr.OFTInteger:
             value = feature.GetFieldAsInteger(index)
@@ -335,7 +415,7 @@ def _name_fields(field_names):
     return result
 
 
-def _geometry_parts(geometry):
+def _geometry_parts(geometry, bindings=None):
     """Линейные части геометрии как объекты OGR.
 
     Безымянные дороги не сливаются: их части просто переносятся в
@@ -344,6 +424,23 @@ def _geometry_parts(geometry):
     времени упаковки.
     """
     if geometry is None or geometry.IsEmpty():
+        return []
+    if bindings:
+        kind = bindings.Geometry_GetGeometryName(geometry)
+        if kind == "LINESTRING":
+            if bindings.Geometry_GetPointCount(geometry) < 2:
+                return []
+            return [bindings.Geometry_Clone(geometry)]
+        if kind in ("MULTILINESTRING", "GEOMETRYCOLLECTION"):
+            parts = []
+            for index in range(
+                bindings.Geometry_GetGeometryCount(geometry)
+            ):
+                parts.extend(_geometry_parts(
+                    bindings.Geometry_GetGeometryRef(geometry, index),
+                    bindings,
+                ))
+            return parts
         return []
     kind = geometry.GetGeometryName()
     if kind == "LINESTRING":
@@ -583,6 +680,9 @@ def _pack_file(path, key_fields, use_names=True, tile_size=None,
     oneway_position = (
         key_fields.index("oneway") if "oneway" in key_fields else None
     )
+    bindings = _ogr_bindings()
+    get_x = bindings.Geometry_GetX if bindings else None
+    get_y = bindings.Geometry_GetY if bindings else None
 
     groups = {}
     processed = 0
@@ -591,22 +691,23 @@ def _pack_file(path, key_fields, use_names=True, tile_size=None,
             if cancel is not None and processed % 1000 == 0 and cancel.is_set():
                 raise InterruptedError("Preparation cancelled")
             processed += 1
-            geometry = feature.GetGeometryRef()
-            parts = _geometry_parts(geometry)
+            geometry = _feature_geometry(feature)
+            parts = _geometry_parts(geometry, bindings)
             if not parts:
                 continue
 
             key_values = tuple(
-                feature.GetFieldAsString(index).strip()
+                _field_text(feature, index).strip()
                 if index is not None else ""
                 for index in key_indexes
             )
             name_value = _feature_text(feature, name_index)
             ref = _feature_text(feature, ref_index)
             if (check_all_names or name_value or ref
-                    or (special_names and feature.GetFID() in special_names)):
+                    or (special_names
+                        and _feature_fid(feature) in special_names)):
                 names = tuple(
-                    feature.GetFieldAsString(index).strip()
+                    _field_text(feature, index).strip()
                     for index in name_indexes
                 )
             else:
@@ -624,9 +725,15 @@ def _pack_file(path, key_fields, use_names=True, tile_size=None,
                 key = ("named",) + key_values + (names, ref)
             else:
                 first = parts[0]
+                if get_x is not None:
+                    x = get_x(first, 0)
+                    y = get_y(first, 0)
+                else:
+                    x = first.GetX(0)
+                    y = first.GetY(0)
                 tile = (
-                    math.floor(first.GetX(0) / tile_size),
-                    math.floor(first.GetY(0) / tile_size),
+                    math.floor(x / tile_size),
+                    math.floor(y / tile_size),
                 )
                 key = ("unnamed",) + key_values + (tile,)
             group = groups.get(key)
@@ -722,9 +829,24 @@ def _write(path, field_definitions, spatial_ref, groups, cancel=None):
     return written
 
 
-def _polygon_parts(geometry):
+def _polygon_parts(geometry, bindings=None):
     """Площадные части геометрии как объекты OGR."""
     if geometry is None or geometry.IsEmpty():
+        return []
+    if bindings:
+        kind = bindings.Geometry_GetGeometryName(geometry)
+        if kind == "POLYGON":
+            return [bindings.Geometry_Clone(geometry)]
+        if kind in ("MULTIPOLYGON", "GEOMETRYCOLLECTION"):
+            parts = []
+            for index in range(
+                bindings.Geometry_GetGeometryCount(geometry)
+            ):
+                parts.extend(_polygon_parts(
+                    bindings.Geometry_GetGeometryRef(geometry, index),
+                    bindings,
+                ))
+            return parts
         return []
     kind = geometry.GetGeometryName()
     if kind == "POLYGON":
@@ -762,7 +884,13 @@ def _area_value(feature, area_index, geometry, factor):
     """Площадь из поля, а при его отсутствии — из геометрии."""
     if area_index is not None:
         try:
-            if feature.IsFieldSetAndNotNull(area_index):
+            bindings = _ogr_bindings()
+            if bindings:
+                if bindings.Feature_IsFieldSetAndNotNull(
+                        feature, area_index):
+                    return bindings.Feature_GetFieldAsDouble(
+                        feature, area_index)
+            elif feature.IsFieldSetAndNotNull(area_index):
                 return feature.GetFieldAsDouble(area_index)
         except Exception:  # noqa: BLE001 - поле могло быть без значения
             pass
@@ -777,9 +905,27 @@ def _area_class(value, thresholds):
     return len(thresholds)
 
 
-def _point_parts(geometry):
+def _point_parts(geometry, bindings=None):
     """Координаты точечной геометрии."""
     if geometry is None or geometry.IsEmpty():
+        return []
+    if bindings:
+        kind = bindings.Geometry_GetGeometryName(geometry)
+        if kind == "POINT":
+            return [(
+                bindings.Geometry_GetX(geometry, 0),
+                bindings.Geometry_GetY(geometry, 0),
+            )]
+        if kind in ("MULTIPOINT", "GEOMETRYCOLLECTION"):
+            points = []
+            for index in range(
+                bindings.Geometry_GetGeometryCount(geometry)
+            ):
+                points.extend(_point_parts(
+                    bindings.Geometry_GetGeometryRef(geometry, index),
+                    bindings,
+                ))
+            return points
         return []
     kind = geometry.GetGeometryName()
     if kind == "POINT":
@@ -831,22 +977,29 @@ def _pack_point_file(path, key_fields, compact=False, cancel=None):
     processed = 0
     feature = None
     geometry = None
+    bindings = _ogr_bindings()
+    get_envelope = (
+        bindings.Geometry_GetEnvelope if bindings else None
+    )
     try:
         for feature in layer:
             if cancel is not None and processed % 1000 == 0 and cancel.is_set():
                 raise InterruptedError("Preparation cancelled")
             processed += 1
-            geometry = feature.GetGeometryRef()
-            points = _point_parts(geometry)
+            geometry = _feature_geometry(feature)
+            points = _point_parts(geometry, bindings)
             if not points:
                 continue
-            minx, maxx, miny, maxy = geometry.GetEnvelope()
+            if get_envelope is not None:
+                minx, maxx, miny, maxy = get_envelope(geometry)
+            else:
+                minx, maxx, miny, maxy = geometry.GetEnvelope()
             tile = (
                 math.floor((minx + maxx) / 2 / tile_size),
                 math.floor((miny + maxy) / 2 / tile_size),
             )
             key_values = tuple(
-                feature.GetFieldAsString(index).strip()
+                _field_text(feature, index).strip()
                 if index is not None else ""
                 for index in key_indexes
             )
@@ -1009,6 +1162,10 @@ def _pack_polygon_file(path, key_fields, thresholds, use_names=True,
             f"{path.name}: area_m2 is required for area packing"
         )
     area_factor = _area_factor(spatial_ref)
+    bindings = _ogr_bindings()
+    get_envelope = (
+        bindings.Geometry_GetEnvelope if bindings else None
+    )
 
     groups = {}
     processed = 0
@@ -1017,22 +1174,23 @@ def _pack_polygon_file(path, key_fields, thresholds, use_names=True,
             if cancel is not None and processed % 1000 == 0 and cancel.is_set():
                 raise InterruptedError("Preparation cancelled")
             processed += 1
-            geometry = feature.GetGeometryRef()
-            parts = _polygon_parts(geometry)
+            geometry = _feature_geometry(feature)
+            parts = _polygon_parts(geometry, bindings)
             if not parts:
                 continue
 
             key_values = tuple(
-                feature.GetFieldAsString(index).strip()
+                _field_text(feature, index).strip()
                 if index is not None else ""
                 for index in key_indexes
             )
             name_value = _feature_text(feature, name_index)
             ref = _feature_text(feature, ref_index)
             if (check_all_names or name_value or ref
-                    or (special_names and feature.GetFID() in special_names)):
+                    or (special_names
+                        and _feature_fid(feature) in special_names)):
                 names = tuple(
-                    feature.GetFieldAsString(index).strip()
+                    _field_text(feature, index).strip()
                     for index in name_indexes
                 )
             else:
@@ -1042,12 +1200,15 @@ def _pack_polygon_file(path, key_fields, thresholds, use_names=True,
             if named:
                 # Именованные части не сливаются: иначе одна подпись
                 # заменит несколько и может уехать на другой полигон.
-                identifier = feature.GetFID()
+                identifier = _feature_fid(feature)
                 if identifier is None or identifier < 0:
                     identifier = processed
                 key = ("named", identifier)
             else:
-                minx, maxx, miny, maxy = geometry.GetEnvelope()
+                if get_envelope is not None:
+                    minx, maxx, miny, maxy = get_envelope(geometry)
+                else:
+                    minx, maxx, miny, maxy = geometry.GetEnvelope()
                 tile = (
                     math.floor((minx + maxx) / 2 / tile_size),
                     math.floor((miny + maxy) / 2 / tile_size),
