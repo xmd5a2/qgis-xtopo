@@ -617,6 +617,7 @@
   "WARNING: очистка названий: {}; шаг пропущен": "WARNING: POI name cleanup: {}; step skipped",
   "{}: высота 0 убрана у {} объектов": "{}: zero elevation cleared for {} features",
   "Пики: без рельефа {}": "Peaks: no terrain data {}",
+  "Пики: процессы не удались ({}); проверка в потоках": "Peaks: worker processes failed ({}); checking in threads",
   "Пики: рельеф не подготовлен, проверка пропущена": "Peaks: terrain is not prepared, check skipped",
   "Пики: рельеф не покрывает охват, проверка пропущена": "Peaks: terrain does not cover the extent, check skipped",
   "Пики: не удалось открыть слой, проверка пропущена": "Peaks: failed to open the layer, check skipped",

@@ -3629,7 +3629,8 @@ def _read_worker_result(text):
 
 def _run_workers(jobs, python, env, workers, progress, cancel,
                  log_prefix="isolines_worker",
-                 progress_template="Contour lines: tile {done} of {total}"):
+                 progress_template="Contour lines: tile {done} of {total}",
+                 on_done=None):
     """Запускает процессы заданий и возвращает их результаты."""
     script = Path(__file__).with_name("terrain_worker.py")
     pending = list(jobs)
@@ -3671,6 +3672,8 @@ def _run_workers(jobs, python, env, workers, progress, cancel,
                     )
                 results.append(result)
                 done += 1
+                if on_done is not None:
+                    on_done(done, len(jobs))
                 if progress and progress_template:
                     progress(
                         progress_template.format(

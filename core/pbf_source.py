@@ -28,6 +28,11 @@ INTERLEAVED_LAYER_ORDER = (
 FILTER_MARGIN_DEGREES = 0.05
 FILTER_MARGIN_RATIO = 0.1
 
+# До какого размера выгрузки way-члены отношений читаются osmium-ом
+# параллельно основному проходу.  На больших файлах словари членов
+# занимают слишком много памяти, и восстановление идёт после чтения.
+EARLY_SOURCE_BYTES = 64 * 1024 * 1024
+
 INTERNAL_FIELDS = {
     "osm_id", "osm_way_id", "z_order", "land_area", "all_tags", "other_tags",
 }
@@ -945,39 +950,34 @@ def _relation_bbox_members(relation, ways, nodes, bbox_geometry):
     return selected, touches or not saw_way
 
 
-def _recover_relation_member_ways(config, index, handles, feature_files,
-                                  field_names, pbf_dir, field_sets, seen,
-                                  paths, bbox_geometry, cancel, progress,
-                                  warnings, admin_relations=None):
-    """Дописывает way-члены отношений, которых не отдал драйвер GDAL.
-
-    Драйвер строит мультиполигон из членов отношения и не возвращает
-    внешние way отдельными объектами.  Если у way есть собственные
-    площадные теги, он пропадает из своего слоя: например, постоянная
-    вода внутри пересыхающего водохранилища остаётся дыркой в отношении.
-    osmium достаёт отношения по тем же тегам, а члены — вместе с ними.
-    Для границ way ищутся и напрямую: член отношения другого уровня
-    (город, admin_level=7) забирается в его геометрию, хотя собственный
-    тег way относится к стране или региону.
-
-    Объект добавляется только в те слои, которые не покрывает полное
-    отношение и в которые его уже не записал основной проход: иначе те
-    же полигоны дублировались бы.  Работает без osmium молча: основной
-    путь чтения PBF от этого не зависит.
-    """
+def _relation_member_inputs(index, field_sets):
+    """Слои и выражения osmium для восстановления way-членов."""
     names = [name for name in RELATION_MEMBER_LAYERS if name in field_sets]
     if not names:
-        return 0
+        return [], []
     expressions = _relation_member_filters(index, names)
     way_names = [
         name for name in names if name in RELATION_MEMBER_WAY_LAYERS
     ]
     expressions += _way_member_filters(index, way_names)
+    return names, expressions
+
+
+def _read_relation_member_ways(config, index, pbf_dir, field_sets, paths,
+                               cancel):
+    """Читает osmium-ом way-члены отношений и их узлы.
+
+    Возвращает ``(nodes, ways, relations, warnings)``.  Тяжёлая часть не
+    зависит от основного прохода по PBF, поэтому её можно вести
+    отдельным потоком.
+    """
+    _names, expressions = _relation_member_inputs(index, field_sets)
+    warnings = []
     if not expressions:
-        return 0
+        return {}, {}, {}, warnings
     executable = osmium_tool.find_osmium(config.temp_dir)
     if not executable:
-        return 0
+        return {}, {}, {}, warnings
     nodes = {}
     ways = {}
     relations = {}
@@ -1014,6 +1014,15 @@ def _recover_relation_member_ways(config, index, handles, feature_files,
         nodes.update(part_nodes)
         ways.update(part_ways)
         relations.update(part_relations)
+    return nodes, ways, relations, warnings
+
+
+def _write_relation_member_ways(index, handles, feature_files, field_names,
+                                pbf_dir, field_sets, seen, bbox_geometry,
+                                nodes, ways, relations, progress,
+                                admin_relations=None):
+    """Дописывает в слои прочитанные way-члены отношений."""
+    names, _expressions = _relation_member_inputs(index, field_sets)
     if admin_relations is not None:
         # Теги нужны fallback подписей: драйвер GDAL выбрасывает отношение
         # целиком, если в вырез попала только часть его членов.  Здесь они
@@ -1110,6 +1119,21 @@ def _recover_relation_member_ways(config, index, handles, feature_files,
             f"PBF: восстановлены way-члены отношений: объектов {written}"
         )
     return written
+
+
+def _recover_relation_member_ways(config, index, handles, feature_files,
+                                  field_names, pbf_dir, field_sets, seen,
+                                  paths, bbox_geometry, cancel, progress,
+                                  warnings, admin_relations=None):
+    nodes, ways, relations, read_warnings = _read_relation_member_ways(
+        config, index, pbf_dir, field_sets, paths, cancel,
+    )
+    warnings.extend(read_warnings)
+    return _write_relation_member_ways(
+        index, handles, feature_files, field_names, pbf_dir, field_sets,
+        seen, bbox_geometry, nodes, ways, relations, progress,
+        admin_relations=admin_relations,
+    )
 
 
 def _field_entries(definition, cache=None):
@@ -2712,13 +2736,44 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
     expected = sum(_expected_objects(source, bbox) for source in paths)
     last_percent = 0
 
+    # Все файлы распаковываются заранее: восстановление way-членов
+    # отношений читает их osmium-ом параллельно основному проходу.
+    sources = []
+    for position, original in enumerate(paths, 1):
+        source, temporary = _decompress(
+            original, config.temp_dir, stem=f"source_{position}", cancel=cancel
+        )
+        read_paths.append(source)
+        temp_files.extend(temporary)
+        sources.append((position, source))
+
+    recover_thread = None
+    recover_ready = {}
+    total_bytes = 0
+    for source in read_paths:
+        try:
+            total_bytes += Path(source).stat().st_size
+        except OSError:
+            pass
+    # На крупных выгрузках словари членов отношений занимают много
+    # памяти; там восстановление идёт после чтения, как раньше.
+    if not partial and read_paths and total_bytes <= EARLY_SOURCE_BYTES:
+        def _read_members():
+            try:
+                recover_ready["data"] = _read_relation_member_ways(
+                    config, index, pbf_dir, field_sets, read_paths, cancel,
+                )
+            except BaseException as exc:  # noqa: BLE001 - решается после join
+                recover_ready["error"] = exc
+
+        recover_thread = threading.Thread(
+            target=_read_members, name="xtopo-relation-members",
+            daemon=True,
+        )
+        recover_thread.start()
+
     try:
-        for position, original in enumerate(paths, 1):
-            source, temporary = _decompress(
-                original, config.temp_dir, stem=f"source_{position}", cancel=cancel
-            )
-            read_paths.append(source)
-            temp_files.extend(temporary)
+        for position, source in sources:
             if archipelago_reader is not None:
                 marine_relations.update(_read_marine_archipelagos(
                     archipelago_reader, source, pbf_dir, position,
@@ -2937,12 +2992,32 @@ def _prepare_dataset(config, bbox, query_names, query_texts=None, cancel=None,
                 progress(f"PBF: file {position}/{total_files} processed")
 
         if not partial:
-            features_written += _recover_relation_member_ways(
-                config, index, handles, feature_files, field_names, pbf_dir,
-                field_sets, seen, read_paths, bbox_geometry, cancel, progress,
-                warnings, admin_relations=admin_relations,
-            )
+            if recover_thread is not None:
+                recover_thread.join()
+                if cancel is not None and cancel.is_set():
+                    raise InterruptedError("PBF processing cancelled")
+                error = recover_ready.get("error")
+                if error is not None:
+                    raise error
+                nodes, ways, relations, read_warnings = recover_ready["data"]
+                warnings.extend(read_warnings)
+                features_written += _write_relation_member_ways(
+                    index, handles, feature_files, field_names, pbf_dir,
+                    field_sets, seen, bbox_geometry, nodes, ways, relations,
+                    progress, admin_relations=admin_relations,
+                )
+            else:
+                features_written += _recover_relation_member_ways(
+                    config, index, handles, feature_files, field_names,
+                    pbf_dir, field_sets, seen, read_paths, bbox_geometry,
+                    cancel, progress, warnings,
+                    admin_relations=admin_relations,
+                )
     finally:
+        if recover_thread is not None and recover_thread.is_alive():
+            # Поток читает временные файлы источника: их нельзя
+            # освобождать, пока он жив.
+            recover_thread.join()
         for handle in handles.values():
             handle.close()
 

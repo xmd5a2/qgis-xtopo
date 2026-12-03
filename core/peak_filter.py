@@ -16,7 +16,7 @@ import json
 import math
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
@@ -27,6 +27,13 @@ from . import i18n, peak_placement, terrain_cache
 from .cpu import cpu_workers
 
 TILE_PIXELS = 3601
+
+# С какого числа безымянных пиков проверку выгодно вести процессами.
+# Каждый процесс поднимает Python, numpy и GDAL, поэтому на маленьком
+# слое потоки дешевле.  Метрики от способа расчёта не зависят.
+PEAK_PROCESS_MIN = 80
+PEAK_PROCESS_CHUNK = 48
+PEAK_PROCESS_WORKERS = 8
 
 # Версия правила проверки пиков.  Меняя пороги, признаки или способ
 # классификации, поднимайте число: иначе кэш вернёт старые вердикты.
@@ -449,6 +456,136 @@ def _needs_ele_update(peak, metrics, thresholds):
     return difference > thresholds["ele_diff"]
 
 
+def _peak_verdict(peak, metrics, neighbour, thresholds,
+                  removal_thresholds):
+    """Вердикт по готовым метрикам: удалить, поправить ele или оставить."""
+    verdict, _flags, _ = peak_placement.classify(
+        peak, metrics, removal_thresholds, neighbour,
+    )
+    if verdict == "error":
+        return "removed", None
+    if _needs_ele_update(peak, metrics, thresholds):
+        return "updated", float(metrics.dem)
+    return None, None
+
+
+def _run_peak_job(job):
+    """Проверяет часть пиков в отдельном процессе.
+
+    Классификация идёт тем же кодом, что и в потоках, поэтому родителю
+    достаточно вернуть fid удаляемых пиков и новые высоты: сами метрики
+    ему не нужны.
+    """
+    source = job.get("source")
+    dem = ProjectDem(job["dem_path"])
+    if source == "srtm" and job.get("cache_dir"):
+        dem = SrtmDem(Path(job["cache_dir"]), dem)
+    try:
+        dem.prepare_shared()
+        thresholds = job["thresholds"]
+        removal_thresholds = job["removal_thresholds"]
+        neighbours = job.get("neighbours") or {}
+        radii = [int(radius) for radius in job["radii"]]
+        removed = []
+        updates = []
+        for data in job["peaks"]:
+            peak = PeakFeature(**data)
+            neighbour = neighbours.get(peak.osm_id)
+            if neighbour is not None:
+                neighbour = tuple(neighbour)
+            metrics = peak_placement.measure(peak, dem, radii, thresholds)
+            verdict, value = _peak_verdict(
+                peak, metrics, neighbour, thresholds, removal_thresholds,
+            )
+            if verdict == "removed":
+                removed.append(peak.fid)
+            elif verdict == "updated":
+                updates.append([peak.fid, value])
+        return {
+            "index": job["index"],
+            "removed": removed,
+            "updates": updates,
+        }
+    finally:
+        dem.close()
+
+
+def _check_peaks_processes(work, neighbours, config, dem_path, radii,
+                           thresholds, removal_thresholds, report, cancel,
+                           fraction=None):
+    """Считает метрики пиков отдельными процессами.
+
+    Возвращает ``fid`` -> ``("removed", None)``/``("updated", высота)``
+    или ``None``, если отдельный Python недоступен.  Процессы не делят
+    GIL с изолиниями и значками, поэтому проверка не растягивает
+    остальные стадии.
+    """
+    from . import terrain
+
+    if len(work) < PEAK_PROCESS_MIN:
+        return None
+    python, env = terrain._worker_python()
+    if python is None:
+        return None
+    from .memory import PEAK_WORKER_BYTES, worker_cap
+
+    workers = min(
+        PEAK_PROCESS_WORKERS,
+        cpu_workers(limit=PEAK_PROCESS_WORKERS),
+        max(1, math.ceil(len(work) / PEAK_PROCESS_CHUNK)),
+        worker_cap(PEAK_WORKER_BYTES, cpu_limit=PEAK_PROCESS_WORKERS),
+    )
+    if workers < 2:
+        return None
+    source = config.resolved_terrain_source()
+    cache_dir = getattr(config, "terrain_cache_dir", None)
+    jobs = []
+    for index in range(workers):
+        chunk = work[index::workers]
+        job = {
+            "mode": "peaks",
+            "index": index,
+            "dem_path": str(dem_path),
+            "source": source,
+            "cache_dir": (
+                str(cache_dir)
+                if source == "srtm" and cache_dir is not None else None
+            ),
+            "radii": radii,
+            "thresholds": thresholds,
+            "removal_thresholds": removal_thresholds,
+            "peaks": [asdict(peak) for peak in chunk],
+            "neighbours": {
+                peak.osm_id: neighbours.get(peak.osm_id) for peak in chunk
+            },
+            "temp_dir": str(config.temp_dir),
+        }
+        job_path = Path(config.temp_dir) / f"peak_job_{index}.json"
+        job_path.write_text(json.dumps(job), encoding="utf-8")
+        jobs.append((job, job_path))
+    try:
+        results = terrain._run_workers(
+            jobs, python, env, workers, report, cancel,
+            log_prefix="peak_worker", progress_template=None,
+            on_done=(
+                None if fraction is None
+                else lambda done, total: fraction(
+                    0.3 + 0.5 * done / total
+                )
+            ),
+        )
+    finally:
+        for _job, job_path in jobs:
+            job_path.unlink(missing_ok=True)
+    verdicts = {}
+    for result in results:
+        for fid in result.get("removed") or ():
+            verdicts[int(fid)] = ("removed", None)
+        for fid, value in result.get("updates") or ():
+            verdicts[int(fid)] = ("updated", float(value))
+    return verdicts
+
+
 def _apply_changes(layer, fields, removed, updates):
     from osgeo import ogr
 
@@ -621,7 +758,7 @@ def _apply_cached(layer_path, data):
 
 
 def _filter_layer(layer_path, dem, config, report, cancel, fraction,
-                  cache_path=None):
+                  cache_path=None, dem_path=None):
     from osgeo import ogr
 
     ogr.UseExceptions()
@@ -675,50 +812,71 @@ def _filter_layer(layer_path, dem, config, report, cancel, fraction,
         )
         total = len(work)
         metrics_by_id = {}
+        process_verdicts = None
+        if total >= PEAK_PROCESS_MIN:
+            try:
+                process_verdicts = _check_peaks_processes(
+                    work, neighbours, config, dem_path, radii, thresholds,
+                    removal_thresholds, report, cancel, fraction,
+                )
+            except InterruptedError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - есть запасной путь
+                report(i18n.trf(
+                    "Пики: процессы не удались ({}); проверка в потоках",
+                    exc,
+                ))
+                process_verdicts = None
+        if process_verdicts is None:
+            def measure_peak(peak):
+                if cancel is not None and cancel.is_set():
+                    raise InterruptedError("Peak check cancelled")
+                return peak_placement.measure(peak, dem, radii, thresholds)
 
-        def measure_peak(peak):
-            if cancel is not None and cancel.is_set():
-                raise InterruptedError("Peak check cancelled")
-            return peak_placement.measure(peak, dem, radii, thresholds)
-
-        # Метрики пиков независимы.  Растр в памяти только читается,
-        # поэтому окна можно считать в нескольких потоках; на общем
-        # растре это даёт заметный выигрыш без изменения результата.
-        workers = max(1, min(cpu_workers(limit=4), total)) if total else 1
-        if shared and workers > 1:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                futures = {
-                    pool.submit(measure_peak, peak): peak
-                    for peak in work
-                }
-                done = 0
-                for future in as_completed(futures):
-                    peak = futures[future]
-                    metrics_by_id[peak.osm_id] = future.result()
-                    done += 1
+            # Метрики пиков независимы.  Растр в памяти только читается,
+            # поэтому окна можно считать в нескольких потоках; на общем
+            # растре это даёт заметный выигрыш без изменения результата.
+            workers = max(1, min(cpu_workers(limit=4), total)) if total else 1
+            if shared and workers > 1:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    futures = {
+                        pool.submit(measure_peak, peak): peak
+                        for peak in work
+                    }
+                    done = 0
+                    for future in as_completed(futures):
+                        peak = futures[future]
+                        metrics_by_id[peak.osm_id] = future.result()
+                        done += 1
+                        if fraction is not None and (
+                                done % 25 == 0 or done == total):
+                            fraction(0.3 + 0.5 * done / total)
+            else:
+                for index, peak in enumerate(work, 1):
+                    metrics_by_id[peak.osm_id] = measure_peak(peak)
                     if fraction is not None and (
-                            done % 25 == 0 or done == total):
-                        fraction(0.3 + 0.5 * done / total)
-        else:
-            for index, peak in enumerate(work, 1):
-                metrics_by_id[peak.osm_id] = measure_peak(peak)
-                if fraction is not None and (index % 25 == 0 or index == total):
-                    fraction(0.3 + 0.5 * index / total)
+                            index % 25 == 0 or index == total):
+                        fraction(0.3 + 0.5 * index / total)
 
         removed = []
         updates = []
         for index, peak in enumerate(work, 1):
             if cancel is not None and cancel.is_set():
                 raise InterruptedError("Peak check cancelled")
-            metrics = metrics_by_id[peak.osm_id]
-            verdict, _flags, _ = peak_placement.classify(
-                peak, metrics, removal_thresholds,
-                neighbours.get(peak.osm_id),
-            )
-            if verdict == "error":
+            if process_verdicts is not None:
+                verdict, value = process_verdicts.get(
+                    peak.fid, (None, None),
+                )
+            else:
+                metrics = metrics_by_id[peak.osm_id]
+                verdict, value = _peak_verdict(
+                    peak, metrics, neighbours.get(peak.osm_id),
+                    thresholds, removal_thresholds,
+                )
+            if verdict == "removed":
                 removed.append(peak)
-            elif _needs_ele_update(peak, metrics, thresholds):
-                updates.append((peak, metrics.dem))
+            elif verdict == "updated":
+                updates.append((peak, value))
             if fraction is not None and (index % 25 == 0 or index == total):
                 fraction(0.8 + 0.2 * index / total)
 
@@ -785,7 +943,7 @@ def filter_peak_layer(config, bbox, progress=None, cancel=None, fraction=None,
             return None
         return _filter_layer(
             layer_path, dem, config, report, cancel, fraction,
-            cache_path=cache_path,
+            cache_path=cache_path, dem_path=dem_path,
         )
     finally:
         dem.close()
