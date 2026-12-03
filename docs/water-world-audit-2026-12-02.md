@@ -9,6 +9,9 @@
 (`summary.json`, `data/<охват>.json`, `images/<охват>.png`,
 `contact_sheet.png`).
 
+Перепроверено 2026-12-03 на текущем HEAD после коммитов по чтению PBF:
+метрики не изменились.
+
 ## Методика
 
 - PBF-вырезки 50×50 км получены через SliceOSM (данные OSM на 2026-12-02).
@@ -100,9 +103,9 @@
 
 ### 2. GDAL терял закрытые береговые контуры островов (Фиджи)
 
-GDAL OSM не отдаёт закрытый way `natural=coastline` ни в `lines`, ни в
-`multipolygons`, если у него есть площадной ключ (`natural`, `place`,
-`boundary`). На Фиджи так пропали целые острова (Matamanoa, Tavua):
+GDAL OSM не отдаёт закрытый way `natural=coastline`, если он входит в
+отношение: драйвер забирает way в геометрию отношения. На Фиджи Matamanoa
+и Tavua входят в отношение `natural=beach` (Mamanuca Islands), поэтому
 `coastline.sqlite` содержал 32 объекта вместо 61, а `water_dissolved`
 заливал острова океаном.
 
