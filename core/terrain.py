@@ -3630,7 +3630,7 @@ def _read_worker_result(text):
 def _run_workers(jobs, python, env, workers, progress, cancel,
                  log_prefix="isolines_worker",
                  progress_template="Contour lines: tile {done} of {total}",
-                 on_done=None):
+                 on_done=None, poll=0.2):
     """Запускает процессы заданий и возвращает их результаты."""
     script = Path(__file__).with_name("terrain_worker.py")
     pending = list(jobs)
@@ -3683,7 +3683,7 @@ def _run_workers(jobs, python, env, workers, progress, cancel,
             if cancel is not None and cancel.is_set():
                 raise InterruptedError("Preparation cancelled")
             if not finished:
-                time.sleep(0.2)
+                time.sleep(poll)
     finally:
         for process, _log_path, log_file in running.values():
             if process.poll() is None:
@@ -3938,6 +3938,54 @@ def _has_glacier_polygons(config):
     return False
 
 
+def _generate_isolines_untiled_process(config, source, python, env,
+                                       progress, cancel):
+    """Считает изолинии малого DEM одним процессом.
+
+    Контуры и вычитание воды держат GIL, поэтому в потоке родителя они
+    замедляли остальные стадии.  Процесс выполняет тот же код и в том же
+    порядке, что и прежний последовательный путь, и пишет те же файлы.
+    """
+    from .memory import ISOLINE_SINGLE_BYTES, memory_budget
+
+    if memory_budget() < ISOLINE_SINGLE_BYTES:
+        return None
+    job = {
+        "mode": "isolines",
+        "index": 0,
+        "source": str(source),
+        "temp_dir": str(config.temp_dir),
+        "vector_dir": str(config.vector_dir),
+        "config": {
+            "temp_dir": str(config.temp_dir),
+            "vector_dir": str(config.vector_dir),
+            "smooth_isolines": bool(
+                getattr(config, "smooth_isolines", False)
+            ),
+            "isolines_step": int(config.isolines_step),
+            "isolines_units": _isolines_units(config),
+        },
+    }
+    job_path = config.temp_dir / "isolines_job_untiled.json"
+    job_path.write_text(json.dumps(job), encoding="utf-8")
+    log_path = config.temp_dir / "isolines_worker_0.log"
+    if progress:
+        progress("Generating contour lines")
+    try:
+        results = _run_workers(
+            [(job, job_path)], python, env, 1, progress, cancel,
+            progress_template=None, poll=0.05,
+        )
+    except _IsolineWorkerError as exc:
+        if progress:
+            progress(f"WARNING: {exc}; контуры считаются одним потоком")
+        return None
+    finally:
+        job_path.unlink(missing_ok=True)
+        log_path.unlink(missing_ok=True)
+    return Path(results[0]["destination"])
+
+
 def _generate_isolines_processes(config, source, progress, cancel):
     """Считает изолинии тайлами в отдельных процессах.
 
@@ -3955,19 +4003,18 @@ def _generate_isolines_processes(config, source, progress, cancel):
         return None
     pixels = raster.RasterXSize * raster.RasterYSize
     side = _contour_tile_side(pixels)
-    if side <= 1:
-        raster = None
-        return None
-    spatial_ref = osr.SpatialReference()
-    spatial_ref.ImportFromWkt(raster.GetProjection())
-    simplify = _contour_simplify_tolerance(
-        spatial_ref, _contour_step_meters(config)
-    )
-    tiles = _contour_tiles(raster, side, CONTOUR_HALO)
+    if side > 1:
+        spatial_ref = osr.SpatialReference()
+        spatial_ref.ImportFromWkt(raster.GetProjection())
+        simplify = _contour_simplify_tolerance(
+            spatial_ref, _contour_step_meters(config)
+        )
+        tiles = _contour_tiles(raster, side, CONTOUR_HALO)
+        workers = _isolines_process_workers(len(tiles))
+        if workers < 2:
+            raster = None
+            return None
     raster = None
-    workers = _isolines_process_workers(len(tiles))
-    if workers < 2:
-        return None
     python, env = _worker_python()
     if python is None:
         if progress:
@@ -3976,6 +4023,12 @@ def _generate_isolines_processes(config, source, progress, cancel):
                 "контуры считаются одним потоком"
             )
         return None
+    if side <= 1:
+        # Малый DEM не делится на тайлы: весь этап идёт одним процессом,
+        # чтобы не отнимать GIL у остальных стадий подготовки.
+        return _generate_isolines_untiled_process(
+            config, source, python, env, progress, cancel,
+        )
 
     glacier_available = _has_glacier_polygons(config)
     water_paths = [str(path) for path in _water_mask_paths(config)]

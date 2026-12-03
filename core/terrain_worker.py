@@ -241,6 +241,46 @@ def _run_merge(job):
     return {"index": job["index"]}
 
 
+def _run_isolines(job):
+    """Считает изолинии целиком в отдельном процессе.
+
+    Малый DEM не делится на тайлы, и контуры вместе с вычитанием воды
+    считались в потоке родителя, отнимая GIL у остальных стадий.  Здесь
+    выполняется тот же код в том же порядке, поэтому файлы совпадают с
+    прежним результатом.
+    """
+    terrain = _load_terrain()
+    # QgsDistanceArea в потоках без запущенного приложения портит общий
+    # контекст PROJ, поэтому длина линий считалась бы последовательно.
+    # Отдельное приложение в этом процессе возвращает потоки измерения.
+    try:
+        from qgis.core import QgsApplication
+
+        if QgsApplication.instance() is None:
+            application = QgsApplication([], False)
+            application.initQgis()
+    except Exception:  # noqa: BLE001 - без приложения путь тоже верный
+        pass
+    settings = dict(job["config"])
+    settings["temp_dir"] = Path(settings["temp_dir"])
+    settings["vector_dir"] = Path(settings["vector_dir"])
+    config = type("Config", (), settings)
+    shapes = terrain._contour_shapefiles(
+        config, Path(job["source"]), None, None,
+    )
+    touched = set()
+    destination = None
+    for shape_path, suffix in shapes:
+        result = terrain._finish_isoline_set(
+            config, shape_path, suffix, None,
+            touched_out=touched if not suffix else None,
+            only_keys=touched if suffix else None,
+        )
+        if destination is None:
+            destination = result
+    return {"index": job["index"], "destination": str(destination)}
+
+
 def _run_peaks(job):
     _load_terrain()
     from qgis_xtopo.core import peak_filter
@@ -252,6 +292,8 @@ def _run(job):
     mode = job.get("mode", "contour")
     if mode == "contour":
         return _run_contour(job)
+    if mode == "isolines":
+        return _run_isolines(job)
     if mode == "split":
         return _run_split(job)
     if mode == "merge":

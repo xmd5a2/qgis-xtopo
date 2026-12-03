@@ -3556,6 +3556,78 @@ class ContourTilingTest(unittest.TestCase):
             parallel = prepare(root / "parallel", 0)
         self.assertEqual(single, parallel)
 
+    def test_small_dem_isolines_match_single_process(self):
+        """Малый DEM: процесс изолиний даёт те же файлы, что один поток."""
+        from unittest import mock
+
+        from osgeo import ogr
+
+        from qgis_xtopo.core import memory, terrain
+        from qgis_xtopo.core.config import Config
+
+        if terrain._worker_python()[0] is None:
+            self.skipTest("отдельный Python с GDAL недоступен")
+        if memory.memory_budget() < memory.ISOLINE_SINGLE_BYTES:
+            self.skipTest("мало памяти для отдельного процесса")
+
+        def prepare(directory, workers, messages=None):
+            config = Config(
+                qgis_projects_dir=str(directory), project_name="iso"
+            )
+            config.ensure_directories()
+            config.isolines_step = 50
+            config.parallel_workers = workers
+            shutil.copy2(
+                self.source, config.raster_dir / "merged_dem.tif"
+            )
+            terrain.generate_isolines(
+                config, BBox(0.0, 0.0, 0.6, 0.6),
+                progress=messages.append if messages is not None else None,
+            )
+            rows = {}
+            for name in (
+                "isolines_full.sqlite",
+                "isolines_full_overview.sqlite",
+                "isolines_regular.sqlite",
+                "isolines_regular_overview.sqlite",
+            ):
+                dataset = ogr.Open(str(config.vector_dir / name))
+                self.assertIsNotNone(dataset, name)
+                layer = dataset.GetLayer(0)
+                definition = layer.GetLayerDefn()
+                has_src = definition.GetFieldIndex("SRC") >= 0
+                values = []
+                for feature in layer:
+                    item = [
+                        feature.GetField("ID"),
+                        feature.GetField("ELEV"),
+                    ]
+                    if has_src:
+                        item.append(feature.GetField("SRC"))
+                    item.append(
+                        feature.GetGeometryRef().ExportToWkb().hex()
+                    )
+                    values.append(tuple(item))
+                values.sort()
+                rows[name] = values
+                dataset = None
+            return rows
+
+        messages = []
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with mock.patch.object(
+                terrain, "_run_workers", wraps=terrain._run_workers
+            ) as run_workers:
+                child = prepare(root / "child", 0, messages)
+            single = prepare(root / "single", 1)
+        self.assertEqual(run_workers.call_count, 1)
+        self.assertFalse(
+            [message for message in messages if "одним потоком" in message],
+            messages,
+        )
+        self.assertEqual(child, single)
+
     def test_tile_simplification_reduces_vertices(self):
         """В тайле два слоя: подробный и упрощённый, уровни общие."""
         from osgeo import gdal
