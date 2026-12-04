@@ -434,6 +434,8 @@
   "Размер текста: множитель размера всех подписей на карте": "Text size: multiplier for all map labels",
   "Растровая подложка": "Raster basemap",
   "Растровая подложка: снимок или карта OSM под картой; площадные слои показывают только названия": "Raster basemap: imagery or OSM map under the map; area layers show only names",
+  "Запреты доступа": "Access restrictions",
+  "Показывать запреты и ограничения доступа на дорогах: частные и закрытые — красным пунктиром, по пропуску — зелёным, для клиентов — фиолетовым. Пунктир виден до масштаба 1:100 000": "Show access restrictions on roads: private and closed in red dashes, permit in green, customers in purple. The dashes are visible up to 1:100,000",
   "Не удалось включить растровую подложку": "Could not enable the raster basemap",
   "3 — главное": "3 — main",
   "4 — обычный": "4 — normal",

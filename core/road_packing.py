@@ -18,6 +18,10 @@
 ``railway_all`` в ключе только тип, ``service`` и ``usage``; имя и
 ``ref`` не входят, поэтому все линии пакуются по тайлам.
 
+``access`` входит в ключ всех трёх дорожных слоёв: стиль рисует запрет
+доступа пунктиром по значению этого тега, и слитая группа иначе
+получила бы access одного случайного сегмента.
+
 После заполнения ``area_m2`` отдельным проходом пакуются площадные слои
 (``grass``, ``farmland``, ``landuse_residential``, ``wood``, ``scrub``)
 и простые линии без подписей (``stream``, ``stream_intermittent``,
@@ -109,15 +113,15 @@ POST_PASS_LAYERS = (
 KEY_FIELDS = {
     "highway_main": (
         "highway", "highway_integrity", "service", "embankment",
-        "winter_road", "ice_road", "layer", "oneway",
+        "winter_road", "ice_road", "layer", "oneway", "access",
     ),
     "path": (
         "highway", "service", "embankment", "winter_road", "ice_road",
-        "layer",
+        "layer", "access",
     ),
     "track": (
         "highway", "highway_integrity", "service", "embankment",
-        "winter_road", "ice_road", "layer",
+        "winter_road", "ice_road", "layer", "access",
     ),
     "railway_all": ("railway", "service", "usage"),
     "stream": ("waterway", "dry_rank"),

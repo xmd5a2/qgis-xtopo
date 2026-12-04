@@ -29,6 +29,11 @@ QGIS предупреждает, если разные источники мас
 на стыке двух линий поверхность второго сегмента ложилась поверх
 обводки первого: иначе в месте стыка виден тёмный «зуб».
 
+Пунктир запретов доступа тоже не режется: это смысловая линия поверх
+дороги, и под значком она должна оставаться целой, как поверхность
+дороги.  Слой узнаётся по выражению ``@show_access`` в
+data-defined свойствах.
+
 Фиолетовая обводка административных границ тоже не режется: широкая
 полупрозрачная полоса под значком не должна разрываться.  В слоях
 ``admin level`` маска режет только чёрные элементы — метки границы.
@@ -79,6 +84,9 @@ LINE_CLASSES = {
 
 # Поле, по которому считается цвет поверхности дороги Highway main.
 INTEGRITY_FIELD = "highway_integrity"
+
+# Выражение, по которому узнаётся пунктир запретов доступа.
+ACCESS_FIELD = "@show_access"
 
 # Правила, рисующие пешеходные дороги.  Их символ двухслойный: обводка и
 # поверхность.
@@ -146,6 +154,27 @@ def integrity_symbol_layers(layer):
         if properties is None:
             continue
         if INTEGRITY_FIELD in ElementTree.tostring(
+                properties, encoding="unicode"):
+            result.add(symbol_layer_id)
+    return result
+
+
+def access_overlay_layers(layer):
+    """Пунктир запретов доступа: маска значков его не режет.
+
+    Линия запрета — смысловая надстройка над дорогой.  Как и поверхность
+    дороги Highway main, она должна оставаться целой под значком и
+    подписью.
+    """
+    result = set()
+    for symbol_layer in renderer_layers(layer):
+        symbol_layer_id = symbol_layer.get("id")
+        if not symbol_layer_id:
+            continue
+        properties = symbol_layer.find("data_defined_properties")
+        if properties is None:
+            continue
+        if ACCESS_FIELD in ElementTree.tostring(
                 properties, encoding="unicode"):
             result.add(symbol_layer_id)
     return result
@@ -372,6 +401,7 @@ def update(root, dry_run=False):
             if symbol_layer.get("id")
         }
         integrity = integrity_symbol_layers(layer)
+        access = access_overlay_layers(layer)
         pedestrian = pedestrian_surface_layers(layer)
         bridge = bridge_surface_layers(layer)
         raceway = raceway_surface_layers(layer)
@@ -384,7 +414,7 @@ def update(root, dry_run=False):
         } - integrity - bridge
         ids[layer_id] = sorted(
             ((existing.get(layer_id, set()) & renderer) | borders)
-            - integrity - pedestrian - bridge - raceway - admin
+            - integrity - pedestrian - bridge - raceway - admin - access
         )
     parts = []
     for layer in targets:

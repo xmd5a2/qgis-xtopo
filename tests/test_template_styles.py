@@ -3647,6 +3647,106 @@ class TrackScaleTest(unittest.TestCase):
             "@map_scale <= 200000 OR coalesce(\"len_m\", $length) > 70")
 
 
+class RoadAccessStyleTest(unittest.TestCase):
+    """Запреты и ограничения доступа на дорогах.
+
+    Как в OsmAnd Topo: поверх дороги идёт пунктир цвета доступа —
+    красный для private/no, зелёный для permit, фиолетовый для
+    customers.  Пунктир включается переменной проекта `@show_access`
+    (по умолчанию включён) и виден до 1:100 000.
+    """
+
+    TARGETS = (
+        "highway main",
+        "highway main bridge",
+        "highway main tunnel",
+        "highway main layer >=1",
+        "highway main layer <=-1",
+        "track",
+        "track bridge",
+        "path",
+        "path bridge",
+    )
+    COLORS = ("#ad0b0b", "#5df2bc", "#ad0bd0")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
+            if layer.findtext("layername") in cls.TARGETS
+        }
+
+    @staticmethod
+    def _overlays(symbol):
+        result = []
+        for layer in symbol.findall("layer"):
+            properties = layer.find("data_defined_properties")
+            if properties is None:
+                continue
+            if "@show_access" in ElementTree.tostring(
+                    properties, encoding="unicode"):
+                result.append(layer)
+        return result
+
+    def test_every_road_symbol_has_one_overlay(self):
+        self.assertEqual(sorted(self.layers), sorted(self.TARGETS))
+        for name in self.TARGETS:
+            symbols = self.layers[name].find(
+                "renderer-v2/symbols").findall("symbol")
+            self.assertTrue(symbols, name)
+            for symbol in symbols:
+                overlays = self._overlays(symbol)
+                self.assertEqual(
+                    len(overlays), 1,
+                    f"{name}, символ {symbol.get('name')}")
+
+    def test_overlay_is_a_visible_dashed_line(self):
+        for name in self.TARGETS:
+            for symbol in self.layers[name].find(
+                    "renderer-v2/symbols").findall("symbol"):
+                overlay = self._overlays(symbol)[0]
+                options = _options(overlay)
+                self.assertEqual(overlay.get("pass"), "11", name)
+                self.assertEqual(options["use_custom_dash"], "1", name)
+                self.assertTrue(options["customdash"], name)
+                self.assertGreaterEqual(
+                    float(options["line_width"]), 0.35, name)
+
+    def test_overlay_follows_access_and_project_variable(self):
+        for name in self.TARGETS:
+            for symbol in self.layers[name].find(
+                    "renderer-v2/symbols").findall("symbol"):
+                overlay = self._overlays(symbol)[0]
+                enabled = _find_option(overlay, "enabled")
+                self.assertIsNotNone(enabled, name)
+                expression = enabled.find(
+                    'Option[@name="expression"]').get("value")
+                self.assertIn("@show_access", expression, name)
+                self.assertIn("@map_scale < 100000", expression, name)
+                for value in ("private", "no", "permit", "customers"):
+                    self.assertIn(f"'{value}'", expression, name)
+                color = _find_option(overlay, "outlineColor")
+                self.assertIsNotNone(color, name)
+                expression = color.find(
+                    'Option[@name="expression"]').get("value")
+                for code in self.COLORS:
+                    self.assertIn(code, expression, name)
+
+    def test_access_is_on_by_default(self):
+        variables = _template_root().find(".//Variables")
+        names = [
+            item.text or ""
+            for item in variables.find("variableNames").findall("value")
+        ]
+        values = [
+            item.text or ""
+            for item in variables.find("variableValues").findall("value")
+        ]
+        self.assertIn("show_access", names)
+        self.assertEqual(values[names.index("show_access")], "true")
+
+
 class HighwayIntegrityFieldTest(unittest.TestCase):
     """Дорожный интегритет читается из данных, а не считается на кадре."""
 
@@ -3930,6 +4030,8 @@ class IconMaskReferencesTest(unittest.TestCase):
             # Поверхность дороги, красящаяся по highway_integrity, маской
             # не режется: иначе дорога под значком разрывается.
             borders -= _integrity_layers(renderer)
+            # Пунктир запретов доступа тоже остаётся целым.
+            borders -= _icon_mask_rules().access_overlay_layers(layer)
             # Поверхность пешеходных дорог тоже остаётся целой.
             borders -= _pedestrian_surface_layers(renderer)
             # Белая поверхность мостов и плёнка туннелей не режется.
@@ -3968,6 +4070,29 @@ class IconMaskReferencesTest(unittest.TestCase):
                 )
                 found += 1
         self.assertGreater(found, 0, "поверхность пешеходных дорог не найдена")
+
+    def test_access_overlay_is_not_masked(self):
+        """Пунктир запретов доступа под значком остаётся целым.
+
+        Это смысловая линия поверх дороги: как и поверхность дороги
+        Highway main, она не должна разрываться маской значка.
+        """
+        option = _find_option(self.masks[0][1], "mask_symbollayers")
+        parts = (option.get("value") or "").split(";")
+        masked = {
+            (parts[index], parts[index + 1])
+            for index in range(0, len(parts) - 1, 2)
+        }
+        found = 0
+        for layer_id, layer in self.layers.items():
+            for symbol_layer_id in _icon_mask_rules().access_overlay_layers(
+                    layer):
+                self.assertNotIn(
+                    (layer_id, symbol_layer_id), masked,
+                    layer.findtext("layername"),
+                )
+                found += 1
+        self.assertGreater(found, 0, "пунктир запретов доступа не найден")
 
     def test_bridge_surface_is_not_masked(self):
         """Белая поверхность моста и плёнка туннеля под значком остаются.

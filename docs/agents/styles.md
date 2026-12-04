@@ -263,6 +263,43 @@
   именем для старых проектов. Меняя параметры отмывки, обновляйте точку 190
   в шкале var1 и `HILLSHADE_STYLE_VERSION`.
 
+## Запреты доступа на дорогах
+
+- **Пунктир доступа — symbol layer в каждом дорожном символе**, а не
+  отдельный слой. Слои `highway main`, `highway main bridge`,
+  `highway main tunnel`, `highway main layer >=1/-1`, `track`,
+  `track bridge`, `path`, `path bridge` несут дополнительный
+  `SimpleLine` в `pass=11`: он рисуется поверх полосы и под стрелками
+  `oneway` (`pass=12`). Ширина пунктира равна ширине поверхности дороги
+  (не обводки), но не меньше 0,35 мм; при обзорных символах без
+  `pass > 0` поверхность определяется по нечёрным слоям символа.
+- **Цвет и включение — data-defined свойства.** `enabled` проверяет
+  `coalesce(@show_access, 'true') != 'false'`, масштаб
+  `@map_scale < 100000` и `"access" IN ('private','no','permit',
+  'customers')`; `outlineColor` выбирает `#ad0b0b` для
+  `private`/`no`, `#5df2bc` для `permit`, `#ad0bd0` для `customers`.
+  Цвета взяты из OsmAnd Topo. Условие на объект, а не на слой: в одном
+  слое соседние сегменты с разным `access` рисуются по-разному.
+- **`access` входит в ключ упаковки дорог** (`road_packing.KEY_FIELDS`
+  у `highway_main`, `track`, `path`) и в растворение
+  `highway_main_bridge`. Иначе слитая группа получает тег одного
+  случайного сегмента, и пунктир появляется не там. Поле добавлено в
+  наборы `HIGHWAY`, `PATH`, `TRACK` и в `COMMON_FIELDS` (мост сначала
+  сохраняется без явного набора полей).
+- **Пунктир не режется маской значков**: `tools/update_icon_masks.py`
+  исключает symbol layer с `@show_access` в data-defined свойствах, как
+  поверхность дороги `highway main`. Иначе под значком и подписью
+  смысловая линия рвётся.
+- **Переключатель** — галка «Запреты доступа» в панели проекта
+  (`gui/projectpanel.py: ACCESS_LAYERS`). Она пишет переменную проекта
+  `show_access` (`true`/`false`) и перерисовывает дорожные слои.
+  Переменной может не быть: шаблон и панель считают отсутствие
+  включённым состоянием, поэтому по умолчанию пунктир виден. Проверки —
+  `RoadAccessStyleTest` в `tests/test_template_styles.py`,
+  `AccessRestrictionsToggleTest` в `tests/test_terrain_and_styles.py` и
+  `test_different_access_is_not_packed_together` в
+  `tests/test_pipeline_logic.py`.
+
 ## Правила по масштабу
 
 - **Треки на 1:50 000+**: в правилах слоя `track` для `highway_integrity='3'`

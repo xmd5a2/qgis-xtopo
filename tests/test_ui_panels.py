@@ -1703,6 +1703,28 @@ class ProjectPanelLanguageTest(unittest.TestCase):
             i18n.set_language(saved, save=False)
             panel.deleteLater()
 
+    def test_access_restrictions_label_is_translated(self):
+        from qgis_xtopo.core import i18n
+        from qgis_xtopo.gui.projectpanel import ProjectPanel
+
+        saved = i18n.language()
+        panel = ProjectPanel(None)
+        try:
+            i18n.set_language("en", save=False)
+            panel.retranslate()
+            self.assertEqual(
+                panel.access_check.text(), "Access restrictions")
+            self.assertIn(
+                "private and closed",
+                panel.access_check.toolTip(),
+            )
+            i18n.set_language("ru", save=False)
+            panel.retranslate()
+            self.assertEqual(panel.access_check.text(), "Запреты доступа")
+        finally:
+            i18n.set_language(saved, save=False)
+            panel.deleteLater()
+
 
 class IsolinesRuleTest(unittest.TestCase):
     """Уровни изолиний ищутся фильтром провайдера, а не обходом слоя."""

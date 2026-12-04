@@ -222,6 +222,24 @@ HILLSHADE_DEFAULT = 50
 # Переменная проекта, на которую умножается ширина линий изогипс.
 ISOLINES_WIDTH_VARIABLE = "isolines_width_mult"
 
+# Переменная проекта, которая включает пунктир запретов доступа на
+# дорогах.  Отсутствие переменной означает «включено»: шаблон по
+# умолчанию рисует запреты.
+ACCESS_VARIABLE = "show_access"
+
+# Слои, в символах которых живёт пунктир запретов доступа.
+ACCESS_LAYERS = (
+    "highway main",
+    "highway main bridge",
+    "highway main tunnel",
+    "highway main layer >=1",
+    "highway main layer <=-1",
+    "track",
+    "track bridge",
+    "path",
+    "path bridge",
+)
+
 # На растровой подложке изогипсы принудительно зелёные и вдвое толще:
 # тёмные линии и подписи теряются на спутниковом снимке.
 BASEMAP_ISOLINE_COLOR = "#00ff00"
@@ -712,6 +730,35 @@ def set_isolines_width_doubled(enabled, project=None):
         )
 
 
+def access_restrictions_visible(project=None):
+    """Включён ли пунктир запретов доступа на дорогах.
+
+    Переменной может не быть в старом проекте: шаблон считает
+    отсутствующее значение включённым.
+    """
+    project = project or QgsProject.instance()
+    try:
+        value = project.customVariables().get(ACCESS_VARIABLE)
+    except Exception:
+        return True
+    return str(value).strip().lower() != "false"
+
+
+def set_access_restrictions_visible(enabled, project=None):
+    """Включает или выключает пунктир запретов доступа на дорогах.
+
+    Шаблон читает переменную `@show_access` в data-defined свойствах
+    пунктира, поэтому перерисовки слоёв достаточно.
+    """
+    project = project or QgsProject.instance()
+    QgsExpressionContextUtils.setProjectVariable(
+        project, ACCESS_VARIABLE, "true" if enabled else "false"
+    )
+    for name in ACCESS_LAYERS:
+        for layer in project.mapLayersByName(name):
+            _repaint_layer(layer)
+
+
 class ProjectPanel(QWidget):
     """Map settings for a project prepared by QGIS-xtopo."""
 
@@ -1013,6 +1060,16 @@ class ProjectPanel(QWidget):
         self._fill_text_size_combo()
         self._fill_basemap_combo()
 
+        self.access_check = QCheckBox("Запреты доступа", self)
+        self.access_check.setToolTip(
+            "Показывать запреты и ограничения доступа на дорогах: "
+            "частные и закрытые — красным пунктиром, по пропуску — "
+            "зелёным, для клиентов — фиолетовым. Пунктир виден до "
+            "масштаба 1:100 000"
+        )
+        self.access_check.setChecked(True)
+        self.access_check.toggled.connect(self._access_toggled)
+
         self.isolines_check = self._checkbox(
             "Контуры высот (изогипсы)", "isolines"
         )
@@ -1183,7 +1240,16 @@ class ProjectPanel(QWidget):
         self.mountain_check.toggled.connect(
             lambda checked: self._layer_box_toggled(MOUNTAIN_LAYER, checked)
         )
-        layout.addWidget(self.mountain_check)
+        # Строка общая с запретами доступа: отдельная строка выводила
+        # минимальную высоту панели за 700 px.
+        access_row = QWidget(self)
+        access_layout = QHBoxLayout(access_row)
+        access_layout.setContentsMargins(0, 0, 0, 0)
+        access_layout.setSpacing(8)
+        access_layout.addWidget(self.access_check)
+        access_layout.addWidget(self.mountain_check)
+        access_layout.addStretch(1)
+        layout.addWidget(access_row)
 
         self.nature_reserve_check = self._checkbox(
             "Природоохранные зоны", "nature"
@@ -4443,6 +4509,9 @@ class ProjectPanel(QWidget):
             # включить, пока подложка стоит.
             self._update_hillshade_block()
             self._update_slope_block()
+            self.access_check.blockSignals(True)
+            self.access_check.setChecked(access_restrictions_visible())
+            self.access_check.blockSignals(False)
         finally:
             self._syncing = False
 
@@ -5630,6 +5699,12 @@ class ProjectPanel(QWidget):
             color_swatch_icon(self._isoline_swatch_color())
         )
         self.isolines_color_reset.setEnabled(self._reset_available(enabled))
+
+    def _access_toggled(self, checked):
+        """Пунктир запретов доступа через переменную проекта."""
+        if self._syncing:
+            return
+        set_access_restrictions_visible(bool(checked))
 
     def _isoline_width_toggled(self, checked):
         """Двойная ширина линий изогипс через переменную проекта."""

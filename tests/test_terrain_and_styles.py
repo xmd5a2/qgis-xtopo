@@ -913,6 +913,43 @@ class IsolineWidthToggleTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_QGIS, "QGIS Python bindings are not available")
+class AccessRestrictionsToggleTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from tests import qgis_app
+
+        cls.app = qgis_app()
+
+    def setUp(self):
+        from qgis.core import QgsProject
+
+        self.project = QgsProject()
+
+    def test_default_is_on_without_variable(self):
+        from qgis_xtopo.gui.projectpanel import (
+            access_restrictions_visible,
+        )
+
+        self.assertTrue(access_restrictions_visible(self.project))
+
+    def test_toggle_sets_project_variable(self):
+        from qgis_xtopo.gui.projectpanel import (
+            access_restrictions_visible, set_access_restrictions_visible,
+        )
+
+        set_access_restrictions_visible(False, self.project)
+        self.assertEqual(self.project.customVariables().get(
+            "show_access"
+        ), "false")
+        self.assertFalse(access_restrictions_visible(self.project))
+        set_access_restrictions_visible(True, self.project)
+        self.assertEqual(self.project.customVariables().get(
+            "show_access"
+        ), "true")
+        self.assertTrue(access_restrictions_visible(self.project))
+
+
+@unittest.skipUnless(HAS_QGIS, "QGIS Python bindings are not available")
 class BasemapLabelInversionTest(unittest.TestCase):
     """Инверсия надписей: цвет текста и цвет halo меняются местами."""
 

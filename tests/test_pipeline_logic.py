@@ -6205,12 +6205,12 @@ class FieldSubsetTest(unittest.TestCase):
             "highway", "service", "surface", "smoothness", "tracktype",
             "ice_road", "winter_road", "embankment", "layer",
             "highway_integrity", "name", "name:ru", "ref", "maxspeed",
-            "oneway", "junction",
+            "oneway", "junction", "access",
         ]
         selected = field_subset.select("highway_main", available)
         for field in ("surface", "smoothness", "tracktype", "highway",
                       "highway_integrity", "oneway", "junction",
-                      "name:ru", "ref"):
+                      "name:ru", "ref", "access"):
             self.assertIn(field, selected)
         self.assertNotIn("maxspeed", selected)
 
@@ -6246,10 +6246,10 @@ class FieldSubsetTest(unittest.TestCase):
         selected = field_subset.select(
             "track",
             ["highway", "highway_integrity", "surface", "smoothness",
-             "tracktype", "name", "maxspeed"],
+             "tracktype", "name", "maxspeed", "access"],
         )
         for field in ("highway_integrity", "surface", "smoothness",
-                      "tracktype", "name"):
+                      "tracktype", "name", "access"):
             self.assertIn(field, selected)
         self.assertNotIn("maxspeed", selected)
 
@@ -6270,11 +6270,12 @@ class FieldSubsetTest(unittest.TestCase):
     def test_template_selection_keeps_common_style_fields(self):
         selected = field_subset.select_for_path(
             "/tmp/vector/barrier.sqlite",
-            ["name", "barrier", "layer", "addr:city", "phone"],
+            ["name", "barrier", "layer", "addr:city", "phone", "access"],
             include_common=True,
         )
         self.assertIn("barrier", selected)
         self.assertIn("layer", selected)
+        self.assertIn("access", selected)
         self.assertNotIn("addr:city", selected)
         self.assertNotIn("phone", selected)
 
@@ -6657,6 +6658,7 @@ class RoadPackingTest(unittest.TestCase):
         ("layer", ogr.OFTString),
         ("oneway", ogr.OFTString),
         ("surface", ogr.OFTString),
+        ("access", ogr.OFTString),
     )
 
     def _source(self, directory, rows, name="highway_main"):
@@ -6928,9 +6930,9 @@ class RoadPackingTest(unittest.TestCase):
             self.assertEqual(len(features), 2)
             dataset = None
 
-    def test_road_keys_include_winter_and_ice_flags(self):
+    def test_road_keys_include_winter_ice_and_access_flags(self):
         for name in ("highway_main", "path", "track"):
-            for field in ("embankment", "winter_road", "ice_road"):
+            for field in ("embankment", "winter_road", "ice_road", "access"):
                 self.assertIn(field, road_packing.KEY_FIELDS[name], name)
         with tempfile.TemporaryDirectory() as directory:
             rows = []
@@ -6945,6 +6947,28 @@ class RoadPackingTest(unittest.TestCase):
             self._source(directory, rows)
             self.assertEqual(
                 road_packing.pack(directory, "highway_main"), 3
+            )
+
+    def test_different_access_is_not_packed_together(self):
+        """Сегменты с разным access остаются раздельными.
+
+        Стиль рисует запрет доступа по полю access: слитая группа
+        получила бы тег одного случайного сегмента.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            rows = []
+            for access in ("private", "no", "yes", ""):
+                rows.append({
+                    "highway": "residential", "highway_integrity": 10,
+                    "name": "", "oneway": "", "access": access,
+                    "coords": [
+                        (0, len(rows) * 0.01),
+                        (1, len(rows) * 0.01),
+                    ],
+                })
+            self._source(directory, rows)
+            self.assertEqual(
+                road_packing.pack(directory, "highway_main"), 4
             )
 
     def test_railway_key_ignores_names_and_packs_by_type(self):

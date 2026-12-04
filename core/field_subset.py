@@ -33,7 +33,7 @@ BUILDING = (
 HIGHWAY = (
     "highway", "service", "oneway", "junction", "ice_road", "winter_road",
     "embankment", "layer", "surface", "smoothness", "tracktype",
-    "highway_integrity",
+    "highway_integrity", "access",
 )
 
 # Промзоны: стиль рисует один символ, подписи берут только name*.
@@ -54,12 +54,12 @@ RAILWAY_STATION = (
 )
 PATH = (
     "highway", "embankment", "ice_road", "winter_road", "ref",
-    "surface", "smoothness", "tracktype",
+    "surface", "smoothness", "tracktype", "access",
 )
 WATER = ("natural", "water", "waterway", "intermittent", "ref")
 TRACK = (
     "highway", "highway_integrity", "embankment", "ice_road",
-    "winter_road", "ref", "surface", "smoothness", "tracktype",
+    "winter_road", "ref", "surface", "smoothness", "tracktype", "access",
 )
 # `ele_calc` — виртуальное поле шаблона; в данных его нет, `select`
 # пропустит имя.  `ele`, `height` и `@id` нужны проверке пиков.
@@ -110,6 +110,7 @@ COMMON_FIELDS = frozenset({
     "service", "oneway", "junction", "surface", "smoothness", "tracktype",
     "bridge", "tunnel", "length", "width", "ele", "height", "population",
     "capital", "ref", "capacity", "capacity:tents", "drinking_water",
+    "access",
 })
 
 

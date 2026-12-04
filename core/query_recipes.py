@@ -201,7 +201,8 @@ RECIPES = {
     ]),
     "highway_main_bridge": Recipe([
         save(), fix(), centroid(), save("_centroids"),
-        load("highway_main_bridge"), fix(), dissolve("highway"), singleparts(),
+        load("highway_main_bridge"), fix(),
+        dissolve(["highway", "access"]), singleparts(),
         fix(), save("_dissolved"),
     ]),
     "building": Recipe([
