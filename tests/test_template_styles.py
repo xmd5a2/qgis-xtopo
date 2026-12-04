@@ -3651,10 +3651,10 @@ class RoadAccessStyleTest(unittest.TestCase):
     """Запреты и ограничения доступа на дорогах.
 
     Как в OsmAnd Topo: поверх дороги идёт линия цвета доступа — красный
-    для private/no, зелёный для permit, фиолетовый для customers.  У
-    основных дорог это короткий пунктир, у треков и троп — залитые круги
-    диаметром в три ширины линии.  Включается переменной проекта
-    `@show_access` (по умолчанию включён) и виден до 1:100 000.
+    для private/no, зелёный для permit; customers не показывается.  У
+    основных дорог это короткий пунктир, у треков и троп — одинаковые
+    залитые круги.  Включается переменной проекта `@show_access`
+    (по умолчанию включён) и виден до 1:100 000.
     """
 
     MAIN_TARGETS = (
@@ -3671,7 +3671,8 @@ class RoadAccessStyleTest(unittest.TestCase):
         "path bridge",
     )
     TARGETS = MAIN_TARGETS + TRACK_TARGETS
-    COLORS = ("#ad0b0b", "#5df2bc", "#ad0bd0")
+    COLORS = ("#ad0b0b", "#5df2bc")
+    CIRCLE_SIZE_MM = 1.3
     CIRCLE_GAP_MM = 2.0
 
     @classmethod
@@ -3705,32 +3706,6 @@ class RoadAccessStyleTest(unittest.TestCase):
                 result.append(layer)
         return result
 
-    @staticmethod
-    def _road_width(symbol, overlay):
-        """Ширина линии дороги под кругами, без самого пунктира."""
-        widths = []
-        for layer in symbol.findall("layer"):
-            if layer is overlay or layer.get("class") != "SimpleLine":
-                continue
-            options = _options(layer)
-            width = float(options.get("line_width") or 0)
-            widths.append((layer, width, options))
-        passing = [
-            width for layer, width, _options_ in widths
-            if int(layer.get("pass") or 0) > 0
-        ]
-        if passing:
-            return max(passing)
-        non_black = [
-            width for _layer, width, options in widths
-            if not (options.get("line_color") or "").startswith("0,0,0,")
-        ]
-        if non_black:
-            return max(non_black)
-        if not widths:
-            raise AssertionError("у символа нет линии дороги")
-        return max(width for _layer, width, _options_ in widths)
-
     def test_every_road_symbol_has_one_overlay(self):
         self.assertEqual(sorted(self.layers), sorted(self.TARGETS))
         for name in self.TARGETS:
@@ -3761,7 +3736,7 @@ class RoadAccessStyleTest(unittest.TestCase):
                 self.assertGreaterEqual(
                     float(options["line_width"]), 0.35, name)
 
-    def test_tracks_and_paths_use_filled_circles(self):
+    def test_tracks_and_paths_use_the_same_filled_circles(self):
         for name in self.TRACK_TARGETS:
             for symbol in self.layers[name].find(
                     "renderer-v2/symbols").findall("symbol"):
@@ -3776,15 +3751,24 @@ class RoadAccessStyleTest(unittest.TestCase):
                 self.assertEqual(marker_options["name"], "circle", name)
                 self.assertEqual(
                     marker_options["outline_style"], "no", name)
-                size = float(marker_options["size"])
-                self.assertGreaterEqual(size, 0.3, name)
                 self.assertAlmostEqual(
-                    size, 3 * self._road_width(symbol, overlay),
+                    float(marker_options["size"]), self.CIRCLE_SIZE_MM,
                     places=2, msg=name)
                 interval = float(options["interval"])
                 self.assertAlmostEqual(
-                    interval - size, self.CIRCLE_GAP_MM,
-                    places=2, msg=name)
+                    interval - float(marker_options["size"]),
+                    self.CIRCLE_GAP_MM, places=2, msg=name)
+
+    def test_customers_is_not_drawn(self):
+        for name in self.TARGETS:
+            for symbol in self.layers[name].find(
+                    "renderer-v2/symbols").findall("symbol"):
+                overlay = self._overlays(symbol)[0]
+                properties = self._properties_layer(overlay)
+                text = ElementTree.tostring(
+                    properties, encoding="unicode")
+                self.assertNotIn("customers", text, name)
+                self.assertNotIn("#ad0bd0", text, name)
 
     def test_overlay_follows_access_and_project_variable(self):
         for name in self.TARGETS:
@@ -3801,8 +3785,9 @@ class RoadAccessStyleTest(unittest.TestCase):
                 self.assertIn("@map_scale < 100000", expression, name)
                 self.assertIn(
                     'coalesce(try("access", \'\'), \'\')', expression, name)
-                for value in ("private", "no", "permit", "customers"):
+                for value in ("private", "no", "permit"):
                     self.assertIn(f"'{value}'", expression, name)
+                self.assertNotIn("customers", expression, name)
                 color_name = (
                     "outlineColor" if overlay.get("class") == "SimpleLine"
                     else "fillColor"

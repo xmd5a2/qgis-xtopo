@@ -1004,7 +1004,8 @@ class AccessRestrictionsToggleTest(unittest.TestCase):
         self.assertFalse(enabled(None, with_field=False))
         self.assertFalse(enabled(None))
         self.assertFalse(enabled("yes"))
-        for value in ("private", "no", "permit", "customers"):
+        self.assertFalse(enabled("customers"))
+        for value in ("private", "no", "permit"):
             self.assertTrue(enabled(value), value)
 
 
