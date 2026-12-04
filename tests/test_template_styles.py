@@ -4297,7 +4297,8 @@ class BridgeIconMaskTest(unittest.TestCase):
 
 
 class ServiceRoadLodTest(unittest.TestCase):
-    """Два уровня service: без service=* до 300k, с service=* до 100k."""
+    """Два уровня service: без service=* до 300k и дальше на LOD 6,
+    с service=* до 100k."""
 
     @classmethod
     def setUpClass(cls):
@@ -4363,7 +4364,8 @@ class ServiceRoadLodTest(unittest.TestCase):
         self.assertTrue(self.expected.issubset(self.layers), self.layers)
 
     def test_plain_service_scale_bands_follow_visibility(self):
-        for name, layer in self.layers.items():
+        for name in self.expected:
+            layer = self.layers[name]
             service = self._service_rule(layer)
             plain = self._branch(service, "else")
             self.assertIsNotNone(plain, name)
@@ -4379,35 +4381,31 @@ class ServiceRoadLodTest(unittest.TestCase):
                 ">= 4", leaves[50000].get("filter", ""),
                 f"{name}: 50–100k должен требовать LOD 4 для service=*",
             )
-            first = leaves[100000]
-            if int(first.get("scalemaxdenom") or 0) >= 300000:
-                # Туннели и исходный слой: один диапазон с проверкой
-                # масштаба внутри фильтра, иначе QGIS теряет символ.
-                self.assertIn("service IS NULL", first.get("filter", ""), name)
-                self.assertIn("@map_scale", first.get("filter", ""), name)
-                self.assertIn(">= 3", first.get("filter", ""), name)
-                self.assertIn(">= 4", first.get("filter", ""), name)
-            elif name == "highway main":
+            if name == "highway main":
                 # Ближний слой скрыт с 1:200000, поэтому полосы 200k+
                 # в нём недостижимы и удалены.
                 self.assertNotIn(200000, leaves, name)
-            else:
-                for scale, lod in ((100000, 3), (200000, 4)):
-                    self.assertIn(
-                        "service IS NULL", leaves[scale].get("filter", ""),
-                        f"{name}: service=* должен быть скрыт с {scale}",
-                    )
-                    self.assertIn(
-                        f">= {lod}", leaves[scale].get("filter", ""),
-                        f"{name}: {scale} должен требовать LOD {lod}",
-                    )
+                self.assertNotIn(300000, leaves, name)
+                continue
+            # Копии layer и мосты имеют отдельную полосу 200k+;
+            # у туннеля один общий диапазон 100k+.
+            rule = leaves[200000] if 200000 in leaves else leaves[100000]
+            text = rule.get("filter", "")
+            self.assertIn("service IS NULL", text, name)
+            self.assertIn("@map_scale", text, name)
+            if 200000 not in leaves:
+                self.assertIn(">= 3", text, name)
+            self.assertIn(">= 4", text, name)
+            self.assertIn(">= 5", text, name)
+            self.assertIn("= 6", text, name)
             self.assertNotIn(
                 300000, leaves,
-                f"{name}: обычный service должен исчезать с 300k",
+                f"{name}: обычный service должен исчезать после 300k",
             )
 
     def test_tagged_service_hides_from_100k(self):
-        for name, layer in self.layers.items():
+        for name in self.expected:
+            layer = self.layers[name]
             service = self._service_rule(layer)
             driveway = self._branch(service, "service driveway")
             self.assertIsNotNone(driveway, name)
@@ -4426,10 +4424,12 @@ class ServiceRoadLodTest(unittest.TestCase):
 
 
 class ServiceOverviewLodTest(unittest.TestCase):
-    """Обычный service виден на 1:200000–1:300000 по ступеням LOD.
+    """Обычный service виден с 1:200000 по ступеням LOD.
 
-    Слой читает только ``highway=service`` без ``service=*``: размеченные
-    проезды (driveway, parking_aisle, alley) остаются в ближних слоях.
+    До 1:300000 работают ступени LOD 4/5, с 1:300000 и мельче — только
+    LOD 6. Слой читает только ``highway=service`` без ``service=*``:
+    размеченные проезды (driveway, parking_aisle, alley) остаются в
+    ближних слоях.
     """
 
     @classmethod
@@ -4463,9 +4463,9 @@ class ServiceOverviewLodTest(unittest.TestCase):
         )
         return bool(expression.evaluate(context))
 
-    def test_layer_is_visible_between_200k_and_300k(self):
+    def test_layer_is_visible_from_200k(self):
         self.assertEqual(self.layer.get("hasScaleBasedVisibilityFlag"), "1")
-        self.assertEqual(self.layer.get("minScale"), "300001")
+        self.assertEqual(self.layer.get("minScale"), "100000000")
         self.assertEqual(self.layer.get("maxScale"), "200000")
         self.assertEqual(self.layer.get("labelsEnabled"), "0")
         self.assertIsNone(self.layer.find("labeling"))
@@ -4489,10 +4489,13 @@ class ServiceOverviewLodTest(unittest.TestCase):
         self.assertEqual(self.rule.get("symbol"), "0")
         self.assertFalse(self.rule.findall("rule"))
         self.assertEqual(self.rule.get("scalemindenom"), "200000")
-        self.assertEqual(self.rule.get("scalemaxdenom"), "300001")
+        self.assertIsNone(self.rule.get("scalemaxdenom"))
 
     def test_lod_bands_are_progressive(self):
-        for scale in (200001, 249999, 250000, 299999, 300000):
+        scales = (
+            200001, 249999, 250000, 299999, 300000, 500000, 1000000, 2000000,
+        )
+        for scale in scales:
             self.assertFalse(
                 self._visible(scale, 3),
                 f"{scale}: service не должен быть виден на LOD 3",
@@ -4502,28 +4505,34 @@ class ServiceOverviewLodTest(unittest.TestCase):
                 self._visible(scale, 4),
                 f"{scale}: service должен быть виден с LOD 4",
             )
-        for scale in (250000, 299999, 300000):
+        for scale in scales[2:]:
             self.assertFalse(
                 self._visible(scale, 4),
                 f"{scale}: service не должен быть виден на LOD 4",
             )
-        for scale in (200001, 249999, 250000, 299999, 300000):
+        for scale in (200001, 249999, 250000, 299999):
             self.assertTrue(
                 self._visible(scale, 5),
                 f"{scale}: service должен быть виден с LOD 5",
             )
+        for scale in (300000, 500000, 1000000, 2000000):
+            self.assertFalse(
+                self._visible(scale, 5),
+                f"{scale}: service не должен быть виден на LOD 5",
+            )
+        for scale in scales:
             self.assertTrue(
                 self._visible(scale, 6),
                 f"{scale}: service должен быть виден на LOD 6",
             )
 
     def test_tagged_service_is_not_shown(self):
-        for scale in (200001, 250000, 300000):
+        for scale in (200001, 250000, 300000, 1000000):
             self.assertFalse(
                 self._visible(scale, 6, "driveway"),
                 f"{scale}: service=driveway не должен рисоваться на обзоре",
             )
-        self.assertTrue(self._visible(200001, 6, ""))
+        self.assertTrue(self._visible(1000000, 6, ""))
 
 
 class RoadLayerScaleSplitTest(unittest.TestCase):
