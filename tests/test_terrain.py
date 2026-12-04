@@ -3124,6 +3124,165 @@ class AutoMosaicTest(unittest.TestCase):
         self.assertFalse((config.terrain_result_cache_dir / "dem").exists())
 
 
+class CogFileCacheTest(unittest.TestCase):
+    """Целые COG-файлы: кэш не меняет источники и данные."""
+
+    def test_path_is_stable_across_signed_query(self):
+        from qgis_xtopo.core import terrain
+
+        first = terrain._cog_file_path(
+            "/cache", "https://host/a/b.tif?sig=one"
+        )
+        second = terrain._cog_file_path(
+            "/cache", "https://host/a/b.tif?sig=two"
+        )
+        self.assertEqual(first, second)
+        self.assertEqual(first.suffix, ".tif")
+
+    def test_cached_file_is_used_without_download(self):
+        from unittest import mock
+
+        from osgeo import gdal
+
+        from qgis_xtopo.core import terrain
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tile.tif"
+            dataset = gdal.GetDriverByName("GTiff").Create(
+                str(path), 2, 2, 1, gdal.GDT_Int16
+            )
+            dataset.GetRasterBand(1).Fill(100)
+            dataset = None
+            remote = "/vsicurl/https://host/tile.tif"
+            with mock.patch.object(
+                terrain, "_cog_file_path", return_value=path
+            ), mock.patch.object(
+                terrain, "_download_cog_file"
+            ) as download:
+                sources = terrain._local_cog_sources([remote], directory)
+        self.assertEqual(sources, [str(path)])
+        download.assert_not_called()
+
+    def test_failed_download_keeps_remote_source(self):
+        from unittest import mock
+
+        from qgis_xtopo.core import terrain
+
+        with tempfile.TemporaryDirectory() as directory:
+            remote = "/vsicurl/https://host/tile.tif"
+            with mock.patch.object(
+                terrain, "_cog_file_path",
+                return_value=Path(directory) / "tile.tif",
+            ), mock.patch.object(
+                terrain, "_download_cog_file",
+                side_effect=RuntimeError("network"),
+            ):
+                sources = terrain._local_cog_sources([remote], directory)
+        self.assertEqual(sources, [remote])
+
+    def test_prune_respects_count_and_total(self):
+        from unittest import mock
+
+        from qgis_xtopo.core import terrain
+
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            folder = cache / terrain.COG_FILE_DIR
+            folder.mkdir()
+            for index in range(3):
+                path = folder / f"{index}.tif"
+                path.write_bytes(b"II*\x00" + b"x" * 4)
+                path.touch()
+            with mock.patch.object(
+                terrain, "COG_FILE_KEEP", 2
+            ), mock.patch.object(
+                terrain, "COG_FILE_MAX_TOTAL", 100
+            ):
+                terrain._prune_cog_files(cache)
+            self.assertEqual(len(list(folder.glob("*.tif"))), 2)
+            with mock.patch.object(
+                terrain, "COG_FILE_KEEP", 10
+            ), mock.patch.object(
+                terrain, "COG_FILE_MAX_TOTAL", 10
+            ):
+                terrain._prune_cog_files(cache)
+            self.assertEqual(len(list(folder.glob("*.tif"))), 1)
+
+    def test_prefetch_uses_auto_plan_and_skips_srtm(self):
+        from unittest import mock
+
+        from qgis_xtopo.core import dem_sources, sonny, terrain
+        from qgis_xtopo.core.config import Config
+
+        bbox = BBox(7.0, 45.0, 8.0, 46.0)
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(
+                qgis_projects_dir=directory,
+                project_name="demo",
+                generate_terrain=True,
+                terrain_source="auto",
+                download_terrain_tiles=True,
+            )
+            config.ensure_directories()
+            calls = []
+            messages = []
+
+            def fake_local(sources, cache_dir, **_kwargs):
+                calls.append((list(sources), Path(cache_dir)))
+                return sources
+
+            with mock.patch.object(
+                dem_sources, "land_tiles",
+                return_value={(45, 7), (46, 7)},
+            ), mock.patch.object(
+                dem_sources, "auto_priority", return_value=("cop30",)
+            ), mock.patch.object(
+                dem_sources, "auto_coverage", return_value={}
+            ), mock.patch.object(
+                dem_sources, "auto_plan",
+                return_value={(45, 7): "cop30", (46, 7): "srtm"},
+            ), mock.patch.object(
+                sonny, "load_catalogue", return_value={}
+            ), mock.patch.object(
+                sonny, "catalogue_tiles", return_value={}
+            ), mock.patch.object(
+                terrain, "_cog_sources",
+                return_value=["/vsicurl/https://host/tile.tif"],
+            ), mock.patch.object(
+                terrain, "_local_cog_sources", side_effect=fake_local
+            ):
+                terrain.prefetch_terrain_files(
+                    config, bbox, progress=messages.append,
+                )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], ["/vsicurl/https://host/tile.tif"])
+        self.assertEqual(calls[0][1], config.terrain_cache_dir)
+        self.assertTrue(any("предзагрузка" in line for line in messages))
+
+    def test_prefetch_skips_manual_source(self):
+        from unittest import mock
+
+        from qgis_xtopo.core import terrain
+        from qgis_xtopo.core.config import Config
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(
+                qgis_projects_dir=directory,
+                project_name="demo",
+                generate_terrain=True,
+                terrain_source="manual",
+                terrain_src_dir=directory,
+                download_terrain_tiles=False,
+            )
+            with mock.patch.object(
+                terrain, "_local_cog_sources"
+            ) as local:
+                terrain.prefetch_terrain_files(
+                    config, BBox(7.0, 45.0, 8.0, 46.0)
+                )
+        local.assert_not_called()
+
+
 class CogDownloadTest(unittest.TestCase):
     def test_download_cog_dem_uses_cache(self):
         from unittest import mock

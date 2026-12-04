@@ -1,4 +1,5 @@
 import gzip
+import hashlib
 import json
 import math
 import os
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -48,6 +50,26 @@ MAX_COG_PREFETCH_PIXELS = 30_000_000
 # Сколько окон COG качать одновременно.  Это сетевые загрузки, а не
 # расчёт: число не зависит от количества ядер и ограничено каналом.
 COG_PREFETCH_WORKERS = 6
+
+# Целые COG-файлы качаются в общий кэш: чтение тех же данных мелкими
+# HTTP Range-запросами через прокси в десятки раз медленнее.  Замер на
+# Copernicus GLO-30: целый тайл — около 11 МБ/с, сборка окна по
+# /vsicurl/ — сотни КБ/с.  Пиксели от этого не меняются, локальная
+# копия — тот же файл.
+COG_FILE_WORKERS = 4
+COG_FILE_KEEP = 512
+COG_FILE_MAX_TOTAL = 8 * 1024 ** 3
+COG_FILE_DIR = "cog-files"
+# Тайлы крупнее этого не копируются целиком: 3DEP 1/3″ занимает сотни
+# мегабайт, и такой кэш быстро съел бы диск.  Они по-прежнему читаются
+# через /vsicurl/.
+COG_FILE_MAX_BYTES = 64 * 1024 * 1024
+
+# Один файл может одновременно качать предзагрузка и основная стадия
+# рельефа.  Замок на путь не даёт двум потокам писать один `.part` и
+# повторно скачивать уже готовую копию.
+_COG_FILE_LOCKS = {}
+_COG_FILE_LOCKS_GUARD = threading.Lock()
 
 # Сколько частей одного набора можно заранее положить на диск: каждая
 # часть — это полная сетка мозаики, и без ограничения их число растёт
@@ -570,6 +592,193 @@ def _remote_file_name(url):
     return path.rstrip("/").rsplit("/", 1)[-1]
 
 
+def _looks_like_tiff(path):
+    """Похож ли файл на TIFF: проверка до открытия GDAL."""
+    try:
+        with open(path, "rb") as handle:
+            header = handle.read(4)
+    except OSError:
+        return False
+    return header in (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
+
+
+def _cog_file_key(url):
+    """Стабильный ключ целого COG-файла.
+
+    Подписанные ссылки Planetary Computer меняют query-строку, но путь
+    файла постоянен.  Ключ строится по хосту и пути: один и тот же тайл
+    не скачивается заново после истечения подписи.
+    """
+    parsed = urllib.parse.urlsplit(str(url))
+    return hashlib.sha1(
+        (parsed.netloc + parsed.path).encode("utf-8")
+    ).hexdigest()
+
+
+def _cog_file_path(cache_dir, url):
+    if not cache_dir:
+        return None
+    suffix = Path(urllib.parse.urlsplit(str(url)).path).suffix or ".tif"
+    return Path(cache_dir) / COG_FILE_DIR / f"{_cog_file_key(url)}{suffix}"
+
+
+def _cog_file_lock(path):
+    with _COG_FILE_LOCKS_GUARD:
+        lock = _COG_FILE_LOCKS.get(path)
+        if lock is None:
+            lock = threading.Lock()
+            _COG_FILE_LOCKS[path] = lock
+        return lock
+
+
+def _download_cog_file(url, target, cancel=None):
+    """Скачивает целый COG-файл одним последовательным потоком.
+
+    Возвращает путь к локальной копии или ``None``, если файл слишком
+    велик либо на диске нет места: тогда источник остаётся удалённым.
+    """
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with _cog_file_lock(target):
+        if target.exists() and _looks_like_tiff(target):
+            return target
+        temporary = target.with_name(target.name + ".part")
+        temporary.unlink(missing_ok=True)
+        request = urllib.request.Request(
+            url, headers={"User-Agent": dem_sources.USER_AGENT}
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                length = response.headers.get("Content-Length")
+                try:
+                    size = int(length) if length is not None else 0
+                except (TypeError, ValueError):
+                    size = 0
+                if size > COG_FILE_MAX_BYTES:
+                    return None
+                free = disk_space.free_bytes(target)
+                if free is not None and size and free - size < disk_space.RESERVE:
+                    return None
+                with temporary.open("wb") as handle:
+                    while True:
+                        if cancel is not None and cancel.is_set():
+                            raise InterruptedError("DEM download cancelled")
+                        chunk = response.read(CHUNK)
+                        if not chunk:
+                            break
+                        handle.write(chunk)
+            if not _looks_like_tiff(temporary):
+                raise RuntimeError(f"not a TIFF: {url}")
+            if size and temporary.stat().st_size != size:
+                raise RuntimeError(f"incomplete DEM file: {url}")
+            temporary.replace(target)
+            return target
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def _local_cog_sources(sources, cache_dir, progress=None, cancel=None):
+    """Заменяет удалённые COG-источники локальными копиями.
+
+    Целые файлы скачиваются параллельно; при сбое отдельного файла
+    остаётся прежняя ссылка ``/vsicurl/``, и сборка продолжается.
+    Порядок источников не меняется: от него зависит приоритет мозаики.
+    """
+    if not sources or not cache_dir:
+        return sources
+    local = list(sources)
+    pending = []
+    for index, source in enumerate(sources):
+        text = str(source)
+        if not text.startswith("/vsicurl/"):
+            continue
+        url = text[len("/vsicurl/"):]
+        path = _cog_file_path(cache_dir, url)
+        if path is not None and path.exists() and _looks_like_tiff(path):
+            local[index] = str(path)
+        else:
+            pending.append((index, url, path))
+    if not pending:
+        return local
+    if progress:
+        progress(i18n.trf(
+            "Рельеф: локальных копий тайлов {} из {}",
+            len(sources) - len(pending), len(sources),
+        ))
+    workers = min(COG_FILE_WORKERS, len(pending))
+
+    def fetch(item):
+        index, url, path = item
+        try:
+            return index, _download_cog_file(
+                url, path, cancel=cancel,
+            ), None
+        except InterruptedError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - источник остаётся удалённым
+            return index, None, exc
+
+    if workers <= 1:
+        results = [fetch(item) for item in pending]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(fetch, pending))
+    failed = 0
+    for index, path, error in results:
+        if path is not None and _looks_like_tiff(path):
+            local[index] = str(path)
+        else:
+            failed += 1
+            if path is not None:
+                Path(path).unlink(missing_ok=True)
+    if failed and progress:
+        progress(i18n.trf(
+            "WARNING: не удалось скачать целиком тайлов рельефа: {}; "
+            "они читаются по сети",
+            failed,
+        ))
+    return local
+
+
+def _prune_cog_files(cache_dir):
+    """Оставляет в кэше целых COG-файлов только последние записи."""
+    directory = Path(cache_dir) / COG_FILE_DIR
+    try:
+        entries = [
+            path for path in directory.iterdir()
+            if path.is_file() and path.suffix.lower() in (".tif", ".tiff")
+        ]
+    except OSError:
+        return
+
+    def modified(path):
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    entries.sort(key=modified, reverse=True)
+    total = 0
+    for position, path in enumerate(entries):
+        try:
+            size = path.stat().st_size
+        except OSError:
+            size = 0
+        if position >= COG_FILE_KEEP or total + size > COG_FILE_MAX_TOTAL:
+            path.unlink(missing_ok=True)
+            continue
+        total += size
+    # Недокачанные файлы после аварийного завершения не должны копиться.
+    # Свежие не трогаем: их может писать параллельная предзагрузка.
+    stale_before = time.time() - 3600
+    for path in directory.glob("*.part"):
+        try:
+            if path.stat().st_mtime < stale_before:
+                path.unlink(missing_ok=True)
+        except OSError:
+            continue
+
+
 def _item_overlaps(item, bbox):
     """Пересекается ли объект STAC с областью.
 
@@ -847,6 +1056,9 @@ def download_cog_dem(source_key, bbox, destination, progress=None, cancel=None,
         raise RuntimeError(
             f"Нет данных {item.short} для выбранного охвата"
         )
+    sources = _local_cog_sources(
+        sources, cache_dir, progress=progress, cancel=cancel,
+    )
 
     resolution = _native_resolution(sources[0]) or item.native_resolution
     span_x = padded.lon_max - padded.lon_min
@@ -882,8 +1094,11 @@ def download_cog_dem(source_key, bbox, destination, progress=None, cancel=None,
     _warp_with_retry(
         gdal, temporary, sources, options, item.short,
         cancel=cancel, progress=progress,
-        refresh=lambda: _cog_sources(
-            source_key, bbox, progress=progress, cancel=cancel
+        refresh=lambda: _local_cog_sources(
+            _cog_sources(
+                source_key, bbox, progress=progress, cancel=cancel,
+            ),
+            cache_dir, progress=progress, cancel=cancel,
         ),
     )
     temporary.replace(target)
@@ -973,7 +1188,8 @@ def _layer_options(gdal, bounds, width, height, cancel, status, label,
 
 
 def _write_layer(gdal, sources, bounds, width, height, destination, name,
-                 cancel, status, label, progress=None, guard=None):
+                 cancel, status, label, progress=None, guard=None,
+                 cache_dir=None):
     """Приводит набор источников к общей сетке и пишет слой мозаики.
 
     Источники, которые не открылись (отсутствующий тайл набора),
@@ -982,9 +1198,22 @@ def _write_layer(gdal, sources, bounds, width, height, destination, name,
     ``guard`` следит за скоростью: медленный набор прерывается
     исключением :class:`SlowDownload`.
     """
-    # Удалённые COG читаются по HTTP Range, и чтение многих маленьких
-    # блоков через сеть — самая долгая часть.  Окна тайлов скачиваются
-    # параллельно в локальные файлы, а warp идёт уже по ним.
+    # Целые COG-файлы качаются в общий кэш: это заметно быстрее, чем
+    # читать те же данные мелкими HTTP Range-запросами.  Крупные тайлы
+    # (3DEP 1/3″) остаются удалёнными, для них работает предзагрузка
+    # окон ниже.
+    if cache_dir is not None:
+        sources = _local_cog_sources(
+            sources, cache_dir, progress=progress, cancel=cancel,
+        )
+        # Локальные копии уже на диске: сторожа скорости сети здесь не
+        # к чему применять.  Без этого быстрый локальный warp успевал
+        # закончиться до первого замера роста файла, и сторож ошибочно
+        # объявлял набор медленным.
+        if guard is not None and sources and all(
+            not str(source).startswith("/vsicurl/") for source in sources
+        ):
+            guard = None
     parts_dir = None
     if len(sources) > 1:
         local = _fetch_cog_windows(
@@ -1138,7 +1367,8 @@ def _fetch_cog_windows(gdal, sources, bounds, width, height, destination,
 
 
 def _cog_layer(source_key, cells, bounds, width, height, destination,
-               progress=None, cancel=None, status=None, speed_guard=True):
+               progress=None, cancel=None, status=None, speed_guard=True,
+               cache_dir=None):
     """Слой мозаики из растрового набора (COG читается по HTTP Range)."""
     gdal, _, _ = _gdal()
     item = dem_sources.source(source_key)
@@ -1154,7 +1384,7 @@ def _cog_layer(source_key, cells, bounds, width, height, destination,
     return _write_layer(
         gdal, sources, bounds, width, height, destination,
         f"layer_{source_key}.tif", cancel, status, item.short,
-        progress=progress, guard=guard,
+        progress=progress, guard=guard, cache_dir=cache_dir,
     )
 
 
@@ -1451,7 +1681,7 @@ def download_auto_dem(bbox, destination, progress=None, cancel=None,
                     layer = _cog_layer(
                         key, cells, padded, width, height, layers_dir,
                         progress=progress, cancel=cancel, status=status,
-                        speed_guard=not slow_switched,
+                        speed_guard=not slow_switched, cache_dir=cache_dir,
                     )
                     made = [layer] if layer else []
             except SlowDownload as exc:
@@ -4512,6 +4742,84 @@ def _extend_used(used_out, used):
             used_out.append(key)
 
 
+def prefetch_terrain_files(config, bbox, required_tiles=None, progress=None,
+                           cancel=None):
+    """Заранее скачивает целые COG-файлы рельефа.
+
+    Вызывается параллельно подготовке источника OSM.  Набор тайлов
+    предварительный — суша по Natural Earth; окончательный набор
+    учитывает берег из OSM и уточняется в :func:`prepare_terrain_raster`.
+    Лишние файлы в кэше безвредны, недостающие докачиваются на месте,
+    а результат сборки DEM от порядка скачивания не зависит.
+
+    Ручной DEM и SRTM пропускаются: первый лежит локально, второй и так
+    качается целыми тайлами и кэшируется поштучно.
+    """
+    if not config.generate_terrain or not config.download_terrain_tiles:
+        return
+    source_key = config.resolved_terrain_source()
+    if source_key in (
+        dem_sources.MANUAL_SOURCE, "srtm", dem_sources.SONNY_SOURCE,
+    ):
+        return
+    if required_tiles is None:
+        required_tiles = dem_sources.land_tiles(bbox)
+        if required_tiles is None:
+            required_tiles = set(dem_sources.tiles_for_bbox(bbox))
+    required_tiles = set(required_tiles)
+    if not required_tiles:
+        return
+    if progress:
+        progress(i18n.trf(
+            "Рельеф: предзагрузка тайлов, {}", len(required_tiles),
+        ))
+    if source_key == dem_sources.AUTO_SOURCE:
+        catalogue = sonny.load_catalogue(sonny.catalogue_dir())
+        sonny_cells = set(sonny.catalogue_tiles(sonny.catalogue_dir()))
+        order = dem_sources.auto_priority(bbox)
+        availability = dem_sources.auto_coverage(
+            bbox, sonny_tiles=sonny_cells, keys=order,
+        )
+        plan = dem_sources.auto_plan(
+            bbox, availability, sonny_cells, priority=order,
+        )
+        plan = {
+            cell: key for cell, key in plan.items()
+            if cell in required_tiles
+        }
+        groups = {}
+        for cell, key in plan.items():
+            groups.setdefault(key, set()).add(cell)
+        for key, cells in groups.items():
+            if key in ("srtm", dem_sources.SONNY_SOURCE):
+                continue
+            window = _cells_window(cells)
+            if window is None:
+                continue
+            sources = _cog_sources(
+                key, window, progress=progress, cancel=cancel,
+            )
+            if sources:
+                _local_cog_sources(
+                    sources, config.terrain_cache_dir,
+                    progress=progress, cancel=cancel,
+                )
+    else:
+        window = _cells_window(required_tiles)
+        if window is None:
+            return
+        sources = _cog_sources(
+            source_key, window, progress=progress, cancel=cancel,
+        )
+        if sources:
+            _local_cog_sources(
+                sources, config.terrain_cache_dir,
+                progress=progress, cancel=cancel,
+            )
+    if progress:
+        progress(i18n.tr("Рельеф: предзагрузка тайлов завершена"))
+
+
 def prepare_terrain_raster(config, bbox, progress=None, cancel=None,
                            status=None, used_out=None, required_tiles=None):
     """Скачивание тайлов и сборка сырого DEM (без воды и изолиний).
@@ -4743,6 +5051,7 @@ def prepare_terrain_raster(config, bbox, progress=None, cancel=None,
             if path.is_file():
                 path.unlink(missing_ok=True)
     _remove_stale_projected_dem(config)
+    _prune_cog_files(config.terrain_cache_dir)
     return dem_key
 
 

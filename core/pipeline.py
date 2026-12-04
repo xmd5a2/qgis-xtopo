@@ -24,6 +24,16 @@ class PipelineError(RuntimeError):
     pass
 
 
+class _AnyCancel:
+    """Событие отмены, срабатывающее по любому из нескольких флагов."""
+
+    def __init__(self, *events):
+        self.events = [event for event in events if event is not None]
+
+    def is_set(self):
+        return any(event.is_set() for event in self.events)
+
+
 # Этап, в котором считается сумма времени операций по слоям.
 _LAYER_STAGE = "обработка слоёв"
 
@@ -4870,6 +4880,9 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
     source_error = []
     source_result = {}
     source_seconds = [0.0]
+    terrain_prefetch_thread = None
+    terrain_prefetch_error = []
+    terrain_prefetch_cancel = threading.Event()
     terrain_thread = None
     terrain_error = []
     terrain_keys = {}
@@ -4889,6 +4902,33 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
     sqlite_synchronous = _gdal.GetConfigOption("OGR_SQLITE_SYNCHRONOUS")
     _gdal.SetConfigOption("OGR_SQLITE_SYNCHRONOUS", "OFF")
     try:
+        # Рельеф качается в общий кэш целых COG-файлов заранее: сеть не
+        # зависит от источника OSM, а к моменту сборки DEM файлы уже
+        # локальные.  Набор тайлов предварительный (суша по Natural
+        # Earth); окончательный считается после источника и уточняет его.
+        if config.generate_terrain and config.download_terrain_tiles:
+            def _terrain_prefetch_worker():
+                try:
+                    gdal_log.LOG.install()
+                    try:
+                        terrain.prefetch_terrain_files(
+                            config, bbox, progress=report,
+                            cancel=_AnyCancel(
+                                cancel, terrain_prefetch_cancel,
+                            ),
+                        )
+                    finally:
+                        gdal_log.LOG.restore()
+                except InterruptedError:
+                    pass  # отмену проверяет основной поток
+                except Exception as exc:  # noqa: BLE001 - стадия необязательна
+                    terrain_prefetch_error.append(exc)
+
+            terrain_prefetch_thread = threading.Thread(
+                target=_terrain_prefetch_worker,
+                name="xtopo-terrain-prefetch", daemon=True,
+            )
+            terrain_prefetch_thread.start()
         report("Создание проекта QGIS")
         # Создание проекта и подготовка источника OSM друг от друга не
         # зависят: первая пишет qgz и служебные файлы, вторая читает
@@ -4945,6 +4985,12 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
             report(note)
         for warning in prepared.warnings:
             report(f"WARNING: {warning}")
+        if terrain_prefetch_error:
+            report(i18n.trf(
+                "WARNING: предзагрузка рельефа: {}; "
+                "тайлы докачиваются на месте",
+                terrain_prefetch_error[0],
+            ))
         # Рельеф качается параллельно слоям, но набор тайлов уже можно
         # сузить по суше: Natural Earth и берег/острова из OSM.  Воду
         # для маски DEM эта стадия не ждёт — её строит pipeline.run.
@@ -5151,6 +5197,12 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
         if terrain_thread is not None:
             _report_terrain_stage(terrain_thread, report)
             terrain_thread.join()
+            # Сырой DEM собран: предзагрузка больше не нужна.  Её
+            # остановка не отменяет основную подготовку.
+            terrain_prefetch_cancel.set()
+            if (terrain_prefetch_thread is not None
+                    and terrain_prefetch_thread.is_alive()):
+                _join_thread(terrain_prefetch_thread, 300)
             if cancel is not None and cancel.is_set():
                 raise InterruptedError("Preparation cancelled")
             if terrain_error:
@@ -5510,6 +5562,12 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
             # Без ожидания уборка временного каталога оборвала бы его
             # файлы на полуслове.
             _join_thread(source_thread, 300)
+        if (terrain_prefetch_thread is not None
+                and terrain_prefetch_thread.is_alive()):
+            # Предзагрузка пишет только в общий кэш; ждём её, чтобы
+            # уборка не оборвала недокачанный файл.
+            terrain_prefetch_cancel.set()
+            _join_thread(terrain_prefetch_thread, 300)
         if terrain_thread is not None and terrain_thread.is_alive():
             # Отмена или ошибка до join: поток рельефа дорабатывает
             # (функции рельефа сами реагируют на cancel).
