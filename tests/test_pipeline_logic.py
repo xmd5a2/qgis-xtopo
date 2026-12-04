@@ -5601,6 +5601,13 @@ class BridgeIconTest(unittest.TestCase):
             "(6.93 46.05, 6.93 46.06))"))
         layer.CreateFeature(multi)
 
+        diagonal = ogr.Feature(layer.GetLayerDefn())
+        diagonal.SetField("@id", "way/4")
+        diagonal.SetField("highway", "tertiary")
+        diagonal.SetGeometry(ogr.CreateGeometryFromWkt(
+            "LINESTRING (6.96 46.05, 6.961 46.051)"))
+        layer.CreateFeature(diagonal)
+
         polygon = ogr.Feature(layer.GetLayerDefn())
         polygon.SetField("@id", "way/3")
         polygon.SetGeometry(ogr.CreateGeometryFromWkt(
@@ -5619,7 +5626,7 @@ class BridgeIconTest(unittest.TestCase):
             )
             config = SimpleNamespace(vector_dir=vector)
             count = bridge_icons.build_bridge_icons(config)
-            self.assertEqual(count, 3)
+            self.assertEqual(count, 4)
 
             path = vector / "highway_main_bridge_icons.sqlite"
             dataset = ogr.Open(str(path))
@@ -5636,7 +5643,7 @@ class BridgeIconTest(unittest.TestCase):
             for feature in layer:
                 rows.setdefault(feature.GetField("@id"), []).append(feature)
             dataset = None
-            self.assertEqual(set(rows), {"way/1", "way/2"})
+            self.assertEqual(set(rows), {"way/1", "way/2", "way/4"})
             north = rows["way/1"][0]
             self.assertEqual(north.GetField("highway"), "tertiary")
             self.assertEqual(north.GetField(bridge_icons.ANGLE_FIELD), -90)
@@ -5653,6 +5660,11 @@ class BridgeIconTest(unittest.TestCase):
                     for row in rows["way/2"]
                 ),
                 [-90, 0],
+            )
+            # Диагональ 45° в градусах на широте 46° выглядит на экране
+            # круче: EPSG:3857 растягивает широту в 1/cos(φ) раз.
+            self.assertEqual(
+                rows["way/4"][0].GetField(bridge_icons.ANGLE_FIELD), -55,
             )
 
     def test_missing_sources_remove_old_targets(self):

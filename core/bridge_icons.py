@@ -20,6 +20,10 @@ from . import i18n
 
 ANGLE_FIELD = "icon_angle"
 LENGTH_FIELD = "bridge_length"
+# Угол считается по координатам проекта: в EPSG:3857 метр по широте
+# растянут в 1/cos(φ) раз, и угол по градусам не совпадает с линией на
+# экране.
+METRIC_CRS = "EPSG:3857"
 # Поля прошлых сборок и идентификаторы объекта: в новом файле они не
 # нужны, служебные значения посчитает сам конвейер значков.
 SKIPPED_FIELDS = frozenset({
@@ -73,6 +77,12 @@ def _build_one(config, source_name, target_name, layer_name,
 
     from osgeo import ogr, osr
 
+    from qgis.core import (
+        QgsCoordinateReferenceSystem,
+        QgsCoordinateTransform,
+        QgsProject,
+    )
+
     ogr.UseExceptions()
     source = ogr.Open(str(source_path))
     if source is None:
@@ -98,6 +108,15 @@ def _build_one(config, source_name, target_name, layer_name,
         copied, angle_index, length_index = _copy_fields(layer, target)
         definition = target.GetLayerDefn()
 
+        source_crs = QgsCoordinateReferenceSystem.fromWkt(srs.ExportToWkt())
+        if not source_crs.isValid():
+            source_crs = QgsCoordinateReferenceSystem("EPSG:4326")
+        transform = QgsCoordinateTransform(
+            source_crs,
+            QgsCoordinateReferenceSystem(METRIC_CRS),
+            QgsProject.instance(),
+        )
+
         target.StartTransaction()
         try:
             for feature in layer:
@@ -116,7 +135,7 @@ def _build_one(config, source_name, target_name, layer_name,
                 ):
                     continue
                 for part in _line_parts(geometry):
-                    anchor = _anchor(part)
+                    anchor = _anchor(part, transform)
                     if anchor is None:
                         continue
                     point, angle = anchor
@@ -223,12 +242,13 @@ def _line_parts(geometry):
             yield part
 
 
-def _anchor(part):
+def _anchor(part, transform):
     """Точка середины линии и угол её сегмента.
 
     ``MarkerLine`` с ``CentralPoint`` рисует значок на половине длины
-    части.  Угол считается как у QGIS: в координатах экрана ось Y
-    направлена вниз, поэтому знак разности широт меняется.
+    части.  Угол считается по координатам проекции, как это делает
+    QGIS при отрисовке: в градусах линия на широте 56° повёрнута
+    иначе, чем на экране в EPSG:3857.
     """
     import math
 
@@ -254,10 +274,31 @@ def _anchor(part):
         if segment <= 0:
             continue
         if walked + segment >= middle or index == count - 2:
-            angle = math.degrees(math.atan2(
-                -(second[1] - first[1]), second[0] - first[0],
-            ))
-            angle = ((angle + 180.0) % 360.0) - 180.0
-            return point[:2], int(round(angle))
+            angle = _segment_angle(first, second, transform)
+            return point[:2], angle
         walked += segment
     return point[:2], 0
+
+
+def _segment_angle(first, second, transform):
+    """Угол сегмента в метрах проекции, по часовой стрелке от оси X.
+
+    Ось Y в координатах экрана направлена вниз, поэтому знак разности
+    широт меняется.  При ошибке перевода остаётся угол по градусам:
+    лучше приблизительный поворот, чем значок без угла.
+    """
+    import math
+
+    from qgis.core import QgsCsException, QgsPointXY
+
+    try:
+        start = transform.transform(QgsPointXY(first[0], first[1]))
+        end = transform.transform(QgsPointXY(second[0], second[1]))
+        dx = end.x() - start.x()
+        dy = end.y() - start.y()
+    except QgsCsException:
+        dx = second[0] - first[0]
+        dy = second[1] - first[1]
+    angle = math.degrees(math.atan2(-dy, dx))
+    angle = ((angle + 180.0) % 360.0) - 180.0
+    return int(round(angle))
