@@ -4380,7 +4380,7 @@ class ServiceRoadLodTest(unittest.TestCase):
                 f"{name}: 50–100k должен требовать LOD 4 для service=*",
             )
             first = leaves[100000]
-            if int(first.get("scalemaxdenom") or 0) == 300000:
+            if int(first.get("scalemaxdenom") or 0) >= 300000:
                 # Туннели и исходный слой: один диапазон с проверкой
                 # масштаба внутри фильтра, иначе QGIS теряет символ.
                 self.assertIn("service IS NULL", first.get("filter", ""), name)
@@ -4423,6 +4423,107 @@ class ServiceRoadLodTest(unittest.TestCase):
                     int(leaf.get("scalemindenom") or 0), 100000,
                     f"{name}: service=* остался на 100k+",
                 )
+
+
+class ServiceOverviewLodTest(unittest.TestCase):
+    """Обычный service виден на 1:200000–1:300000 по ступеням LOD.
+
+    Слой читает только ``highway=service`` без ``service=*``: размеченные
+    проезды (driveway, parking_aisle, alley) остаются в ближних слоях.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layer = next(
+            layer for layer in _template_root().iter("maplayer")
+            if layer.findtext("layername") == "highway service overview"
+        )
+        cls.rule = cls.layer.find("renderer-v2/rules/rule")
+
+    def _visible(self, scale, lod, service=None):
+        from qgis.core import (
+            QgsExpression, QgsExpressionContext, QgsExpressionContextScope,
+            QgsFeature, QgsField, QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        fields = QgsFields()
+        fields.append(QgsField("service", QVariant.String))
+        feature = QgsFeature(fields)
+        feature.setAttribute("service", service)
+        context = QgsExpressionContext()
+        scope = QgsExpressionContextScope("service overview")
+        scope.setVariable("map_scale", scale)
+        scope.setVariable("level_of_detail", lod)
+        context.appendScope(scope)
+        context.setFeature(feature)
+        expression = QgsExpression(self.rule.get("filter") or "")
+        self.assertFalse(
+            expression.hasParserError(), expression.parserErrorString()
+        )
+        return bool(expression.evaluate(context))
+
+    def test_layer_is_visible_between_200k_and_300k(self):
+        self.assertEqual(self.layer.get("hasScaleBasedVisibilityFlag"), "1")
+        self.assertEqual(self.layer.get("minScale"), "300001")
+        self.assertEqual(self.layer.get("maxScale"), "200000")
+        self.assertEqual(self.layer.get("labelsEnabled"), "0")
+        self.assertIsNone(self.layer.find("labeling"))
+        self.assertEqual(self.layer.get("geometry"), "Line")
+        self.assertEqual(self.layer.get("wkbType"), "MultiLineString")
+
+    def test_datasource_keeps_only_plain_service(self):
+        datasource = self.layer.findtext("datasource") or ""
+        self.assertIn("highway_main.sqlite", datasource)
+        self.assertIn("'service'", datasource)
+        self.assertIn("coalesce", datasource)
+        self.assertIn("subset=", datasource)
+        self.assertNotIn("driveway", datasource)
+
+    def test_rule_has_its_own_symbol(self):
+        symbols = [
+            symbol.get("name")
+            for symbol in self.layer.find("renderer-v2/symbols")
+        ]
+        self.assertEqual(symbols, ["0"])
+        self.assertEqual(self.rule.get("symbol"), "0")
+        self.assertFalse(self.rule.findall("rule"))
+        self.assertEqual(self.rule.get("scalemindenom"), "200000")
+        self.assertEqual(self.rule.get("scalemaxdenom"), "300001")
+
+    def test_lod_bands_are_progressive(self):
+        for scale in (200001, 249999, 250000, 299999, 300000):
+            self.assertFalse(
+                self._visible(scale, 3),
+                f"{scale}: service не должен быть виден на LOD 3",
+            )
+        for scale in (200001, 249999):
+            self.assertTrue(
+                self._visible(scale, 4),
+                f"{scale}: service должен быть виден с LOD 4",
+            )
+        for scale in (250000, 299999, 300000):
+            self.assertFalse(
+                self._visible(scale, 4),
+                f"{scale}: service не должен быть виден на LOD 4",
+            )
+        for scale in (200001, 249999, 250000, 299999, 300000):
+            self.assertTrue(
+                self._visible(scale, 5),
+                f"{scale}: service должен быть виден с LOD 5",
+            )
+            self.assertTrue(
+                self._visible(scale, 6),
+                f"{scale}: service должен быть виден на LOD 6",
+            )
+
+    def test_tagged_service_is_not_shown(self):
+        for scale in (200001, 250000, 300000):
+            self.assertFalse(
+                self._visible(scale, 6, "driveway"),
+                f"{scale}: service=driveway не должен рисоваться на обзоре",
+            )
+        self.assertTrue(self._visible(200001, 6, ""))
 
 
 class RoadLayerScaleSplitTest(unittest.TestCase):
@@ -4666,6 +4767,7 @@ class PackedGeometryTest(unittest.TestCase):
     PACKED_LINES = (
         "highway main",
         "highway main overview",
+        "highway service overview",
         "[blocking] highway main",
         "[blocking] highway main overview",
         "path",
