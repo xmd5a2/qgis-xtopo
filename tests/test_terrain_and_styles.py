@@ -948,6 +948,65 @@ class AccessRestrictionsToggleTest(unittest.TestCase):
         ), "true")
         self.assertTrue(access_restrictions_visible(self.project))
 
+    def _enabled_expression(self):
+        import zipfile
+        from xml.etree import ElementTree
+
+        from qgis_xtopo.core.resources import template_path
+
+        with zipfile.ZipFile(template_path()) as archive:
+            root = ElementTree.fromstring(archive.read("automap.qgs"))
+        for layer in root.iter("layer"):
+            properties = layer.find("data_defined_properties")
+            if properties is None:
+                continue
+            text = ElementTree.tostring(properties, encoding="unicode")
+            if "@show_access" not in text:
+                continue
+            for option in properties.iter("Option"):
+                if option.get("name") != "enabled":
+                    continue
+                return option.find(
+                    'Option[@name="expression"]').get("value")
+        self.fail("в шаблоне нет пунктира запретов доступа")
+
+    def test_missing_access_field_does_not_draw_overlay(self):
+        """Старое поле без access не должно включать пунктир.
+
+        QGIS считает NULL в data-defined enabled включённым, поэтому
+        выражение обязано вернуть false, даже если поля access нет
+        вовсе.
+        """
+        from qgis.core import (
+            QgsExpression, QgsExpressionContext,
+            QgsExpressionContextScope, QgsFeature, QgsField, QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        expression = QgsExpression(self._enabled_expression())
+        self.assertFalse(expression.hasParserError())
+
+        def enabled(value, with_field=True):
+            fields = QgsFields()
+            if with_field:
+                fields.append(QgsField("access", QVariant.String))
+            feature = QgsFeature(fields)
+            if value is not None:
+                feature["access"] = value
+            context = QgsExpressionContext()
+            scope = QgsExpressionContextScope()
+            scope.setVariable("show_access", "true")
+            scope.setVariable("map_scale", 50000)
+            context.appendScope(scope)
+            context.setFeature(feature)
+            return bool(expression.evaluate(context))
+
+        self.assertFalse(enabled(None, with_field=False))
+        self.assertFalse(enabled(None))
+        self.assertFalse(enabled("yes"))
+        for value in ("private", "no", "permit", "customers"):
+            self.assertTrue(enabled(value), value)
+
 
 @unittest.skipUnless(HAS_QGIS, "QGIS Python bindings are not available")
 class BasemapLabelInversionTest(unittest.TestCase):

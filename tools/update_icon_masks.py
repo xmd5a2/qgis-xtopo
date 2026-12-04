@@ -29,9 +29,9 @@ QGIS предупреждает, если разные источники мас
 на стыке двух линий поверхность второго сегмента ложилась поверх
 обводки первого: иначе в месте стыка виден тёмный «зуб».
 
-Пунктир запретов доступа тоже не режется: это смысловая линия поверх
-дороги, и под значком она должна оставаться целой, как поверхность
-дороги.  Слой узнаётся по выражению ``@show_access`` в
+Пунктир и круги запретов доступа тоже не режутся: это смысловая линия
+поверх дороги, и под значком она должна оставаться целой, как
+поверхность дороги.  Слой узнаётся по выражению ``@show_access`` в
 data-defined свойствах.
 
 Фиолетовая обводка административных границ тоже не режется: широкая
@@ -164,18 +164,19 @@ def access_overlay_layers(layer):
 
     Линия запрета — смысловая надстройка над дорогой.  Как и поверхность
     дороги Highway main, она должна оставаться целой под значком и
-    подписью.
+    подписью.  У треков и троп запрет нарисован кругами (`MarkerLine`),
+    у остальных дорог — пунктиром (`SimpleLine`); в обоих случаях
+    исключается линейный symbol layer, а не вложенный значок.
     """
     result = set()
     for symbol_layer in renderer_layers(layer):
         symbol_layer_id = symbol_layer.get("id")
         if not symbol_layer_id:
             continue
-        properties = symbol_layer.find("data_defined_properties")
-        if properties is None:
+        if symbol_layer.get("class") not in LINE_CLASSES:
             continue
         if ACCESS_FIELD in ElementTree.tostring(
-                properties, encoding="unicode"):
+                symbol_layer, encoding="unicode"):
             result.add(symbol_layer_id)
     return result
 

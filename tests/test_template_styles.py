@@ -3650,24 +3650,29 @@ class TrackScaleTest(unittest.TestCase):
 class RoadAccessStyleTest(unittest.TestCase):
     """Запреты и ограничения доступа на дорогах.
 
-    Как в OsmAnd Topo: поверх дороги идёт пунктир цвета доступа —
-    красный для private/no, зелёный для permit, фиолетовый для
-    customers.  Пунктир включается переменной проекта `@show_access`
-    (по умолчанию включён) и виден до 1:100 000.
+    Как в OsmAnd Topo: поверх дороги идёт линия цвета доступа — красный
+    для private/no, зелёный для permit, фиолетовый для customers.  У
+    основных дорог это короткий пунктир, у треков и троп — залитые круги
+    диаметром в три ширины линии.  Включается переменной проекта
+    `@show_access` (по умолчанию включён) и виден до 1:100 000.
     """
 
-    TARGETS = (
+    MAIN_TARGETS = (
         "highway main",
         "highway main bridge",
         "highway main tunnel",
         "highway main layer >=1",
         "highway main layer <=-1",
+    )
+    TRACK_TARGETS = (
         "track",
         "track bridge",
         "path",
         "path bridge",
     )
+    TARGETS = MAIN_TARGETS + TRACK_TARGETS
     COLORS = ("#ad0b0b", "#5df2bc", "#ad0bd0")
+    CIRCLE_GAP_MM = 2.0
 
     @classmethod
     def setUpClass(cls):
@@ -3678,16 +3683,53 @@ class RoadAccessStyleTest(unittest.TestCase):
         }
 
     @staticmethod
-    def _overlays(symbol):
+    def _properties_layer(overlay):
+        """Слой, на котором лежат data-defined свойства запрета."""
+        properties = overlay.find("data_defined_properties")
+        if properties is not None and "@show_access" in ElementTree.tostring(
+                properties, encoding="unicode"):
+            return overlay
+        inner = overlay.find("symbol/layer")
+        if inner is not None:
+            properties = inner.find("data_defined_properties")
+            if properties is not None and "@show_access" in \
+                    ElementTree.tostring(properties, encoding="unicode"):
+                return inner
+        return None
+
+    @classmethod
+    def _overlays(cls, symbol):
         result = []
         for layer in symbol.findall("layer"):
-            properties = layer.find("data_defined_properties")
-            if properties is None:
-                continue
-            if "@show_access" in ElementTree.tostring(
-                    properties, encoding="unicode"):
+            if cls._properties_layer(layer) is not None:
                 result.append(layer)
         return result
+
+    @staticmethod
+    def _road_width(symbol, overlay):
+        """Ширина линии дороги под кругами, без самого пунктира."""
+        widths = []
+        for layer in symbol.findall("layer"):
+            if layer is overlay or layer.get("class") != "SimpleLine":
+                continue
+            options = _options(layer)
+            width = float(options.get("line_width") or 0)
+            widths.append((layer, width, options))
+        passing = [
+            width for layer, width, _options_ in widths
+            if int(layer.get("pass") or 0) > 0
+        ]
+        if passing:
+            return max(passing)
+        non_black = [
+            width for _layer, width, options in widths
+            if not (options.get("line_color") or "").startswith("0,0,0,")
+        ]
+        if non_black:
+            return max(non_black)
+        if not widths:
+            raise AssertionError("у символа нет линии дороги")
+        return max(width for _layer, width, _options_ in widths)
 
     def test_every_road_symbol_has_one_overlay(self):
         self.assertEqual(sorted(self.layers), sorted(self.TARGETS))
@@ -3701,35 +3743,76 @@ class RoadAccessStyleTest(unittest.TestCase):
                     len(overlays), 1,
                     f"{name}, символ {symbol.get('name')}")
 
-    def test_overlay_is_a_visible_dashed_line(self):
-        for name in self.TARGETS:
+    def test_main_roads_use_a_short_dashed_line(self):
+        for name in self.MAIN_TARGETS:
             for symbol in self.layers[name].find(
                     "renderer-v2/symbols").findall("symbol"):
                 overlay = self._overlays(symbol)[0]
+                self.assertEqual(overlay.get("class"), "SimpleLine", name)
                 options = _options(overlay)
                 self.assertEqual(overlay.get("pass"), "11", name)
                 self.assertEqual(options["use_custom_dash"], "1", name)
-                self.assertTrue(options["customdash"], name)
+                dash, gap = (
+                    float(part)
+                    for part in options["customdash"].split(";")
+                )
+                self.assertLessEqual(dash, 0.5, name)
+                self.assertGreater(gap, dash * 3, name)
                 self.assertGreaterEqual(
                     float(options["line_width"]), 0.35, name)
+
+    def test_tracks_and_paths_use_filled_circles(self):
+        for name in self.TRACK_TARGETS:
+            for symbol in self.layers[name].find(
+                    "renderer-v2/symbols").findall("symbol"):
+                overlay = self._overlays(symbol)[0]
+                self.assertEqual(overlay.get("class"), "MarkerLine", name)
+                self.assertEqual(overlay.get("pass"), "11", name)
+                options = _options(overlay)
+                marker = overlay.find("symbol/layer")
+                self.assertIsNotNone(marker, name)
+                self.assertEqual(marker.get("class"), "SimpleMarker", name)
+                marker_options = _options(marker)
+                self.assertEqual(marker_options["name"], "circle", name)
+                self.assertEqual(
+                    marker_options["outline_style"], "no", name)
+                size = float(marker_options["size"])
+                self.assertGreaterEqual(size, 0.3, name)
+                self.assertAlmostEqual(
+                    size, 3 * self._road_width(symbol, overlay),
+                    places=2, msg=name)
+                interval = float(options["interval"])
+                self.assertAlmostEqual(
+                    interval - size, self.CIRCLE_GAP_MM,
+                    places=2, msg=name)
 
     def test_overlay_follows_access_and_project_variable(self):
         for name in self.TARGETS:
             for symbol in self.layers[name].find(
                     "renderer-v2/symbols").findall("symbol"):
                 overlay = self._overlays(symbol)[0]
-                enabled = _find_option(overlay, "enabled")
+                properties = self._properties_layer(overlay)
+                self.assertIsNotNone(properties, name)
+                enabled = _find_option(properties, "enabled")
                 self.assertIsNotNone(enabled, name)
                 expression = enabled.find(
                     'Option[@name="expression"]').get("value")
                 self.assertIn("@show_access", expression, name)
                 self.assertIn("@map_scale < 100000", expression, name)
+                self.assertIn(
+                    'coalesce(try("access", \'\'), \'\')', expression, name)
                 for value in ("private", "no", "permit", "customers"):
                     self.assertIn(f"'{value}'", expression, name)
-                color = _find_option(overlay, "outlineColor")
+                color_name = (
+                    "outlineColor" if overlay.get("class") == "SimpleLine"
+                    else "fillColor"
+                )
+                color = _find_option(properties, color_name)
                 self.assertIsNotNone(color, name)
                 expression = color.find(
                     'Option[@name="expression"]').get("value")
+                self.assertIn(
+                    'coalesce(try("access", \'\'), \'\')', expression, name)
                 for code in self.COLORS:
                     self.assertIn(code, expression, name)
 
@@ -4072,7 +4155,7 @@ class IconMaskReferencesTest(unittest.TestCase):
         self.assertGreater(found, 0, "поверхность пешеходных дорог не найдена")
 
     def test_access_overlay_is_not_masked(self):
-        """Пунктир запретов доступа под значком остаётся целым.
+        """Линия запретов доступа под значком остаётся целой.
 
         Это смысловая линия поверх дороги: как и поверхность дороги
         Highway main, она не должна разрываться маской значка.
