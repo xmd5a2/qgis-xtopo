@@ -187,6 +187,10 @@ QT_QPA_PLATFORM=offscreen python3 tools/check_pbf_coverage.py       # сверк
   `core/proxy.py`; медленная загрузка PBF один раз меняет источник, но
   остаток меньше 20 % объёма или 10 секунд докачивается; то же для
   рельефа; кэш Geofabrik сам не обновляется. `docs/agents/ui.md`.
+- **Рельеф качается целыми COG-файлами** в
+  `qgisxtopo-cache/srtm/cog-files`; предзагрузка стартует вместе с
+  источником OSM и только наполняет кэш, не строя DEM.  Замеры и
+  ограничения — `docs/agents/performance.md`.
 - **Тег `layer` поддержан только у дорог и не глобально.** План и
   ограничения — `docs/layer-support-2026-11-28.md`,
   `docs/agents/template.md`.
