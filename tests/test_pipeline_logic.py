@@ -7764,6 +7764,39 @@ class StreamDryingTest(unittest.TestCase):
             self.assertEqual(srs.GetAuthorityCode(None), "4326")
             dataset = None
 
+    def test_merged_label_layer_keeps_dry_rank_and_split_parts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._line_layer(directory, "stream", [
+                {"coords": [(0, 0), (2000, 0)], "name": "main"},
+            ])
+            stats = stream_drying.apply(directory)
+            self.assertEqual(stats["merged"], 3)
+            dataset = ogr.Open(
+                str(Path(directory) / "stream_merged.sqlite")
+            )
+            layer = dataset.GetLayer(0)
+            definition = layer.GetLayerDefn()
+            self.assertGreaterEqual(
+                definition.GetFieldIndex("dry_rank"), 0,
+            )
+            self.assertGreaterEqual(definition.GetFieldIndex("name"), 0)
+            rows = []
+            for feature in layer:
+                self.assertEqual(
+                    ogr.GT_Flatten(
+                        feature.GetGeometryRef().GetGeometryType()
+                    ),
+                    ogr.wkbMultiLineString,
+                )
+                rows.append((
+                    feature.GetField("dry_rank"),
+                    round(feature.GetGeometryRef().Length()),
+                ))
+            dataset = None
+            self.assertEqual(
+                sorted(rows), [(0, 250), (1, 450), (2, 1300)],
+            )
+
     def test_arrow_layer_gets_worst_rank_by_osm_id(self):
         with tempfile.TemporaryDirectory() as directory:
             self._line_layer(directory, "stream", [

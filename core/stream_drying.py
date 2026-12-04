@@ -6,7 +6,9 @@
 T-развилке, но продолжается ниже, если все её боковые ветви уже
 удалены.  Результат
 записывается в поле ``dry_rank``, по которому фильтры шаблона скрывают
-мелкие водотоки на обзорных масштабах.
+мелкие водотоки на обзорных масштабах.  После подсыхания из готовых
+слоёв заново собирается ``stream_merged``: подписи должны видеть те же
+участки, что и линии, а не целые ОСМ-пути до обрезки.
 
 Отдельно защищаются ручьи у источников: рядом с родником, у выхода из
 водоёма или болота.  Защищённой главной линии ставится максимальный
@@ -26,6 +28,7 @@ from . import spatialite, sqlite_fields
 FIELD = "dry_rank"
 LAYERS = ("stream", "stream_intermittent")
 ARROW_LAYER = "stream_smoothed"
+MERGED_LAYER = "stream_merged"
 # Порог в метрах для масштабов 1:150000 и 1:200000.
 THRESHOLDS = (250.0, 700.0)
 MAX_RANK = len(THRESHOLDS)
@@ -1247,6 +1250,150 @@ def _write_layer(path, fields, srs, branches, ranks, output_transform=None,
     return written
 
 
+def _merged_fields(sources):
+    """Поля объединённого слоя подписей в порядке первого появления."""
+    from osgeo import ogr
+
+    fields = []
+    names = set()
+    for _dataset, layer in sources:
+        definition = layer.GetLayerDefn()
+        for index in range(definition.GetFieldCount()):
+            source = definition.GetFieldDefn(index)
+            name = source.GetName()
+            if name.lower() in ("ogc_fid", "fid", "geometry"):
+                continue
+            if name.lower() in names:
+                continue
+            names.add(name.lower())
+            field = ogr.FieldDefn(name, source.GetType())
+            field.SetWidth(source.GetWidth())
+            field.SetPrecision(source.GetPrecision())
+            fields.append(field)
+    if FIELD.lower() not in names:
+        fields.append(ogr.FieldDefn(FIELD, ogr.OFTInteger))
+    return fields
+
+
+def _merged_geometry(feature):
+    from osgeo import ogr
+
+    geometry = feature.GetGeometryRef()
+    if geometry is None:
+        return None
+    if ogr.GT_Flatten(geometry.GetGeometryType()) == ogr.wkbMultiLineString:
+        return geometry.Clone()
+    multi = ogr.Geometry(ogr.wkbMultiLineString)
+    multi.AddGeometry(geometry.Clone())
+    return multi
+
+
+def rebuild_merged(directory, cancel=None):
+    """Собирает ``stream_merged.sqlite`` из подсушенных слоёв ручьёв.
+
+    Подписи ручьёв читают отдельный слой, потому что упаковка теряет
+    названия.  Собирать его нужно после ``apply``: тогда участки,
+    скрытые на обзорных масштабах, остаются отдельными объектами со
+    своим ``dry_rank``, и правило подписи может их отбросить.  Старый
+    ``stream_merged`` из рецепта содержит целые линии до подсыхания.
+    """
+    from osgeo import ogr
+
+    directory = Path(directory)
+    sources = []
+    try:
+        for name in LAYERS:
+            path = directory / f"{name}.sqlite"
+            if not path.exists():
+                continue
+            dataset = ogr.Open(str(path))
+            if dataset is None:
+                continue
+            layer = dataset.GetLayer(0)
+            if layer is None:
+                dataset = None
+                continue
+            sources.append((dataset, layer))
+        if not sources:
+            return 0
+
+        path = directory / f"{MERGED_LAYER}.sqlite"
+        temporary = path.with_name(f"{path.stem}.dry{path.suffix}")
+        temporary.unlink(missing_ok=True)
+        driver = ogr.GetDriverByName("SQLite")
+        target = driver.CreateDataSource(
+            str(temporary), options=list(spatialite.CREATION_OPTIONS)
+        )
+        if target is None:
+            raise OSError(f"Cannot create {temporary}")
+        srs = sources[0][1].GetSpatialRef()
+        layer = target.CreateLayer(
+            MERGED_LAYER, srs, ogr.wkbMultiLineString,
+            options=["SPATIAL_INDEX=YES"],
+        )
+        if layer is None:
+            target = None
+            temporary.unlink(missing_ok=True)
+            raise OSError(f"Cannot create layer in {temporary}")
+        fields = _merged_fields(sources)
+        for field in fields:
+            layer.CreateField(field)
+        _fast_pragmas(target)
+        indexes = {
+            field.GetName().lower(): index
+            for index, field in enumerate(fields)
+        }
+        written = 0
+        try:
+            layer.StartTransaction()
+            definition = layer.GetLayerDefn()
+            for dataset, source in sources:
+                source_definition = source.GetLayerDefn()
+                source_indexes = {
+                    source_definition.GetFieldDefn(index).GetName().lower():
+                        index
+                    for index in range(source_definition.GetFieldCount())
+                }
+                for feature in source:
+                    if (
+                        cancel is not None
+                        and written % 500 == 0
+                        and cancel.is_set()
+                    ):
+                        raise InterruptedError("Preparation cancelled")
+                    geometry = _merged_geometry(feature)
+                    if geometry is None:
+                        continue
+                    merged = ogr.Feature(definition)
+                    for name, target_index in indexes.items():
+                        source_index = source_indexes.get(name)
+                        if source_index is None:
+                            continue
+                        value = feature.GetField(source_index)
+                        if value is None:
+                            continue
+                        try:
+                            merged.SetField(target_index, value)
+                        except Exception:
+                            pass
+                    merged.SetGeometry(geometry)
+                    layer.CreateFeature(merged)
+                    written += 1
+            layer.CommitTransaction()
+        except Exception:
+            layer.RollbackTransaction()
+            layer = None
+            target = None
+            temporary.unlink(missing_ok=True)
+            raise
+        layer = None
+        target = None
+        os.replace(temporary, path)
+        return written
+    finally:
+        sources.clear()
+
+
 def _set_arrow_ranks(path, ranks_by_id, default=0, cancel=None):
     """Пишет ``dry_rank`` в слой стрелок по OSM ``@id``.
 
@@ -1510,12 +1657,22 @@ def apply(directory, cancel=None, progress=None):
         warning = (
             f"{warning}; стрелки: {exc}" if warning else f"стрелки: {exc}"
         )
+    merged = 0
+    try:
+        merged = rebuild_merged(directory, cancel=cancel)
+    except InterruptedError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - подписи не должны ронять карту
+        warning = (
+            f"{warning}; подписи: {exc}" if warning else f"подписи: {exc}"
+        )
     stats = {
         "branches": len(branches),
         "protected": protected,
         "mouths": mouths,
         "outlets": outlets,
         "arrows": arrows,
+        "merged": merged,
         "layers": counts,
     }
     if warning:
@@ -1557,3 +1714,7 @@ def ensure_visible(directory, names=None):
     _set_arrow_ranks(
         directory / f"{ARROW_LAYER}.sqlite", {}, default=MAX_RANK
     )
+    try:
+        rebuild_merged(directory)
+    except Exception:  # noqa: BLE001 - подписи не критичны для карты
+        pass

@@ -172,6 +172,8 @@ RECIPES = {
     ]),
     "stream": Recipe([
         difference("water_dissolved"), save(), smooth(), save("_smoothed"),
+        # stream_drying пересобирает _merged после обрезки, сохраняя
+        # dry_rank у отдельных участков; здесь остаётся запасной вариант.
         load("stream"), merge(["stream_intermittent"]), save("_merged"),
     ]),
     "admin_level_2": Recipe([

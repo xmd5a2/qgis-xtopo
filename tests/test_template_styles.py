@@ -5360,6 +5360,106 @@ class StreamDryingStyleTest(unittest.TestCase):
             self.assertNotIn("dry_rank", rule.get("filter") or "")
 
 
+    @staticmethod
+    def _label_rule(scale):
+        layer = StreamDryingStyleTest.layers["stream names"]
+        for rule in layer.find("labeling").find("rules"):
+            lower = float(rule.get("scalemindenom") or 0)
+            upper = float(rule.get("scalemaxdenom") or 0)
+            if lower <= scale and (not upper or scale < upper):
+                return rule
+        return None
+
+    def _label_visible(self, scale, lod, waterway, intermittent, rank):
+        from qgis.core import (
+            QgsExpression, QgsExpressionContext, QgsExpressionContextScope,
+            QgsFeature, QgsField, QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        rule = self._label_rule(scale)
+        self.assertIsNotNone(rule, scale)
+        expression = QgsExpression(rule.get("filter") or "")
+        self.assertFalse(
+            expression.hasParserError(), expression.parserErrorString()
+        )
+        context = QgsExpressionContext()
+        scope = QgsExpressionContextScope("stream name")
+        scope.setVariable("level_of_detail", lod)
+        scope.setVariable("map_scale", scale)
+        context.appendScope(scope)
+        fields = QgsFields()
+        for name in ("waterway", "intermittent", "layer"):
+            fields.append(QgsField(name, QVariant.String))
+        fields.append(QgsField("dry_rank", QVariant.Int))
+        feature = QgsFeature(fields)
+        feature.setAttribute("waterway", waterway)
+        feature.setAttribute("intermittent", intermittent)
+        feature.setAttribute("layer", None)
+        feature.setAttribute("dry_rank", rank)
+        context.setFeature(feature)
+        result = expression.evaluate(context)
+        self.assertEqual(
+            expression.evalErrorString(), "",
+            (scale, lod, waterway, intermittent, rank),
+        )
+        return bool(result)
+
+    def test_stream_name_labels_repeat_line_visibility(self):
+        """Подпись не остаётся там, где линия ручья уже скрыта.
+
+        У `stream` и `stream intermittent` разные пороги
+        ``@level_of_detail``, а у drain/ditch нет обзорного правила
+        после 1:300000.  Поэтому один набор условий должен учитывать
+        и тип водотока, и ``intermittent``.
+        """
+        cases = (
+            # 1:60000: обычный ручей виден всегда, остальные с LOD 3.
+            (60000, 2, "stream", None, 0, True),
+            (60000, 2, "stream", "yes", 0, False),
+            (60000, 2, "drain", None, 0, False),
+            (60000, 3, "stream", "yes", 0, True),
+            (60000, 3, "drain", None, 0, True),
+            # 1:120000: intermittent и drain/ditch требуют LOD 4.
+            (120000, 3, "stream", None, 0, True),
+            (120000, 3, "stream", "yes", 0, False),
+            (120000, 3, "drain", None, 0, False),
+            (120000, 4, "stream", "yes", 0, True),
+            (120000, 4, "drain", None, 0, True),
+            # 1:170000: добавляется dry_rank >= 1.
+            (170000, 3, "stream", None, 1, True),
+            (170000, 3, "stream", "yes", 1, False),
+            (170000, 3, "drain", None, 1, False),
+            (170000, 4, "stream", "yes", 1, True),
+            (170000, 4, "drain", None, 1, True),
+            (170000, 4, "stream", None, 0, False),
+            # 1:220000: добавляется dry_rank >= 2, остальные с LOD 5.
+            (220000, 4, "stream", None, 2, True),
+            (220000, 4, "stream", "yes", 2, False),
+            (220000, 4, "drain", None, 2, False),
+            (220000, 5, "stream", "yes", 2, True),
+            (220000, 5, "drain", None, 2, True),
+            (220000, 5, "stream", None, 1, False),
+            # 1:350000: drain/ditch уже скрыт, intermittent — с LOD 6.
+            (350000, 5, "stream", None, 2, True),
+            (350000, 5, "stream", "yes", 2, False),
+            (350000, 5, "drain", None, 2, False),
+            (350000, 6, "stream", None, 2, True),
+            (350000, 6, "stream", "yes", 2, True),
+            (350000, 6, "drain", None, 2, False),
+        )
+        for scale, lod, waterway, intermittent, rank, expected in cases:
+            with self.subTest(
+                scale=scale, lod=lod, waterway=waterway,
+                intermittent=intermittent, rank=rank,
+            ):
+                self.assertEqual(
+                    self._label_visible(
+                        scale, lod, waterway, intermittent, rank,
+                    ),
+                    expected,
+                )
+
 class HillshadeVariantsTest(unittest.TestCase):
     """Два варианта отмывки: светлый для равнин и текущий для гор."""
 
