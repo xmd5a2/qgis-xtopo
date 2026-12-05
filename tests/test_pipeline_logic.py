@@ -7452,6 +7452,33 @@ class PackedGeometryTest(unittest.TestCase):
             )
             dataset = None
 
+    def test_farmland_uses_area_thresholds(self):
+        self.assertEqual(
+            road_packing.AREA_THRESHOLDS["farmland"],
+            (500000, 2000000),
+        )
+
+    def test_farmland_splits_by_area_class(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._polygon_source(directory, [
+                {
+                    "area_m2": 400000.0,
+                    "coords": self._square(0.001, 0.001),
+                },
+                {
+                    "area_m2": 600000.0,
+                    "coords": self._square(0.005, 0.005),
+                },
+            ], name="farmland")
+            self.assertEqual(
+                road_packing.pack(directory, "farmland"), 2
+            )
+            dataset, _layer, features = self._features(
+                directory, "farmland"
+            )
+            self.assertEqual(len(features), 2)
+            dataset = None
+
     def test_building_area_classes_follow_lod_thresholds(self):
         with tempfile.TemporaryDirectory() as directory:
             self._polygon_source(directory, [
@@ -8544,6 +8571,20 @@ class AreaFieldTest(unittest.TestCase):
             with sqlite3.connect(destination) as connection:
                 value = connection.execute(
                     'SELECT "area_m2" FROM farmyard').fetchone()[0]
+            self.assertGreater(value, 0)
+
+    def test_farmland_gets_planar_area(self):
+        from qgis_xtopo.core.area_field import ensure_area_fields
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = self._polygon(root / "polygon.geojson")
+            destination = root / "farmland.sqlite"
+            save_vector(source, destination, "farmland")
+            self.assertIn("farmland", ensure_area_fields(root))
+            with sqlite3.connect(destination) as connection:
+                value = connection.execute(
+                    'SELECT "area_m2" FROM farmland').fetchone()[0]
             self.assertGreater(value, 0)
 
     def test_missing_layers_are_skipped(self):

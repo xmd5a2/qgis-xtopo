@@ -4627,9 +4627,12 @@ class ServiceRoadLodTest(unittest.TestCase):
                 ">= 4", leaves[50000].get("filter", ""),
                 f"{name}: 50–100k должен требовать LOD 4 для service=*",
             )
-            if name in ("highway main", "highway main bridge"):
-                # Ближний слой и мосты скрыты с 1:200000: обзорный слой
-                # не читает service, поэтому полосы 200k+ недостижимы.
+            if name in (
+                "highway main", "highway main bridge",
+                "highway main layer >=1", "highway main layer <=-1",
+            ):
+                # Ближний слой и его копии скрыты с 1:200000: обзорный
+                # слой не читает service, поэтому полосы 200k+ недостижимы.
                 self.assertNotIn(200000, leaves, name)
                 self.assertNotIn(300000, leaves, name)
                 continue
@@ -6762,6 +6765,83 @@ class BridgeClassVisibilityTest(unittest.TestCase):
         self.assertTrue(self._draws("track bridge icons", {}, 70000, 3))
 
 
+class LayerRoadOverviewTest(unittest.TestCase):
+    """Копии дорог с layer=±1 подчиняются обзорной видимости классов."""
+
+    NAMES = ("highway main layer >=1", "highway main layer <=-1")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
+        }
+
+    def _rule(self, name, symbol):
+        layer = self.layers[name]
+        for rule in layer.find("renderer-v2").iter("rule"):
+            if rule.get("symbol") == symbol:
+                return rule
+        raise AssertionError((name, symbol))
+
+    @staticmethod
+    def _evaluate(filter_text, highway, scale, lod=4):
+        from qgis.core import (
+            QgsExpression, QgsExpressionContext,
+            QgsExpressionContextScope, QgsFeature, QgsField, QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        fields = QgsFields()
+        fields.append(QgsField("highway", QVariant.String))
+        feature = QgsFeature(fields)
+        feature.setAttribute("highway", highway)
+        context = QgsExpressionContext()
+        scope = QgsExpressionContextScope("layer_road")
+        scope.setVariable("map_scale", scale)
+        scope.setVariable("level_of_detail", lod)
+        context.appendScope(scope)
+        context.setFeature(feature)
+        expression = QgsExpression(filter_text)
+        result = expression.evaluate(context)
+        assert not expression.hasEvalError(), expression.evalErrorString()
+        return bool(result)
+
+    def test_unclassified_requires_lod6_above_1m(self):
+        for name in self.NAMES:
+            rule = self._rule(name, "51")
+            self.assertFalse(self._evaluate(
+                rule.get("filter"), "unclassified", 1200000, 3), name)
+            self.assertTrue(self._evaluate(
+                rule.get("filter"), "unclassified", 1200000, 6), name)
+            self.assertFalse(self._evaluate(
+                rule.get("filter"), "residential", 1200000, 6), name)
+
+    def test_secondary_requires_lod4_above_1m(self):
+        for name in self.NAMES:
+            rule = self._rule(name, "31")
+            self.assertFalse(self._evaluate(
+                rule.get("filter"), "secondary", 1200000, 3), name)
+            self.assertTrue(self._evaluate(
+                rule.get("filter"), "secondary", 1200000, 4), name)
+
+    def test_tertiary_and_link_require_lod6_above_1m(self):
+        for name in self.NAMES:
+            for symbol, highway in (("39", "tertiary"), ("43", "tertiary_link")):
+                rule = self._rule(name, symbol)
+                self.assertFalse(self._evaluate(
+                    rule.get("filter"), highway, 1200000, 5), name)
+                self.assertTrue(self._evaluate(
+                    rule.get("filter"), highway, 1200000, 6), name)
+
+    def test_pedestrian_and_service_stop_at_200k(self):
+        for name in self.NAMES:
+            for symbol in ("54", "57"):
+                rule = self._rule(name, symbol)
+                self.assertEqual(
+                    rule.get("scalemaxdenom"), "200000", (name, symbol))
+
+
 class BridgeIconLayersTest(unittest.TestCase):
     """Значки мостов — обычные точечные слои, как остальные POI."""
 
@@ -7406,6 +7486,95 @@ class RegionBoundaryLabelTest(unittest.TestCase):
             self.assertEqual(placement.get("priority"), "8")
             self.assertEqual(placement.get("maxCurvedCharAngleIn"), "60")
             self.assertEqual(placement.get("maxCurvedCharAngleOut"), "-60")
+
+
+class AreaVisibilityFilterTest(unittest.TestCase):
+    """Фильтры площади и масштаба в правилах рендерера."""
+
+    @staticmethod
+    def _evaluate(filter_text, area, scale, lod=4):
+        from qgis.core import (
+            QgsExpression, QgsExpressionContext,
+            QgsExpressionContextScope, QgsFeature, QgsField, QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        fields = QgsFields()
+        fields.append(QgsField("area_m2", QVariant.Double))
+        feature = QgsFeature(fields)
+        feature.setAttribute("area_m2", area)
+        context = QgsExpressionContext()
+        scope = QgsExpressionContextScope("area")
+        scope.setVariable("map_scale", scale)
+        scope.setVariable("level_of_detail", lod)
+        context.appendScope(scope)
+        context.setFeature(feature)
+        expression = QgsExpression(filter_text)
+        result = expression.evaluate(context)
+        assert not expression.hasEvalError(), expression.evalErrorString()
+        return bool(result)
+
+
+class CemeteryAreaFilterTest(AreaVisibilityFilterTest):
+    """На низком LOD кладбища скрываются по абсолютной площади."""
+
+    @classmethod
+    def setUpClass(cls):
+        layer = next(
+            element for element in _template_root().iter("maplayer")
+            if element.findtext("layername") == "cemetery"
+        )
+        cls.rules = {
+            (rule.get("scalemindenom"), rule.get("scalemaxdenom")):
+                rule.get("filter") or ""
+            for rule in layer.find("renderer-v2/rules").findall("rule")
+        }
+
+    def _band(self, minimum, maximum):
+        return self.rules[(minimum, maximum)]
+
+    def test_close_scale_keeps_everything(self):
+        self.assertTrue(self._evaluate(self._band("1", "50000"), 0, 50000, 2))
+
+    def test_low_detail_hides_smaller_polygons(self):
+        band = self._band("100000", "300000")
+        self.assertFalse(self._evaluate(band, 249999, 200000, 3))
+        self.assertTrue(self._evaluate(band, 250000, 200000, 3))
+        self.assertTrue(self._evaluate(band, 0, 200000, 4))
+
+        band = self._band("300000", None)
+        self.assertFalse(self._evaluate(band, 999999, 500000, 3))
+        self.assertTrue(self._evaluate(band, 1000000, 500000, 3))
+        self.assertFalse(self._evaluate(band, 4999999, 1200000, 3))
+        self.assertTrue(self._evaluate(band, 5000000, 1200000, 3))
+        self.assertTrue(self._evaluate(band, 0, 1200000, 4))
+
+
+class FarmlandAreaFilterTest(AreaVisibilityFilterTest):
+    """Farmland редеет по площади на обзорных масштабах."""
+
+    @classmethod
+    def setUpClass(cls):
+        layer = next(
+            element for element in _template_root().iter("maplayer")
+            if element.findtext("layername") == "farmland"
+        )
+        renderer = layer.find("renderer-v2")
+        cls.renderer = renderer
+        cls.rule = renderer.find("rules").findall("rule")[0]
+
+    def test_renderer_is_rule_based(self):
+        self.assertEqual(self.renderer.get("type"), "RuleRenderer")
+        self.assertEqual(len(self.renderer.find("rules").findall("rule")), 1)
+        self.assertIn("area_m2", self.rule.get("filter") or "")
+
+    def test_area_thresholds_follow_scale(self):
+        filter_text = self.rule.get("filter") or ""
+        self.assertTrue(self._evaluate(filter_text, 0, 200000, 2))
+        self.assertFalse(self._evaluate(filter_text, 499999, 500000, 3))
+        self.assertTrue(self._evaluate(filter_text, 500000, 500000, 3))
+        self.assertFalse(self._evaluate(filter_text, 1999999, 1200000, 4))
+        self.assertTrue(self._evaluate(filter_text, 2000000, 1200000, 4))
 
 
 class FarmyardScaleFilterTest(unittest.TestCase):

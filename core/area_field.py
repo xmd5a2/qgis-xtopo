@@ -25,6 +25,7 @@ AREA_LAYERS = {
     "allotments": "allotments",
     "building": "building",
     "cemetery": "cemetery",
+    "farmland": "farmland",
     "farmyard": "farmyard",
     "landfill": "landfill",
     "nature_reserve": "nature_reserve",

@@ -48,6 +48,10 @@
   `LandcoverLayerOrderTest.test_cemetery_stays_below_building`,
   `PoiIconOrderTest.test_cemetery_icons_below_castle` и
   `CemeteryIconBuildTest`.
+  На низком LOD полигоны редеют по абсолютной площади: при
+  `@level_of_detail < 4` полоса 100k–300k требует `area_m2 >= 250000`,
+  300k–1M — `>= 1000000`, 1M+ — `>= 5000000`; с LOD 4 остаются прежние
+  пороги по размеру на экране. Проверка — `CemeteryAreaFilterTest`.
 ## Растровая подложка
 
 - **Подложка проекта** (`core/basemap.py`) — слой XYZ Google sat, Bing sat,
@@ -475,6 +479,14 @@
   остаются в мостах на обзоре с тем же LOD, что и дорога.
   Проверки — `ServiceRoadLodTest`, `ServiceOverviewLodTest`,
   `BridgeClassVisibilityTest`.
+- **Копии дорог с тегом `layer` повторяют обзорную видимость классов.**
+  У `highway main layer >=1` и `highway main layer <=-1` те же условия,
+  что у `highway main overview`: `residential`/`living_street` исчезают
+  с 1:200000, `unclassified` остаётся и выше 1:1M требует LOD 6,
+  `secondary` — LOD 4, `tertiary`/`tertiary_link` — LOD 6; `pedestrian`
+  и `service` заканчиваются на 1:200000. Иначе шестиметровый
+  `unclassified` с `layer=1` рисуется на 1:1M при LOD 3 отдельно от
+  скрытой дорожной сети. Проверка — `LayerRoadOverviewTest`.
 - **Улицы не читаются на обзорных масштабах, а вблизи рисуются одним
   слоем**: слой `highway main` виден до 1:200000 и читает все дороги (без
   `subset`); слой `highway main overview` виден на 1:200000 и мельче и
@@ -1048,10 +1060,10 @@
   (в дельте Лены — в 3,2 раза). Геодезическое поле заполняет
   `core/area_field.py` через `QgsDistanceArea` с эллипсоидом WGS84;
   проверка — `test_adds_geodesic_area` в `tests/test_pipeline_logic.py`.
-  Исключение — `cemetery` и `cemetery icons`: их правила сравнивают
-  `area_m2` с `@map_scale^2` (значок или штриховка по размеру на экране),
-  поэтому фильтр в SQL не уходит; слой небольшой, проверка на объект
-  дешёвая.
+  Исключение — `cemetery`, `cemetery icons` и `farmland`: их правила
+  сравнивают `area_m2` с `@map_scale^2` или с порогом полосы масштаба,
+  поэтому фильтр в SQL не уходит; слои небольшие или читаются одним
+  правилом, проверка на объект дешёвая.
 - **`farmyard` редеет по площади, обводка скрывается с 1:250 000.**
   Рендерер слоя — три правила: 1:1–150 000 все объекты с заливкой и
   обводкой; 150 000–250 000 — только `area_m2 >= 50 000`; 250 000 и мельче
@@ -1059,6 +1071,15 @@
   `AREA_LAYERS`, поэтому подготовка заполняет `area_m2`; без этого
   фильтры рендерера не работают. Проверка —
   `FarmyardScaleFilterTest` в `tests/test_template_styles.py`.
+- **Farmland редеет по площади на обзорных масштабах.** Слой `farmland`
+  стал RuleRenderer с одним правилом: до 1:300 000 видны все полигоны,
+  300k–1M — `area_m2 >= 500000`, 1M и мельче — `area_m2 >= 2000000`.
+  `farmland` добавлен в `AREA_LAYERS`, а его пороги — в
+  `AREA_THRESHOLDS` упаковки (`500000`, `2000000`). Без классов площади
+  `pack_all` сложил бы в один `MultiPolygon` разные по размеру части, и
+  фильтр по `area_m2` первой части скрыл бы весь пакет. Проверки —
+  `FarmlandAreaFilterTest`, `test_farmland_gets_planar_area`,
+  `test_farmland_splits_by_area_class`.
 - **Заливка residential светлеет на обзоре и исчезает с 1:1 000 000.**
   У слоя `landuse residential` три полосы масштаба: до 1:200 000 заливка
   прежняя, 1:200 000–1:500 000 — на 25 % светлее (смешение с белым),
