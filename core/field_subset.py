@@ -49,8 +49,8 @@ PLACES_MAIN = (
 # Станции: теги нужны выбору значка — подземная станция и её
 # положение относительно рельсов (`core/station_icons.py`).
 RAILWAY_STATION = (
-    "railway", "station", "subway", "location", "tunnel", "layer",
-    "level",
+    "railway", "station", "subway", "monorail", "location", "tunnel",
+    "layer", "level",
 )
 PATH = (
     "highway", "embankment", "ice_road", "winter_road", "ref",

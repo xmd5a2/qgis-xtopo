@@ -340,7 +340,7 @@ RECIPES = {
     "railway_stop_names": Recipe([
         fix(), centroid(), save("_centroids"),
         load("railway_stop_names"), fix(), buffer(0.006),
-        dissolve("name"), centroid(), reproject(),
+        dissolve(["name", "monorail"]), centroid(), reproject(),
         save("_buffered_dissolved_centroids"),
     ]),
     "railway_station_icons": Recipe([

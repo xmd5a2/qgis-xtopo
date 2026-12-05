@@ -4598,6 +4598,36 @@ class RailwayQueryTest(unittest.TestCase):
             selector = f'way["railway"="funicular"]["{tag}"="yes"];'
             self.assertIn(selector, read_query(name), name)
 
+    def test_monorail_bridges_and_tunnels(self):
+        from qgis_xtopo.core.resources import read_query
+
+        for name, tag in (
+            ("rail_bridge", "bridge"), ("rail_tunnel", "tunnel"),
+        ):
+            selector = f'way["railway"="monorail"]["{tag}"="yes"];'
+            self.assertIn(selector, read_query(name), name)
+
+    def test_stop_names_keep_monorail(self):
+        from qgis_xtopo.core.query_recipes import recipe_for
+
+        dissolve = next(
+            params for operation, params in recipe_for(
+                "railway_stop_names").steps
+            if operation == "dissolve"
+        )
+        self.assertEqual(
+            dissolve["field"], ["name", "monorail"],
+        )
+
+    def test_station_icons_keep_monorail(self):
+        from qgis_xtopo.core import field_subset
+
+        selected = field_subset.select(
+            "railway_station_icons",
+            ["name", "railway", "monorail", "station"],
+        )
+        self.assertIn("monorail", selected)
+
     def test_goods_aerialway_uses_cableway_layer(self):
         from qgis_xtopo.core.resources import read_query
 

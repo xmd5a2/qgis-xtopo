@@ -1107,6 +1107,24 @@
   сильнее редеет сеть троп. Правку внёс `tools/track_length_filter.py`
   (скрипт удалён после применения), проверка —
   `TrackScaleTest.test_overview_skips_short_tracks`.
+- **Монорельс рисуется как в OSM Carto и скрывается с 1:100 000.**
+  В слоях `railway all`, `railway bridge` и `rail tunnel` есть ветка
+  `railway='monorail'` с двумя полосами (до 1:50 000 и 50k–100k).
+  Основная линия — серая (`#777`) пунктирная по белому полю с круглыми
+  концами, как `railway=monorail` в OSM Carto; на мосту добавлена тёмная
+  обводка, в туннеле — более длинный штрих. Выше 1:100 000 правил нет,
+  поэтому монорельс не попадает на обзорные масштабы (рельс рисуется и
+  дальше). Мосты и туннели попадают в `rail_bridge`/`rail_tunnel` через
+  отдельные селекторы, а общие полосы моста исключают `monorail`.
+  Станции (`railway=station` + `monorail=yes` или
+  `station=monorail`) и их подписи видны только до 1:100 000: полосы
+  100k–300k и 300k+ содержат условие
+  `coalesce("monorail", '') != 'yes' AND
+  coalesce("station", '') NOT LIKE '%monorail%'`.
+  Поле `monorail` сохраняют `RAILWAY_STATION` и растворение слоя
+  подписей остановок. Проверки — `MonorailStyleTest`,
+  `test_monorail_bridges_and_tunnels`, `test_stop_names_keep_monorail`,
+  `test_station_icons_keep_monorail`.
 - **Дорожные и железнодорожные линии пакуются при подготовке.** Шаг
   `pack_roads` идёт после нормализации и работает с
   `highway_main.sqlite`, `path.sqlite`, `track.sqlite` и

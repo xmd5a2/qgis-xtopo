@@ -2,4 +2,5 @@
 way["railway"="rail"]["tunnel"="yes"];
 way["railway"="narrow_gauge"]["tunnel"="yes"];
 way["railway"="funicular"]["tunnel"="yes"];
+way["railway"="monorail"]["tunnel"="yes"];
 );

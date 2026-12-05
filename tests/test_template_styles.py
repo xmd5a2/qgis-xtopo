@@ -5485,6 +5485,150 @@ class FunicularStyleTest(unittest.TestCase):
                 self.assertTrue(leaf.get("symbol"), name)
 
 
+class MonorailStyleTest(unittest.TestCase):
+    """Монорельс рисуется как в OSM Carto и скрывается с 1:100 000."""
+
+    BANDS = [
+        (None, "50000"),
+        ("50000", "100000"),
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
+        }
+
+    def _branch(self, layer_name):
+        renderer = self.layers[layer_name].find("renderer-v2")
+        for rule in renderer.findall("rules/rule"):
+            if rule.get("filter") == "railway='monorail'":
+                return rule
+        return None
+
+    def _symbols(self, layer_name):
+        renderer = self.layers[layer_name].find("renderer-v2")
+        return {
+            symbol.get("name"): symbol
+            for symbol in renderer.find("symbols").findall("symbol")
+        }
+
+    def test_line_hides_above_100k(self):
+        for name in ("railway all", "railway bridge", "rail tunnel"):
+            branch = self._branch(name)
+            self.assertIsNotNone(branch, name)
+            leaves = branch.findall("rule")
+            self.assertEqual(
+                [
+                    (leaf.get("scalemindenom"),
+                     leaf.get("scalemaxdenom"))
+                    for leaf in leaves
+                ],
+                self.BANDS,
+                name,
+            )
+            symbols = self._symbols(name)
+            for leaf in leaves:
+                symbol = symbols.get(leaf.get("symbol"))
+                self.assertIsNotNone(symbol, name)
+                layers = symbol.findall("layer")
+                self.assertGreaterEqual(len(layers), 2, name)
+                colors = [
+                    {
+                        option.get("name"): option.get("value")
+                        for option in layer.findall("Option/Option")
+                    }
+                    for layer in layers
+                ]
+                self.assertTrue(
+                    any(options["line_color"].startswith("255,255,255")
+                        for options in colors),
+                    name,
+                )
+                self.assertTrue(
+                    any(
+                        options["line_color"].startswith("119,119,119")
+                        and options["use_custom_dash"] == "1"
+                        for options in colors
+                    ),
+                    name,
+                )
+
+    def test_station_scale_filter_evaluation(self):
+        from qgis.core import (
+            QgsExpression, QgsExpressionContext,
+            QgsExpressionContextScope, QgsFeature, QgsField,
+            QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        rules = self.layers["railway station icons"].find(
+            "renderer-v2/rules").findall("rule")
+
+        def visible(scale, monorail, station):
+            fields = QgsFields()
+            fields.append(QgsField("monorail", QVariant.String))
+            fields.append(QgsField("station", QVariant.String))
+            fields.append(QgsField("hide", QVariant.String))
+            feature = QgsFeature(fields)
+            feature.setAttribute("monorail", monorail)
+            feature.setAttribute("station", station)
+            feature.setAttribute("hide", "1e30")
+            context = QgsExpressionContext()
+            scope = QgsExpressionContextScope()
+            scope.setVariable("map_scale", scale)
+            scope.setVariable("level_of_detail", 4)
+            context.appendScope(scope)
+            context.setFeature(feature)
+            for rule in rules:
+                expression = QgsExpression(rule.get("filter") or "")
+                if expression.evaluate(context):
+                    return True
+            return False
+
+        self.assertTrue(visible(30000, "yes", None))
+        self.assertTrue(visible(75000, None, "monorail"))
+        self.assertFalse(visible(150000, "yes", None))
+        self.assertFalse(visible(150000, None, "monorail"))
+        self.assertTrue(visible(150000, None, None))
+
+    def test_bridge_bands_skip_monorail(self):
+        renderer = self.layers["railway bridge"].find("renderer-v2")
+        bands = [
+            rule for rule in renderer.findall("rules/rule")
+            if rule.get("filter") != "railway='monorail'"
+        ]
+        self.assertEqual(len(bands), 4)
+        for rule in bands:
+            self.assertIn(
+                'coalesce("railway", \'\') != \'monorail\'',
+                rule.get("filter") or "",
+            )
+
+    def test_stations_hide_with_monorail(self):
+        station = self.layers["railway station icons"].find(
+            "renderer-v2/rules")
+        names = self.layers["railway stop names"].find("labeling")
+        for rules, label in ((station, "icons"), (names, "names")):
+            for rule in rules.iter("rule"):
+                minimum = int(rule.get("scalemindenom") or 0)
+                filter_text = rule.get("filter") or ""
+                if minimum >= 100000:
+                    self.assertIn(
+                        'coalesce("monorail", \'\') != \'yes\'',
+                        filter_text,
+                        f"{label} {minimum}",
+                    )
+                    self.assertIn(
+                        'coalesce("station", \'\') NOT LIKE \'%monorail%\'',
+                        filter_text,
+                        f"{label} {minimum}",
+                    )
+                elif filter_text:
+                    self.assertNotIn("monorail", filter_text, label)
+
+
 class IntermittentWaterStyleTest(unittest.TestCase):
     """Пересыхающая вода нарисована горизонтальной штриховкой без обводки."""
 
