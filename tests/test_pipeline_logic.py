@@ -5882,6 +5882,164 @@ class StationIconBuildTest(unittest.TestCase):
             self.assertFalse(stale.exists())
 
 
+class PeakHillConversionTest(unittest.TestCase):
+    """Пики ниже 10 м переносятся в слой холмов как natural=hill."""
+
+    FIELDS = (
+        ("name", ogr.OFTString),
+        ("@id", ogr.OFTString),
+        ("ele", ogr.OFTString),
+        ("natural", ogr.OFTString),
+        ("hide", ogr.OFTString),
+    )
+
+    @staticmethod
+    def _write_points(path, layer_name, items):
+        path.unlink(missing_ok=True)
+        dataset = ogr.GetDriverByName("SQLite").CreateDataSource(str(path))
+        srs = osr.SpatialReference()
+        srs.ImportFromEPSG(4326)
+        layer = dataset.CreateLayer(layer_name, srs, ogr.wkbPoint)
+        for name, kind in PeakHillConversionTest.FIELDS:
+            layer.CreateField(ogr.FieldDefn(name, kind))
+        for item in items:
+            feature = ogr.Feature(layer.GetLayerDefn())
+            for key, value in item.items():
+                if key == "xy":
+                    continue
+                feature.SetField(key, value)
+            geometry = ogr.Geometry(ogr.wkbPoint)
+            geometry.AddPoint(item["xy"][0], item["xy"][1])
+            feature.SetGeometry(geometry)
+            layer.CreateFeature(feature)
+        dataset = None
+
+    @staticmethod
+    def _read(path, layer_name):
+        dataset = ogr.Open(str(path))
+        layer = dataset.GetLayer(0)
+        rows = {}
+        for feature in layer:
+            rows[feature.GetField("name")] = {
+                "ele": feature.GetField("ele"),
+                "natural": feature.GetField("natural"),
+            }
+        dataset = None
+        return rows
+
+    def test_low_peaks_become_hills(self):
+        from types import SimpleNamespace
+
+        from qgis_xtopo.core import peak_hills
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_points(root / "peak.sqlite", "peak", [
+                {"name": "A", "ele": "5", "natural": "peak",
+                 "xy": (7.0, 46.0)},
+                {"name": "B", "ele": "25", "natural": "peak",
+                 "xy": (7.1, 46.0)},
+                {"name": "C", "ele": "9.9 m", "natural": "peak",
+                 "xy": (7.2, 46.0)},
+                {"name": "D", "ele": "10", "natural": "peak",
+                 "xy": (7.3, 46.0)},
+            ])
+            count = peak_hills.convert_low_peaks(
+                SimpleNamespace(vector_dir=root)
+            )
+            self.assertEqual(count, 2)
+            peaks = self._read(root / "peak.sqlite", "peak")
+            hills = self._read(root / "hill.sqlite", "hill")
+            self.assertEqual(sorted(peaks), ["B", "D"])
+            self.assertEqual(sorted(hills), ["A", "C"])
+            for row in hills.values():
+                self.assertEqual(row["natural"], "hill")
+
+    def test_existing_hill_layer_is_appended(self):
+        from types import SimpleNamespace
+
+        from qgis_xtopo.core import peak_hills
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_points(root / "peak.sqlite", "peak", [
+                {"name": "A", "ele": "4", "natural": "peak",
+                 "xy": (7.0, 46.0)},
+            ])
+            self._write_points(root / "hill.sqlite", "hill", [
+                {"name": "H", "ele": "12", "natural": "hill",
+                 "xy": (7.5, 46.0)},
+            ])
+            self.assertEqual(
+                peak_hills.convert_low_peaks(
+                    SimpleNamespace(vector_dir=root)
+                ),
+                1,
+            )
+            hills = self._read(root / "hill.sqlite", "hill")
+            self.assertEqual(sorted(hills), ["A", "H"])
+            self.assertEqual(hills["A"]["natural"], "hill")
+            self.assertEqual(
+                self._read(root / "peak.sqlite", "peak"), {},
+            )
+
+    def test_empty_hill_file_is_recreated(self):
+        from types import SimpleNamespace
+
+        from qgis_xtopo.core import peak_hills
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_points(root / "peak.sqlite", "peak", [
+                {"name": "A", "ele": "3", "natural": "peak",
+                 "xy": (7.0, 46.0)},
+            ])
+            (root / "hill.sqlite").touch()
+            self.assertEqual(
+                peak_hills.convert_low_peaks(
+                    SimpleNamespace(vector_dir=root)
+                ),
+                1,
+            )
+            self.assertEqual(
+                sorted(self._read(root / "hill.sqlite", "hill")), ["A"],
+            )
+
+    def test_missing_peak_layer_is_a_no_op(self):
+        from types import SimpleNamespace
+
+        from qgis_xtopo.core import peak_hills
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(
+                peak_hills.convert_low_peaks(
+                    SimpleNamespace(vector_dir=root)
+                ),
+                0,
+            )
+            self.assertFalse((root / "hill.sqlite").exists())
+
+
+class PeakHillStageOrderTest(unittest.TestCase):
+    """Превращение пиков в холмы идёт до значков и подписей."""
+
+    def test_conversion_runs_after_layers_and_before_icons(self):
+        import inspect
+
+        from qgis_xtopo.core import pipeline
+
+        source = inspect.getsource(pipeline.run_project)
+        self.assertLess(
+            source.index("pipeline.run("),
+            source.index("peak_hills.convert_low_peaks"),
+        )
+        self.assertLess(
+            source.index("peak_hills.convert_low_peaks"),
+            source.index("poi_icons.build_poi_icons"),
+        )
+
+
 class CemeteryStageOrderTest(unittest.TestCase):
     """Площадь и точки кладбища готовы до расчёта вытеснения значков."""
 
@@ -7473,7 +7631,7 @@ class PackedGeometryTest(unittest.TestCase):
     def test_farmland_uses_area_thresholds(self):
         self.assertEqual(
             road_packing.AREA_THRESHOLDS["farmland"],
-            (500000, 2000000),
+            (500000,),
         )
 
     def test_farmland_splits_by_area_class(self):
@@ -8604,6 +8762,28 @@ class AreaFieldTest(unittest.TestCase):
                 value = connection.execute(
                     'SELECT "area_m2" FROM farmland').fetchone()[0]
             self.assertGreater(value, 0)
+
+    def test_overview_landuse_gets_planar_area(self):
+        from qgis_xtopo.core.area_field import ensure_area_fields
+
+        names = (
+            "archaeological_site", "military_dissolved", "sand", "shingle",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = self._polygon(root / "polygon.geojson")
+            for name in names:
+                save_vector(
+                    source, root / f"{name}.sqlite", name,
+                )
+            changed = ensure_area_fields(root)
+            for name in names:
+                self.assertIn(name, changed)
+                with sqlite3.connect(root / f"{name}.sqlite") as connection:
+                    value = connection.execute(
+                        f'SELECT "area_m2" FROM "{name}"'
+                    ).fetchone()[0]
+                self.assertGreater(value, 0, name)
 
     def test_missing_layers_are_skipped(self):
         from qgis_xtopo.core.area_field import ensure_area_fields

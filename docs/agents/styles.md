@@ -1072,14 +1072,24 @@
   фильтры рендерера не работают. Проверка —
   `FarmyardScaleFilterTest` в `tests/test_template_styles.py`.
 - **Farmland редеет по площади на обзорных масштабах.** Слой `farmland`
-  стал RuleRenderer с одним правилом: до 1:300 000 видны все полигоны,
-  300k–1M — `area_m2 >= 500000`, 1M и мельче — `area_m2 >= 2000000`.
-  `farmland` добавлен в `AREA_LAYERS`, а его пороги — в
-  `AREA_THRESHOLDS` упаковки (`500000`, `2000000`). Без классов площади
+  стал RuleRenderer с одним правилом: до 1:300 000 видны все полигоны, а
+  на 300k–1M — только `area_m2 >= 500000`. С 1:1M слой скрыт целиком.
+  `farmland` добавлен в `AREA_LAYERS`, а его порог — в
+  `AREA_THRESHOLDS` упаковки (`500000`). Без классов площади
   `pack_all` сложил бы в один `MultiPolygon` разные по размеру части, и
   фильтр по `area_m2` первой части скрыл бы весь пакет. Проверки —
   `FarmlandAreaFilterTest`, `test_farmland_gets_planar_area`,
   `test_farmland_splits_by_area_class`.
+- **Локальные площадные объекты редеют по площади и не рисуются на
+  обзоре.** `military_dissolved`, `quarry`, `orchard`, `sand` и `shingle`
+  видны до 1:1M (у слоёв включён `hasScaleBasedVisibilityFlag`) и
+  пропускают только площадки не меньше 1 мм² на экране:
+  `area_m2 * 1000000 >= @map_scale^2`. `farmland` виден до 1:1M и
+  скрывает полигоны меньше 50 га на 300k–1M. `archaeological site
+  polygon` виден до 1:130k и требует 0,25 мм². `military_dissolved`,
+  `sand`, `shingle` и `archaeological site polygon` добавлены в
+  `AREA_LAYERS`; поле считается после растворения и пересечений.
+  Проверки — `OverviewLanduseAreaTest`, `test_overview_landuse_gets_planar_area`.
 - **Заливка residential светлеет на обзоре и исчезает с 1:1 000 000.**
   У слоя `landuse residential` три полосы масштаба: до 1:200 000 заливка
   прежняя, 1:200 000–1:500 000 — на 25 % светлее (смешение с белым),

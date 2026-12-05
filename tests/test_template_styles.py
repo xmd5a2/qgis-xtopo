@@ -7492,7 +7492,7 @@ class AreaVisibilityFilterTest(unittest.TestCase):
     """Фильтры площади и масштаба в правилах рендерера."""
 
     @staticmethod
-    def _evaluate(filter_text, area, scale, lod=4):
+    def _evaluate(filter_text, area, scale, lod=4, **extra):
         from qgis.core import (
             QgsExpression, QgsExpressionContext,
             QgsExpressionContextScope, QgsFeature, QgsField, QgsFields,
@@ -7501,8 +7501,12 @@ class AreaVisibilityFilterTest(unittest.TestCase):
 
         fields = QgsFields()
         fields.append(QgsField("area_m2", QVariant.Double))
+        for name in extra:
+            fields.append(QgsField(name, QVariant.String))
         feature = QgsFeature(fields)
         feature.setAttribute("area_m2", area)
+        for name, value in extra.items():
+            feature.setAttribute(name, value)
         context = QgsExpressionContext()
         scope = QgsExpressionContextScope("area")
         scope.setVariable("map_scale", scale)
@@ -7573,8 +7577,61 @@ class FarmlandAreaFilterTest(AreaVisibilityFilterTest):
         self.assertTrue(self._evaluate(filter_text, 0, 200000, 2))
         self.assertFalse(self._evaluate(filter_text, 499999, 500000, 3))
         self.assertTrue(self._evaluate(filter_text, 500000, 500000, 3))
-        self.assertFalse(self._evaluate(filter_text, 1999999, 1200000, 4))
-        self.assertTrue(self._evaluate(filter_text, 2000000, 1200000, 4))
+
+
+class OverviewLanduseAreaTest(AreaVisibilityFilterTest):
+    """Локальные площадные объекты редеют по площади и не лезут на обзор."""
+
+    NAMES = ("quarry", "orchard", "sand", "shingle")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
+        }
+
+    def _band_filter(self, name):
+        layer = self.layers[name]
+        for rule in layer.find("renderer-v2/rules").findall("rule"):
+            filter_text = rule.get("filter") or ""
+            if "area_m2" in filter_text:
+                return filter_text
+        raise AssertionError(name)
+
+    def test_layers_hide_on_overview(self):
+        for name in self.NAMES + ("military_dissolved", "farmland"):
+            layer = self.layers[name]
+            self.assertEqual(
+                layer.get("hasScaleBasedVisibilityFlag"), "1", name)
+            self.assertEqual(layer.get("minScale"), "1000000", name)
+        archaeology = self.layers["archaeological site polygon"]
+        self.assertEqual(
+            archaeology.get("hasScaleBasedVisibilityFlag"), "1")
+        self.assertEqual(archaeology.get("minScale"), "130000")
+
+    def test_small_polygons_disappear_by_screen_area(self):
+        for name in self.NAMES:
+            filter_text = self._band_filter(name)
+            self.assertFalse(
+                self._evaluate(filter_text, 9999, 100000), name)
+            self.assertTrue(
+                self._evaluate(filter_text, 10000, 100000), name)
+
+    def test_military_filter_applies_to_all_bands(self):
+        filter_text = self.layers["military_dissolved"].find(
+            "renderer-v2/rules/rule").get("filter") or ""
+        self.assertFalse(self._evaluate(
+            filter_text, 9999, 100000, abandoned="no"))
+        self.assertTrue(self._evaluate(
+            filter_text, 10000, 100000, abandoned="no"))
+
+    def test_archaeological_site_uses_smaller_area(self):
+        rule = self.layers["archaeological site polygon"].find(
+            "renderer-v2/rules/rule")
+        filter_text = rule.get("filter") or ""
+        self.assertFalse(self._evaluate(filter_text, 2499, 100000))
+        self.assertTrue(self._evaluate(filter_text, 2500, 100000))
 
 
 class FarmyardScaleFilterTest(unittest.TestCase):
