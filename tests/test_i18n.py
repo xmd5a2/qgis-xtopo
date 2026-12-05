@@ -378,8 +378,6 @@ class TranslateTreeTest(unittest.TestCase):
 
     def test_extent_workspace_hint_is_translated(self):
         """Подсказка рабочей области переводится в обе стороны."""
-        from qgis.core import QgsRectangle
-
         from qgis_xtopo.gui.extentworkspace import ExtentWorkspace
         from qgis_xtopo.gui.translation import translate_tree
 
@@ -388,18 +386,15 @@ class TranslateTreeTest(unittest.TestCase):
         self.addCleanup(workspace.deleteLater)
         self.i18n.set_language("en", save=False)
         translate_tree(workspace)
-        self.assertIn("Select extent", workspace.step_hint.text())
-        self.assertIn("Prepare data", workspace.step_hint.text())
+        self.assertIn("Step 1.", workspace.hint.text())
+        self.assertIn("Select extent", workspace.hint.text())
+        self.assertIn("Prepare data", workspace.hint.text())
         self.assertEqual(workspace.draw_button.text(), "Select extent")
-
-        # Подсказка меняется на ходу: перевод следует за языком.
-        workspace._rectangle_drawn(QgsRectangle(13.4, 50.6, 13.5, 50.7))
-        self.assertIn("Prepare data", workspace.step_hint.text())
-        self.assertNotIn("Step 1.", workspace.step_hint.text())
 
         self.i18n.set_language("ru", save=False)
         translate_tree(workspace)
-        self.assertIn("Подготовить данные", workspace.step_hint.text())
+        self.assertIn("Шаг 1.", workspace.hint.text())
+        self.assertIn("Подготовить данные", workspace.hint.text())
         self.assertEqual(workspace.draw_button.text(), "Выбрать охват")
 
     def test_actions_and_menus_are_translated(self):

@@ -704,39 +704,35 @@ class PanelVisibilityTest(unittest.TestCase):
 
     def test_extent_workspace_shows_order_of_steps(self):
         """В рабочей области виден порядок: сначала охват, потом данные."""
-        from qgis.core import QgsRectangle
-
         from qgis_xtopo.gui.extentworkspace import ExtentWorkspace
 
         workspace = ExtentWorkspace("")
         self.addCleanup(workspace.deleteLater)
-        hint = workspace.step_hint
-        self.assertIsNotNone(hint)
+        # Порядок действий — в обычной подсказке под картой, отдельной
+        # строки для инструкции нет.
+        hint = workspace.hint
+        self.assertIn("Шаг 1.", hint.text())
         self.assertIn("Выбрать охват", hint.text())
         self.assertIn("Подготовить данные", hint.text())
         # Кнопка выбора охвата подписана и выделена заметнее.
         self.assertEqual(workspace.draw_button.text(), "Выбрать охват")
         self.assertIn("font-weight", workspace.draw_button.styleSheet())
-        # Подсказка стоит под кнопкой инструмента и прямо над картой.
+        # Подсказка стоит под картой, а кнопка — в строке инструментов.
         layout = workspace.layout()
         tools = layout.itemAt(0).layout()
         self.assertIsNotNone(tools)
         self.assertIs(tools.itemAt(0).widget(), workspace.draw_button)
-        self.assertLess(layout.indexOf(hint), layout.indexOf(workspace.canvas))
-        # С появлением рамки остаётся только второй шаг.
-        workspace._rectangle_drawn(QgsRectangle(13.4, 50.6, 13.5, 50.7))
-        self.assertIn("Подготовить данные", hint.text())
-        self.assertNotIn("Шаг 1.", hint.text())
-        workspace._reset_drawn()
-        self.assertIn("Шаг 1.", hint.text())
+        self.assertGreater(
+            layout.indexOf(hint), layout.indexOf(workspace.canvas)
+        )
 
-    def test_extent_window_has_no_step_hint(self):
-        """В отдельном окне выбора охвата подсказки о шагах нет."""
+    def test_extent_window_has_no_step_order(self):
+        """В отдельном окне выбора охвата порядка шагов нет."""
         from qgis_xtopo.gui.extentdialog import ExtentDialog
 
         dialog = ExtentDialog("")
         self.addCleanup(dialog.deleteLater)
-        self.assertIsNone(dialog.step_hint)
+        self.assertNotIn("Шаг 1.", dialog.hint.text())
         self.assertEqual(dialog.draw_button.text(), "")
         self.assertNotIn("font-weight", dialog.draw_button.styleSheet())
 
