@@ -1125,6 +1125,15 @@
   подписей остановок. Проверки — `MonorailStyleTest`,
   `test_monorail_bridges_and_tunnels`, `test_stop_names_keep_monorail`,
   `test_station_icons_keep_monorail`.
+- **Дамбы, волнорезы и пирсы скрываются с 1:100 000.**
+  У `dam line` и `dam polygon` остались только полосы 0–50k и
+  50–100k, лишние символы удалены. `breakwater line`,
+  `breakwater polygon` и `pier line` получили явную видимость до
+  1:100 000, `pier polygon` — 1:100 000 вместо 1:300 000. Так мелкие
+  гидротехнические объекты (например, дамба way/1224931321) не
+  засоряют обзорные масштабы. `embankment` и раньше был виден до
+  1:40 000, `weir lines` — до 1:30 000. Проверка —
+  `CoastalStructureScaleTest`.
 - **Дорожные и железнодорожные линии пакуются при подготовке.** Шаг
   `pack_roads` идёт после нормализации и работает с
   `highway_main.sqlite`, `path.sqlite`, `track.sqlite` и

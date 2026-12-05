@@ -5629,6 +5629,42 @@ class MonorailStyleTest(unittest.TestCase):
                     self.assertNotIn("monorail", filter_text, label)
 
 
+class CoastalStructureScaleTest(unittest.TestCase):
+    """Дамбы, волнорезы и пирсы не рисуются с 1:100 000."""
+
+    LAYERS = (
+        "dam line", "dam polygon", "breakwater line", "breakwater polygon",
+        "pier line", "pier polygon",
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
+        }
+
+    def test_layers_hide_at_100k(self):
+        for name in self.LAYERS:
+            layer = self.layers[name]
+            self.assertEqual(
+                layer.get("hasScaleBasedVisibilityFlag"), "1", name)
+            self.assertEqual(layer.get("minScale"), "100000", name)
+
+    def test_rules_do_not_extend_past_limit(self):
+        for name in self.LAYERS:
+            renderer = self.layers[name].find("renderer-v2")
+            rules = renderer.find("rules")
+            if rules is None:
+                continue
+            for rule in rules.findall("rule"):
+                upper = int(rule.get("scalemaxdenom") or 0)
+                if upper:
+                    self.assertLessEqual(upper, 100000, name)
+                else:
+                    self.assertIsNone(rule.get("symbol"), name)
+
+
 class IntermittentWaterStyleTest(unittest.TestCase):
     """Пересыхающая вода нарисована горизонтальной штриховкой без обводки."""
 
