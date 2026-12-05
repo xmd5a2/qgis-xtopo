@@ -4627,9 +4627,9 @@ class ServiceRoadLodTest(unittest.TestCase):
                 ">= 4", leaves[50000].get("filter", ""),
                 f"{name}: 50–100k должен требовать LOD 4 для service=*",
             )
-            if name == "highway main":
-                # Ближний слой скрыт с 1:200000, поэтому полосы 200k+
-                # в нём недостижимы и удалены.
+            if name in ("highway main", "highway main bridge"):
+                # Ближний слой и мосты скрыты с 1:200000: обзорный слой
+                # не читает service, поэтому полосы 200k+ недостижимы.
                 self.assertNotIn(200000, leaves, name)
                 self.assertNotIn(300000, leaves, name)
                 continue
@@ -6618,6 +6618,148 @@ class SettlementPriorityTest(unittest.TestCase):
     def test_layer_is_in_the_list(self):
         self.assertIn("places main", poi_icons.SELF_RANKED_LAYERS)
         self.assertIn("places main major", poi_icons.SELF_RANKED_LAYERS)
+
+
+class BridgeClassVisibilityTest(unittest.TestCase):
+    """Мост рисуется только там, где видна дорога того же класса.
+
+    Обзорный слой не читает residential/living_street/pedestrian/service,
+    а выше 1:1M ограничивает secondary/tertiary/unclassified уровнем
+    детализации.  Линии и значки мостов должны повторять эти условия,
+    иначе мост остаётся висеть без дороги.
+    """
+
+    NAMES = (
+        "highway main bridge",
+        "highway main bridge icons",
+        "track bridge",
+        "track bridge icons",
+        "path bridge",
+        "path bridge icons",
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        from tests import qgis_app
+
+        cls.app = qgis_app()
+        from qgis.core import QgsProject
+
+        cls.project = QgsProject()
+        if not cls.project.read(str(template_path())):
+            raise unittest.SkipTest("шаблон проекта не читается")
+        cls.layers = {
+            layer.name(): layer for layer in cls.project.mapLayers().values()
+        }
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.project.clear()
+
+    def _draws(self, name, attrs, scale, lod):
+        from qgis.core import (
+            QgsExpressionContext, QgsExpressionContextScope,
+            QgsFeature, QgsField, QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        fields = QgsFields()
+        for field in ("highway", "service", "railway", "hide"):
+            fields.append(QgsField(field, QVariant.String))
+        feature = QgsFeature(fields)
+        feature.setAttribute("hide", "1e30")
+        for key, value in attrs.items():
+            feature.setAttribute(key, value)
+        context = QgsExpressionContext()
+        scope = QgsExpressionContextScope("bridge")
+        scope.setVariable("map_scale", scale)
+        scope.setVariable("level_of_detail", lod)
+        context.appendScope(scope)
+        context.setFeature(feature)
+
+        def descend(rule):
+            previous = False
+            for child in rule.children():
+                if not child.active() or not child.isScaleOK(scale):
+                    continue
+                if child.isElse():
+                    allowed = not previous
+                else:
+                    expression = child.filter()
+                    allowed = (
+                        True if expression is None
+                        else bool(expression.evaluate(context))
+                    )
+                    self.assertFalse(
+                        expression is not None and expression.hasEvalError(),
+                        expression.evalErrorString() if expression else "",
+                    )
+                    if allowed:
+                        previous = True
+                if not allowed:
+                    continue
+                if child.children():
+                    if descend(child):
+                        return True
+                elif child.symbol() is not None:
+                    return True
+            return False
+
+        return descend(self.layers[name].renderer().rootRule())
+
+    def test_overview_hides_minor_class_bridges(self):
+        for name in self.NAMES[:2]:
+            for cls in (
+                "residential", "living_street", "pedestrian", "service",
+            ):
+                for lod in (2, 3, 4, 5, 6):
+                    self.assertFalse(
+                        self._draws(name, {"highway": cls}, 267589, lod),
+                        (name, cls, lod),
+                    )
+            for cls in ("unclassified", "tertiary_link"):
+                self.assertTrue(
+                    self._draws(name, {"highway": cls}, 267589, 4),
+                    (name, cls),
+                )
+
+    def test_minor_class_bridges_stay_close(self):
+        for name in self.NAMES[:2]:
+            for cls in (
+                "residential", "living_street", "pedestrian", "service",
+            ):
+                self.assertTrue(
+                    self._draws(name, {"highway": cls}, 150000, 3),
+                    (name, cls),
+                )
+
+    def test_overview_lod_matches_road(self):
+        bridge = "highway main bridge"
+        self.assertFalse(self._draws(bridge, {"highway": "secondary"},
+                                     1200000, 3))
+        self.assertTrue(self._draws(bridge, {"highway": "secondary"},
+                                    1200000, 4))
+        for cls in ("tertiary", "secondary_link", "tertiary_link",
+                    "unclassified"):
+            self.assertFalse(self._draws(bridge, {"highway": cls},
+                                         1200000, 5), cls)
+            self.assertTrue(self._draws(bridge, {"highway": cls},
+                                        1200000, 6), cls)
+
+    def test_track_and_path_bridges_follow_lod(self):
+        for name in ("track bridge", "path bridge"):
+            self.assertFalse(self._draws(name, {}, 70000, 2), name)
+            self.assertTrue(self._draws(name, {}, 70000, 3), name)
+        self.assertFalse(self._draws("track bridge", {}, 900000, 4))
+        self.assertTrue(self._draws("track bridge", {}, 900000, 5))
+        self.assertFalse(self._draws("path bridge", {}, 900000, 5))
+        self.assertTrue(self._draws("path bridge", {}, 900000, 6))
+        self.assertFalse(self._draws("path bridge", {}, 267589, 4))
+        self.assertTrue(self._draws("path bridge", {}, 267589, 5))
+
+    def test_track_icons_follow_track_lod(self):
+        self.assertFalse(self._draws("track bridge icons", {}, 70000, 2))
+        self.assertTrue(self._draws("track bridge icons", {}, 70000, 3))
 
 
 class BridgeIconLayersTest(unittest.TestCase):
