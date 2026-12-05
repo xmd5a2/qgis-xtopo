@@ -837,11 +837,22 @@ class PanelVisibilityTest(unittest.TestCase):
             workspace = dock._extent_workspace
             self.assertTrue(workspace.isEnabled())
 
+            # Фон кнопки до блокировки: у активной кнопки он залит
+            # цветом выделения.
+            def button_background():
+                image = workspace.draw_button.grab().toImage()
+                point = (image.width() // 2, image.height() - 6)
+                return image.pixelColor(*point).getRgb()
+
+            active_background = button_background()
+
             # Идёт подготовка: охват менять нельзя.
             dock._set_running(True)
             self.app.processEvents()
             self.assertFalse(workspace.isEnabled())
             self.assertFalse(workspace.draw_button.isEnabled())
+            # Заблокированная кнопка затеняется, а не остаётся синей.
+            self.assertNotEqual(button_background(), active_background)
             self.assertFalse(workspace.reset_button.isEnabled())
             self.assertFalse(workspace.search_input.isEnabled())
 

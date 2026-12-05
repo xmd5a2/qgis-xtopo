@@ -150,6 +150,14 @@ DRAW_TOOL_STYLE_STRONG = (
     " background-color: palette(base);"
     " color: palette(text);"
     "}"
+    # Заблокированная кнопка (идёт подготовка) должна выглядеть
+    # приглушённо, а не так же, как активная: собственный цвет фона
+    # перекрывает палитру недоступного состояния.
+    "QPushButton:disabled {"
+    " background-color: palette(button);"
+    " border-color: palette(mid);"
+    " color: palette(mid);"
+    "}"
 )
 
 # Высота кнопок строки инструментов.  Кнопка выбора охвата и кнопка
