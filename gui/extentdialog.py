@@ -269,7 +269,8 @@ class MeasuredCanvas(QgsMapCanvas):
     Рядом с каждой осью рамки показывается длина стороны: по горизонтали —
     ширина, по вертикали — высота. Подписи рисуются поверх карты, поэтому
     отдельный слой или элемент управления не нужны. В левом нижнем углу
-    рисуется шкала масштаба, в правом — атрибуция подложки.
+    рисуется шкала масштаба, в правом — атрибуция подложки, сверху по
+    центру — предупреждение.
     """
 
     def __init__(self, parent=None):
@@ -279,8 +280,18 @@ class MeasuredCanvas(QgsMapCanvas):
         self._height_label = ""
         self._frame_provider = None
         self._attribution = ""
+        self._notice = ""
         self._scale_bar_rect = None
         self._attribution_rect = None
+
+    def set_notice(self, text):
+        """Предупреждение поверх карты; пустой текст — ничего не рисуем.
+
+        Сообщение рисуется на холсте, а не отдельной строкой под картой:
+        строка меняла бы высоту холста, а с ней и его масштаб.
+        """
+        self._notice = " ".join(str(text or "").split())
+        self.update()
 
     def set_attribution(self, text):
         """Текст атрибуции поверх карты (без ссылок и разметки)."""
@@ -327,6 +338,7 @@ class MeasuredCanvas(QgsMapCanvas):
         super().paintEvent(event)
         self._draw_scale_bar()
         self._draw_attribution()
+        self._draw_notice()
         frame, self._width_label, self._height_label = self._current_frame()
         if frame is None:
             return
@@ -481,6 +493,39 @@ class MeasuredCanvas(QgsMapCanvas):
                 painter, rect, text, font, metrics, color=QColor(25, 25, 25)
             )
             self._attribution_rect = QRectF(rect)
+        finally:
+            painter.end()
+
+    def _draw_notice(self):
+        """Предупреждение поверх карты, по центру сверху."""
+        if not self._notice:
+            return
+        painter = QPainter(self.viewport())
+        try:
+            view = self.viewport()
+            if view.width() <= 0 or view.height() <= 0:
+                return
+            painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+            font = painter.font()
+            font.setPointSizeF(max(9.0, font.pointSizeF() + 1))
+            font.setBold(True)
+            painter.setFont(font)
+            metrics = painter.fontMetrics()
+            margin = 12
+            text = metrics.elidedText(
+                self._notice, Qt.ElideRight, max(0, view.width() - 2 * margin)
+            )
+            width = metrics.horizontalAdvance(text)
+            height = metrics.height()
+            rect = QRectF(
+                (view.width() - width) / 2.0, margin, width, height
+            )
+            # Подложка: предупреждение читается на любой подложке карты.
+            painter.setPen(QColor(179, 92, 0))
+            painter.setBrush(QColor(255, 255, 255, 225))
+            painter.drawRect(rect.adjusted(-8, -4, 8, 4))
+            painter.setPen(QColor(179, 92, 0))
+            painter.drawText(rect, Qt.AlignCenter, text)
         finally:
             painter.end()
 
@@ -1307,7 +1352,6 @@ class ExtentPanel(QWidget):
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
 
-        bottom = QHBoxLayout()
         self.notice = OneLineLabel("")
         self.notice.setStyleSheet("color:#b35c00; font-weight:bold;")
         # Уведомление короткое: даём ему естественную ширину, но без
@@ -1316,24 +1360,35 @@ class ExtentPanel(QWidget):
             QSizePolicy.Preferred, QSizePolicy.Preferred
         )
         self.notice.setMaximumWidth(260)
-        bottom.addWidget(self.notice)
+        # Пустое уведомление не занимает место: без него под подсказкой
+        # оставалась пустая строка.
+        self.notice.setVisible(False)
+        # Во встроенной панели уведомление рисуется поверх карты, и
+        # подпись ему не нужна — но она остаётся дочерней панели, а не
+        # отдельным окном.
+        self.notice.setParent(self)
         self.estimate = OneLineLabel("")
         self.estimate.setMinimumWidth(0)
-        bottom.addWidget(self.estimate, 1)
         self.use_button = QPushButton("Использовать охват")
         self.use_button.setDefault(True)
         self.use_button.clicked.connect(self.apply)
         self.cancel_button = QPushButton("Отмена")
         self.cancel_button.clicked.connect(self.cancel)
         if embedded:
-            # Во встроенной панели охват применяется сам, а оценка
-            # времени здесь не нужна: она есть в панели плагина.
-            self.use_button.hide()
+            # Во встроенной панели охват применяется сам, а оценки
+            # времени и кнопок здесь нет.  Уведомление рисуется поверх
+            # карты: отдельная строка под подсказкой меняла бы высоту
+            # холста, а с ней и масштаб карты.
             self.estimate.hide()
+            self.use_button.hide()
             self.cancel_button.hide()
-        bottom.addWidget(self.use_button)
-        bottom.addWidget(self.cancel_button)
-        layout.addLayout(bottom)
+        else:
+            bottom = QHBoxLayout()
+            bottom.addWidget(self.notice)
+            bottom.addWidget(self.estimate, 1)
+            bottom.addWidget(self.use_button)
+            bottom.addWidget(self.cancel_button)
+            layout.addLayout(bottom)
 
         # Enter применяет охват: канвас забирает фокус, поэтому нужен
         # явный shortcut.  Он живёт на канвасе, чтобы в строке поиска
@@ -1656,13 +1711,22 @@ class ExtentPanel(QWidget):
         self.extentChanged.emit()
 
     def _show_notice(self, text):
-        """Немодальное уведомление в нижней строке."""
-        self.notice.setText(text)
+        """Немодальное уведомление."""
         self._notice_timer.start()
+        if self._embedded:
+            # Во встроенной панели сообщение рисуется поверх карты.
+            self.canvas.set_notice(text)
+            return
+        self.notice.setText(text)
+        self.notice.setVisible(True)
 
     def _clear_notice(self):
         self._notice_timer.stop()
+        if self._embedded:
+            self.canvas.set_notice("")
+            return
         self.notice.setText("")
+        self.notice.setVisible(False)
 
     def _clear_estimate(self):
         self._estimate_timer.stop()

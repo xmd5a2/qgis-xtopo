@@ -767,6 +767,27 @@ class PanelVisibilityTest(unittest.TestCase):
         self.app.processEvents()
         self.assertGreater(workspace.canvas.scale(), scale)
 
+    def test_extent_workspace_notice_is_drawn_on_canvas(self):
+        """Уведомление в рабочей области рисуется поверх карты."""
+        from qgis_xtopo.gui.extentworkspace import ExtentWorkspace
+
+        workspace = ExtentWorkspace("")
+        self.addCleanup(workspace.deleteLater)
+        workspace.show()
+        self.app.processEvents()
+        # Подсказка — последняя строка панели: пустого места под ней нет.
+        layout = workspace.layout()
+        self.assertEqual(layout.indexOf(workspace.notice), -1)
+        self.assertEqual(
+            layout.indexOf(workspace.hint), layout.count() - 1
+        )
+        # Без охвата «Подготовить данные» показывает предупреждение
+        # поверх карты, а не отдельной строкой.
+        workspace.apply()
+        self.assertIn("охват", workspace.canvas._notice)
+        workspace._clear_notice()
+        self.assertEqual(workspace.canvas._notice, "")
+
     def test_extent_buttons_have_same_height(self):
         """Кнопка выбора охвата и кнопка сброса — одной высоты."""
         from qgis_xtopo.gui.extentdialog import ExtentDialog
