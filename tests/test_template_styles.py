@@ -7734,6 +7734,44 @@ class CemeteryAreaFilterTest(AreaVisibilityFilterTest):
         self.assertTrue(self._evaluate(band, 0, 1200000, 4))
 
 
+class PowerSubstationAreaFilterTest(AreaVisibilityFilterTest):
+    """Площадки подстанций видны до 1:130k и редеют по площади и LOD."""
+
+    THRESHOLDS = {2: 2, 3: 1.5, 4: 1, 5: 0.5, 6: 0.25}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layer = next(
+            element for element in _template_root().iter("maplayer")
+            if element.findtext("layername") == "power substation polygons"
+        )
+        cls.rule = cls.layer.find("renderer-v2/rules").findall("rule")[0]
+
+    def test_layer_hides_above_130000(self):
+        self.assertEqual(
+            self.layer.get("hasScaleBasedVisibilityFlag"), "1")
+        self.assertEqual(self.layer.get("minScale"), "130000")
+
+    def test_screen_area_threshold_follows_lod(self):
+        filter_text = self.rule.get("filter") or ""
+        self.assertIn("area_m2", filter_text)
+        self.assertIn("@map_scale", filter_text)
+        for lod, factor in self.THRESHOLDS.items():
+            threshold = factor * 10000
+            with self.subTest(lod=lod):
+                self.assertFalse(self._evaluate(
+                    filter_text, threshold - 1, 100000, lod))
+                self.assertTrue(self._evaluate(
+                    filter_text, threshold, 100000, lod))
+
+    def test_tiny_polygons_stay_hidden(self):
+        filter_text = self.rule.get("filter") or ""
+        for lod in self.THRESHOLDS:
+            with self.subTest(lod=lod):
+                self.assertFalse(
+                    self._evaluate(filter_text, 0, 5000, lod))
+
+
 class FarmlandAreaFilterTest(AreaVisibilityFilterTest):
     """Farmland редеет по площади на обзорных масштабах."""
 

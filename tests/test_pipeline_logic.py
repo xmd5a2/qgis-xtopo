@@ -8815,6 +8815,20 @@ class AreaFieldTest(unittest.TestCase):
                     ).fetchone()[0]
                 self.assertGreater(value, 0, name)
 
+    def test_power_substation_gets_planar_area(self):
+        from qgis_xtopo.core.area_field import ensure_area_fields
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = self._polygon(root / "polygon.geojson")
+            destination = root / "power_substation.sqlite"
+            save_vector(source, destination, "power_substation")
+            self.assertIn("power_substation", ensure_area_fields(root))
+            with sqlite3.connect(destination) as connection:
+                value = connection.execute(
+                    'SELECT "area_m2" FROM power_substation').fetchone()[0]
+            self.assertGreater(value, 0)
+
     def test_missing_layers_are_skipped(self):
         from qgis_xtopo.core.area_field import ensure_area_fields
 

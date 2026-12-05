@@ -33,6 +33,7 @@ AREA_LAYERS = {
     "nature_reserve": "nature_reserve",
     "orchard": "orchard",
     "plant nursery": "plant_nursery",
+    "power substation polygons": "power_substation",
     "quarry": "quarry",
     "sand": "sand",
     "scrub": "scrub",

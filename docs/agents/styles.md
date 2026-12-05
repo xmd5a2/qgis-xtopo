@@ -1091,6 +1091,17 @@
   `sand`, `shingle` и `archaeological site polygon` добавлены в
   `AREA_LAYERS`; поле считается после растворения и пересечений.
   Проверки — `OverviewLanduseAreaTest`, `test_overview_landuse_gets_planar_area`.
+- **Площадки подстанций видны до 1:130 000 и редеют по площади и LOD.**
+  У слоя `power substation polygons` включён `hasScaleBasedVisibilityFlag`
+  (`minScale=130000`), а единственное правило сравнивает площадь с порогом
+  на экране: `area_m2 * 1000000 >= K(@level_of_detail) * @map_scale^2`.
+  Порог K — 0,25 мм² на LOD 6, 0,5 — на 5, 1 — на 4, 1,5 — на 3 и 2 мм²
+  на LOD 2. Так типичные распределительные подстанции площадью 10–20 м²
+  не превращаются в точки на средних и обзорных масштабах, а на LOD 6
+  остаются только площадки не меньше 0,25 мм². `power substation
+  polygons` добавлен в `AREA_LAYERS`, поэтому подготовка заполняет
+  `area_m2`; без этого правило не работает. Проверки —
+  `PowerSubstationAreaFilterTest`, `test_power_substation_gets_planar_area`.
 - **Заливка residential светлеет на обзоре и исчезает с 1:1 000 000.**
   У слоя `landuse residential` три полосы масштаба: до 1:200 000 заливка
   прежняя, 1:200 000–1:500 000 — на 25 % светлее (смешение с белым),
