@@ -4439,6 +4439,10 @@ class XtopoDockWidget(QDockWidget):
     def retranslate(self):
         """Переводит интерфейс на текущий язык без пересборки панели."""
         translate_tree(self)
+        # Рабочая область выбора охвата лежит в центральном стеке QGIS,
+        # а не в доке: её тексты переводятся отдельно.
+        if self._extent_workspace is not None:
+            translate_tree(self._extent_workspace)
         self.language_button.setText(i18n.language().upper())
         self.language_button.setToolTip(i18n.tr("Язык интерфейса"))
         self._update_proxy_tooltip()

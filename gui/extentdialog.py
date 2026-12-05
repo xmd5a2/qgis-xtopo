@@ -133,6 +133,49 @@ DRAW_TOOL_STYLE = (
     "}"
 )
 
+# Та же кнопка в рабочей области выбора охвата: там она первый шаг
+# работы, поэтому выделяется заметнее, чем в отдельном окне.
+DRAW_TOOL_STYLE_STRONG = (
+    "QPushButton {"
+    " font-weight: bold;"
+    " padding: 4px 12px;"
+    " border: 2px solid palette(highlight);"
+    " border-radius: 4px;"
+    " background-color: palette(highlight);"
+    " color: palette(highlighted-text);"
+    "}"
+    "QPushButton:checked {"
+    " background-color: palette(base);"
+    " color: palette(text);"
+    "}"
+)
+
+# Подсказка с порядком действий: сначала охват, потом подготовка.
+STEP_HINT_STYLE = (
+    "QLabel {"
+    " font-weight: bold;"
+    " padding: 6px 8px;"
+    " border: 1px solid palette(highlight);"
+    " border-radius: 4px;"
+    " background-color: palette(highlight);"
+    " color: palette(highlighted-text);"
+    "}"
+)
+
+# Текст подсказки в рабочей области выбора охвата.
+STEP_HINT_TEXT = (
+    "Шаг 1. Выберите охват: нажмите «Выбрать охват» и протяните "
+    "прямоугольник по карте. "
+    "Шаг 2. Нажмите «Подготовить данные» в панели плагина справа."
+)
+
+# Та же подсказка, когда рамка уже нарисована: остаётся только второй
+# шаг.
+STEP_HINT_DONE_TEXT = (
+    "Шаг 1 выполнен: охват выбран. "
+    "Нажмите «Подготовить данные» в панели плагина справа."
+)
+
 # Цвет рамки охвата и её подписей размеров.
 FRAME_COLOR = QColor(0, 120, 215)
 FRAME_FILL_COLOR = QColor(0, 120, 215, 40)
@@ -1117,9 +1160,16 @@ class ExtentPanel(QWidget):
         self.draw_button.setIconSize(QSize(22, 22))
         self.draw_button.setMinimumSize(46, 38)
         self.draw_button.setAccessibleName("Нарисовать охват")
-        self.draw_button.setStyleSheet(DRAW_TOOL_STYLE)
-        if self.draw_button.icon().isNull():
-            self.draw_button.setText("Нарисовать охват")
+        if embedded:
+            # В рабочей области это первый шаг работы: кнопка получает
+            # подпись и выделяется сильнее, чем в отдельном окне.
+            self.draw_button.setText("Выбрать охват")
+            self.draw_button.setMinimumSize(0, 44)
+            self.draw_button.setStyleSheet(DRAW_TOOL_STYLE_STRONG)
+        else:
+            self.draw_button.setStyleSheet(DRAW_TOOL_STYLE)
+            if self.draw_button.icon().isNull():
+                self.draw_button.setText("Нарисовать охват")
         self.draw_button.setToolTip(
             "Нарисовать охват: левой кнопкой протяните прямоугольник, "
             "правой — перемещайте карту"
@@ -1138,6 +1188,16 @@ class ExtentPanel(QWidget):
         tools.addWidget(self.search_input)
         tools.addWidget(self.basemap_combo)
         layout.addLayout(tools)
+
+        # Порядок действий при запуске из ярлыка: сначала охват, потом
+        # подготовка данных.  Подсказка стоит прямо над картой и под
+        # кнопкой рисования, иначе порядок шагов остаётся незаметным.
+        self.step_hint = None
+        if embedded:
+            self.step_hint = QLabel(i18n.tr(STEP_HINT_TEXT))
+            self.step_hint.setWordWrap(True)
+            self.step_hint.setStyleSheet(STEP_HINT_STYLE)
+            layout.addWidget(self.step_hint)
 
         self.canvas = MeasuredCanvas(self)
         self.canvas.setObjectName("QgisXtopoExtentCanvas")
@@ -1170,6 +1230,8 @@ class ExtentPanel(QWidget):
             self._draw_tool.show_rectangle(self._drawn_extent)
             self.reset_button.setEnabled(True)
             self._pan_tool.refresh_handles()
+            # Сохранённый охват уже выбран: первый шаг сделан.
+            self._update_step_hint(True)
         self.canvas.extentsChanged.connect(self._update_coords)
         self.canvas.extentsChanged.connect(self._update_measurement)
         self.canvas.set_frame_provider(self._frame_provider)
@@ -1182,10 +1244,8 @@ class ExtentPanel(QWidget):
                 "колесом меняйте масштаб. Готовую рамку можно тянуть прямо "
                 "за неё: за угол — менять обе стороны, а за любую точку "
                 "стороны периметра — только ширину или высоту. "
-                "Кнопка с иконкой прямоугольника рисует новую рамку. "
-                "Охват применяется "
-                "сразу; для подготовки данных нажмите «Подготовить данные» "
-                "в панели плагина."
+                "Кнопка «Выбрать охват» рисует новую рамку. "
+                "Охват применяется сразу."
             )
         else:
             hint_text = (
@@ -1505,6 +1565,7 @@ class ExtentPanel(QWidget):
         self._update_coords()
         self._update_measurement()
         self._schedule_estimate()
+        self._update_step_hint(True)
         self.extentChanged.emit()
 
     def _rectangle_changed(self, rectangle):
@@ -1529,7 +1590,25 @@ class ExtentPanel(QWidget):
         self._update_coords()
         self._update_measurement()
         self._clear_estimate()
+        self._update_step_hint(False)
         self.extentChanged.emit()
+
+    def _update_step_hint(self, has_extent):
+        """Обновляет подсказку о порядке действий.
+
+        Пока рамки нет, подсказка напоминает оба шага; после её
+        появления остаётся только второй — подготовка данных.  Текст
+        переводится сразу: подсказка меняется на ходу, а дерево
+        виджетов переводит её только при создании панели.
+        """
+        if self.step_hint is None:
+            return
+        text = i18n.tr(
+            STEP_HINT_DONE_TEXT if has_extent else STEP_HINT_TEXT
+        )
+        if self.step_hint.text() == text:
+            return
+        self.step_hint.setText(text)
 
     def _show_notice(self, text):
         """Немодальное уведомление в нижней строке."""

@@ -702,6 +702,44 @@ class PanelVisibilityTest(unittest.TestCase):
             dock.deleteLater()
             window.deleteLater()
 
+    def test_extent_workspace_shows_order_of_steps(self):
+        """В рабочей области виден порядок: сначала охват, потом данные."""
+        from qgis.core import QgsRectangle
+
+        from qgis_xtopo.gui.extentworkspace import ExtentWorkspace
+
+        workspace = ExtentWorkspace("")
+        self.addCleanup(workspace.deleteLater)
+        hint = workspace.step_hint
+        self.assertIsNotNone(hint)
+        self.assertIn("Выбрать охват", hint.text())
+        self.assertIn("Подготовить данные", hint.text())
+        # Кнопка выбора охвата подписана и выделена заметнее.
+        self.assertEqual(workspace.draw_button.text(), "Выбрать охват")
+        self.assertIn("font-weight", workspace.draw_button.styleSheet())
+        # Подсказка стоит под кнопкой инструмента и прямо над картой.
+        layout = workspace.layout()
+        tools = layout.itemAt(0).layout()
+        self.assertIsNotNone(tools)
+        self.assertIs(tools.itemAt(0).widget(), workspace.draw_button)
+        self.assertLess(layout.indexOf(hint), layout.indexOf(workspace.canvas))
+        # С появлением рамки остаётся только второй шаг.
+        workspace._rectangle_drawn(QgsRectangle(13.4, 50.6, 13.5, 50.7))
+        self.assertIn("Подготовить данные", hint.text())
+        self.assertNotIn("Шаг 1.", hint.text())
+        workspace._reset_drawn()
+        self.assertIn("Шаг 1.", hint.text())
+
+    def test_extent_window_has_no_step_hint(self):
+        """В отдельном окне выбора охвата подсказки о шагах нет."""
+        from qgis_xtopo.gui.extentdialog import ExtentDialog
+
+        dialog = ExtentDialog("")
+        self.addCleanup(dialog.deleteLater)
+        self.assertIsNone(dialog.step_hint)
+        self.assertEqual(dialog.draw_button.text(), "")
+        self.assertNotIn("font-weight", dialog.draw_button.styleSheet())
+
     def test_extent_workspace_blocked_during_preparation(self):
         """Во время подготовки область выбора охвата заблокирована."""
         from qgis.PyQt.QtWidgets import (
