@@ -45,6 +45,9 @@ BUILDING_MAX_DISTANCE = 100.0
 # Насколько близко станция должна стоять к рельсам, чтобы считаться
 # стоящей на них.
 RAIL_MAX_DISTANCE = 25.0
+# Дальше этого расстояния от любой железной дороги станция не считается
+# станцией: она не попадает в готовый слой значков и не обрабатывается.
+STATION_MAX_RAIL_DISTANCE = 200.0
 
 # Слои-источники: наземные рельсы и здания вокзалов.  Оба лежат в
 # EPSG:3857, поэтому расстояния считаются в метрах проекции.
@@ -154,13 +157,15 @@ def build_station_icons(config, progress=None, cancel=None):
                 # земле расстояние меньше в cos(широты) раз.
                 ground = measure.mercator_ground_factor(projected.y())
                 rail = rails.nearest(station)
-                building = buildings.nearest(station)
                 rail_distance = _distance(station, rail, ground)
+                if (
+                    rail_distance is None
+                    or rail_distance > STATION_MAX_RAIL_DISTANCE
+                ):
+                    continue
+                building = buildings.nearest(station)
                 building_distance = _distance(station, building, ground)
-                on_rails = (
-                    rail_distance is not None
-                    and rail_distance <= RAIL_MAX_DISTANCE
-                )
+                on_rails = rail_distance <= RAIL_MAX_DISTANCE
                 near_building = (
                     building_distance is not None
                     and building_distance <= BUILDING_MAX_DISTANCE

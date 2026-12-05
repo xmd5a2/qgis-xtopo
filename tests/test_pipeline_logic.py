@@ -5762,7 +5762,7 @@ class StationIconBuildTest(unittest.TestCase):
             layer.CreateFeature(feature)
         dataset = None
 
-    def _build(self, stations, buildings):
+    def _build(self, stations, buildings, expected_count=None):
         """Строит слой значков; возвращает строки по именам станций."""
         from qgis_xtopo.core import station_icons
 
@@ -5787,7 +5787,10 @@ class StationIconBuildTest(unittest.TestCase):
             )
             config = SimpleNamespace(vector_dir=vector)
             count = station_icons.build_station_icons(config)
-            self.assertEqual(count, len(stations))
+            self.assertEqual(
+                count,
+                len(stations) if expected_count is None else expected_count,
+            )
             dataset = ogr.Open(str(vector / station_icons.TARGET_FILE))
             layer = dataset.GetLayer(0)
             fields = {
@@ -5849,6 +5852,21 @@ class StationIconBuildTest(unittest.TestCase):
             [{"xy": self._metric(self._ground(50.0), self._ground(60.0))}],
         )
         self.assertEqual(rows["A"]["icon"], station_icons.STATION_ICON)
+
+    def test_station_far_from_rails_is_dropped(self):
+        """Станция дальше 200 м от рельсов не попадает в слой значков."""
+        from qgis_xtopo.core import station_icons
+
+        rows = self._build(
+            [
+                {"xy": self._station(), "fields": {"name": "A"}},
+                {"xy": self._station(0.0, self._ground(201.0)),
+                 "fields": {"name": "B"}},
+            ],
+            [], expected_count=1,
+        )
+        self.assertIn("A", rows)
+        self.assertNotIn("B", rows)
 
     def test_missing_source_removes_old_target(self):
         from qgis_xtopo.core import station_icons
