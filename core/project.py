@@ -366,7 +366,7 @@ def prepare_project(config, write_archive=True):
     # back after a later run produced data for the same layers.
     #
     # ``write_archive=False`` откладывает запись до конца подготовки:
-    # тогда пустые слои вырезаются до сжатия, а 70-МБ qgs не сжимается
+    # тогда пустые слои вырезаются до сжатия, а большой qgs не сжимается
     # дважды.  Файл проекта нужен только после сборки слоёв.
     if write_archive:
         rewrite_project_archive(
@@ -431,7 +431,7 @@ def _write_crop(config):
 def _maplayer_spans(text):
     """Границы блоков ``maplayer`` через str.find.
 
-    Регулярное выражение с ``.*?`` на 74 МБ проекта идёт около 0,4 с;
+    Регулярное выражение с ``.*?`` на большом проекте идёт около 0,4 с;
     поиск подстроки в C — в двадцать раз быстрее и даёт те же границы.
     """
     position = 0
