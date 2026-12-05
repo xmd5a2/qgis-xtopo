@@ -3759,6 +3759,59 @@ class RoadAccessStyleTest(unittest.TestCase):
                     interval - float(marker_options["size"]),
                     self.CIRCLE_GAP_MM, places=2, msg=name)
 
+    @staticmethod
+    def _data_defined_expression(element, name):
+        option = _find_option(element, name)
+        if option is None:
+            raise AssertionError(f"нет data-defined свойства {name}")
+        return option.find('Option[@name="expression"]').get("value")
+
+    def test_circle_style_scales_with_map_scale(self):
+        from qgis.core import (
+            QgsExpression, QgsExpressionContext, QgsExpressionContextScope,
+        )
+
+        def evaluate(expression, scale):
+            parsed = QgsExpression(expression)
+            self.assertFalse(
+                parsed.hasParserError(), parsed.parserErrorString())
+            context = QgsExpressionContext()
+            scope = QgsExpressionContextScope()
+            scope.setVariable("map_scale", scale)
+            context.appendScope(scope)
+            value = parsed.evaluate(context)
+            self.assertFalse(parsed.hasEvalError(), parsed.evalErrorString())
+            return float(value)
+
+        for name in self.TRACK_TARGETS:
+            for symbol in self.layers[name].find(
+                    "renderer-v2/symbols").findall("symbol"):
+                overlay = self._overlays(symbol)[0]
+                interval_expression = self._data_defined_expression(
+                    overlay.find("data_defined_properties"), "interval")
+                marker = overlay.find("symbol/layer")
+                size_expression = self._data_defined_expression(
+                    marker.find("data_defined_properties"), "size")
+                for expression in (interval_expression, size_expression):
+                    self.assertIn("@map_scale", expression, name)
+                    self.assertIn("50000", expression, name)
+                    self.assertIn("1.5", expression, name)
+                    self.assertIn("1.2", expression, name)
+                for scale in (25000, 49999):
+                    self.assertAlmostEqual(
+                        evaluate(size_expression, scale), 1.3 / 1.2,
+                        places=3, msg=name)
+                    self.assertAlmostEqual(
+                        evaluate(interval_expression, scale), 3.3 * 1.2,
+                        places=3, msg=name)
+                for scale in (50000, 75000):
+                    self.assertAlmostEqual(
+                        evaluate(size_expression, scale), 1.3 / 1.5,
+                        places=3, msg=name)
+                    self.assertAlmostEqual(
+                        evaluate(interval_expression, scale), 3.3 * 1.5,
+                        places=3, msg=name)
+
     def test_customers_is_not_drawn(self):
         for name in self.TARGETS:
             for symbol in self.layers[name].find(
