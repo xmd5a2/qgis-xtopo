@@ -148,6 +148,12 @@ DRAW_TOOL_STYLE_STRONG = (
     "}"
 )
 
+# Высота кнопок строки инструментов.  Кнопка выбора охвата и кнопка
+# сброса стоят рядом, поэтому высота у них общая: иначе строка
+# выглядит неровно.
+DRAW_BUTTON_HEIGHT = 38
+DRAW_BUTTON_HEIGHT_STRONG = 44
+
 # Цвет рамки охвата и её подписей размеров.
 FRAME_COLOR = QColor(0, 120, 215)
 FRAME_FILL_COLOR = QColor(0, 120, 215, 40)
@@ -1124,19 +1130,24 @@ class ExtentPanel(QWidget):
         self.basemap_combo.currentIndexChanged.connect(self._basemap_changed)
 
         tools = QHBoxLayout()
+        # Кнопка выбора охвата и кнопка сброса стоят в одной строке:
+        # высота у них общая.
+        button_height = (
+            DRAW_BUTTON_HEIGHT_STRONG if embedded else DRAW_BUTTON_HEIGHT
+        )
         self.draw_button = QPushButton()
         self.draw_button.setCheckable(True)
         self.draw_button.setIcon(
             QgsApplication.getThemeIcon("mActionSelectRectangle.svg")
         )
         self.draw_button.setIconSize(QSize(22, 22))
-        self.draw_button.setMinimumSize(46, 38)
+        self.draw_button.setMinimumSize(46, button_height)
         self.draw_button.setAccessibleName("Нарисовать охват")
         if embedded:
             # В рабочей области это первый шаг работы: кнопка получает
             # подпись и выделяется сильнее, чем в отдельном окне.
             self.draw_button.setText("Выбрать охват")
-            self.draw_button.setMinimumSize(0, 44)
+            self.draw_button.setMinimumSize(0, button_height)
             self.draw_button.setStyleSheet(DRAW_TOOL_STYLE_STRONG)
         else:
             self.draw_button.setStyleSheet(DRAW_TOOL_STYLE)
@@ -1149,6 +1160,7 @@ class ExtentPanel(QWidget):
         self.draw_button.toggled.connect(self._toggle_draw)
         tools.addWidget(self.draw_button)
         self.reset_button = QPushButton("Сбросить")
+        self.reset_button.setMinimumHeight(button_height)
         self.reset_button.setEnabled(False)
         self.reset_button.setToolTip("Убрать нарисованный прямоугольник")
         self.reset_button.clicked.connect(self._reset_drawn)

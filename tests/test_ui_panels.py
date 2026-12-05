@@ -736,6 +736,27 @@ class PanelVisibilityTest(unittest.TestCase):
         self.assertEqual(dialog.draw_button.text(), "")
         self.assertNotIn("font-weight", dialog.draw_button.styleSheet())
 
+    def test_extent_buttons_have_same_height(self):
+        """Кнопка выбора охвата и кнопка сброса — одной высоты."""
+        from qgis_xtopo.gui.extentdialog import ExtentDialog
+        from qgis_xtopo.gui.extentworkspace import ExtentWorkspace
+
+        workspace = ExtentWorkspace("")
+        self.addCleanup(workspace.deleteLater)
+        workspace.show()
+        self.app.processEvents()
+        self.assertEqual(
+            workspace.draw_button.height(), workspace.reset_button.height()
+        )
+
+        dialog = ExtentDialog("")
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        self.app.processEvents()
+        self.assertEqual(
+            dialog.draw_button.height(), dialog.reset_button.height()
+        )
+
     def test_extent_workspace_blocked_during_preparation(self):
         """Во время подготовки область выбора охвата заблокирована."""
         from qgis.PyQt.QtWidgets import (
