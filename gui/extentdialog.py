@@ -18,7 +18,7 @@ from qgis.gui import (
     QgsRubberBand,
 )
 from qgis.PyQt.QtCore import (
-    QPointF, QRectF, QSize, Qt, QThread, QTimer, pyqtSignal,
+    QEvent, QPointF, QRectF, QSize, Qt, QThread, QTimer, pyqtSignal,
 )
 from qgis.PyQt.QtGui import (
     QColor, QFont, QKeySequence, QPainter, QPen, QStandardItem,
@@ -27,7 +27,7 @@ from qgis.PyQt.QtGui import (
 from qgis.PyQt.QtWidgets import (
     QApplication, QComboBox, QCompleter, QDialog, QHBoxLayout, QLabel,
     QLineEdit, QMessageBox, QPushButton, QShortcut, QSizePolicy,
-    QVBoxLayout, QWidget,
+    QToolButton, QVBoxLayout, QWidget,
 )
 
 from ..core import i18n, nominatim
@@ -166,6 +166,20 @@ HINT_STEP1 = (
     "по карте."
 )
 HINT_STEP2 = "Нажмите «Подготовить данные» в панели плагина справа."
+
+# Кнопки масштаба в углу карты: такие же спокойные, как у карты QGIS.
+ZOOM_BUTTON_STYLE = (
+    "QToolButton {"
+    " background-color: palette(base);"
+    " border: 1px solid rgba(128, 128, 128, 0.65);"
+    " border-radius: 3px;"
+    " font-size: 15px;"
+    " font-weight: bold;"
+    "}"
+    "QToolButton:hover {"
+    " border-color: palette(highlight);"
+    "}"
+)
 
 # Цвет рамки охвата и её подписей размеров.
 FRAME_COLOR = QColor(0, 120, 215)
@@ -510,6 +524,52 @@ class MeasuredCanvas(QgsMapCanvas):
         painter.setPen(QColor(color))
         painter.drawText(QPointF(x, y), text)
         painter.restore()
+
+
+class ExtentZoomControls(QWidget):
+    """Кнопки масштаба в левом верхнем углу карты выбора охвата.
+
+    Виджет лежит поверх холста и сам переезжает при изменении его
+    размера.  Событие мыши получает он, а не инструмент рисования:
+    Qt отдаёт событие сначала дочернему виджету, поэтому кнопки
+    работают и при включённом рисовании рамки.
+    """
+
+    MARGIN = 8
+    BUTTON_SIZE = 26
+
+    def __init__(self, canvas, parent=None):
+        super().__init__(parent if parent is not None else canvas.viewport())
+        self.canvas = canvas
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
+        self.zoom_in = self._button("+", "Увеличить", canvas.zoomIn)
+        self.zoom_out = self._button("−", "Уменьшить", canvas.zoomOut)
+        layout.addWidget(self.zoom_in)
+        layout.addWidget(self.zoom_out)
+        self.setStyleSheet(ZOOM_BUTTON_STYLE)
+        canvas.viewport().installEventFilter(self)
+        self._place()
+
+    def _button(self, text, tooltip, slot):
+        button = QToolButton()
+        button.setText(text)
+        button.setToolTip(tooltip)
+        button.setAutoRaise(True)
+        button.setFixedSize(QSize(self.BUTTON_SIZE, self.BUTTON_SIZE))
+        button.setCursor(Qt.PointingHandCursor)
+        button.clicked.connect(slot)
+        return button
+
+    def _place(self):
+        """Прижать кнопки к левому верхнему углу холста."""
+        self.move(self.MARGIN, self.MARGIN)
+
+    def eventFilter(self, obj, event):
+        if obj is self.canvas.viewport() and event.type() == QEvent.Resize:
+            self._place()
+        return super().eventFilter(obj, event)
 
 
 class RectangleMapTool(QgsMapTool):
@@ -1222,6 +1282,8 @@ class ExtentPanel(QWidget):
         self.canvas.set_frame_provider(self._frame_provider)
         self.canvas.viewport().installEventFilter(self)
         layout.addWidget(self.canvas, 1)
+        # Кнопки масштаба лежат поверх карты, в её левом верхнем углу.
+        self.zoom_controls = ExtentZoomControls(self.canvas)
 
         if embedded:
             self.hint = QLabel(self._hint_html())

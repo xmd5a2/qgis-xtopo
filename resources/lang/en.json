@@ -89,6 +89,7 @@
   "{} · индекс {}": "{} · index {}",
   "Загрузка индекса Geofabrik…": "Loading the Geofabrik index…",
   "Определение карт по охвату…": "Detecting maps for the extent…",
+  "После выбора охвата": "After the extent is selected",
   "Другие карты для этой области": "Other maps for this area",
   "размер неизвестен": "size unknown",
   "скачана": "already downloaded",

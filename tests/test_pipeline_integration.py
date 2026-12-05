@@ -2989,6 +2989,27 @@ class PipelineIntegrationTest(unittest.TestCase):
         self.assertIn("Geofabrik", dock.map_index_status.text())
         dock.deleteLater()
 
+    def test_dock_without_extent_does_not_report_map_error(self):
+        """Без охвата список карт не определяется, и ошибки нет."""
+        from qgis_xtopo.gui.dockwidget import XtopoDockWidget
+
+        dock = XtopoDockWidget(None)
+        dock.source_mode.setCurrentIndex(dock.source_mode.findData("geofabrik"))
+        dock._map_index_timer.stop()
+        dock.show()
+        self.app.processEvents()
+        try:
+            dock._start_map_index()
+            status = dock.map_index_status.text()
+            self.assertNotIn("недоступно", status)
+            self.assertNotIn("Bounding box", status)
+            self.assertIn("После выбора охвата", status)
+            self.assertIsNone(dock.map_index_worker)
+        finally:
+            dock._map_index_timer.stop()
+            dock.close()
+            dock.deleteLater()
+
     def test_dock_map_download_estimate_follows_pc_speed(self):
         from unittest import mock
 

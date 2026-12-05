@@ -738,6 +738,35 @@ class PanelVisibilityTest(unittest.TestCase):
         self.assertEqual(dialog.draw_button.text(), "")
         self.assertNotIn("font-weight", dialog.draw_button.styleSheet())
 
+    def test_extent_zoom_buttons_in_corner(self):
+        """Кнопки масштаба стоят в углу карты и меняют масштаб."""
+        from qgis_xtopo.gui.extentworkspace import ExtentWorkspace
+
+        workspace = ExtentWorkspace("")
+        self.addCleanup(workspace.deleteLater)
+        workspace.show()
+        self.app.processEvents()
+        controls = workspace.zoom_controls
+        viewport = workspace.canvas.viewport()
+        self.assertIs(controls.parent(), viewport)
+        # Левый верхний угол холста.
+        self.assertLess(controls.x(), viewport.width() / 2)
+        self.assertLess(controls.y(), viewport.height() / 2)
+        # Кнопки стоят друг под другом.
+        self.assertEqual(controls.zoom_in.y(), 0)
+        self.assertGreater(
+            controls.zoom_out.y(), controls.zoom_in.height()
+        )
+        # Масштаб меняется.
+        scale = workspace.canvas.scale()
+        controls.zoom_in.click()
+        self.app.processEvents()
+        self.assertLess(workspace.canvas.scale(), scale)
+        scale = workspace.canvas.scale()
+        controls.zoom_out.click()
+        self.app.processEvents()
+        self.assertGreater(workspace.canvas.scale(), scale)
+
     def test_extent_buttons_have_same_height(self):
         """Кнопка выбора охвата и кнопка сброса — одной высоты."""
         from qgis_xtopo.gui.extentdialog import ExtentDialog

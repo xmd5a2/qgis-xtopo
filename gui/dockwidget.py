@@ -2241,8 +2241,15 @@ class XtopoDockWidget(QDockWidget):
         self._map_index_timer.stop()
         if self.source_mode.currentData() not in FILE_MODES or not self.isVisible():
             return
+        text = self.bbox.text().strip()
+        if not text:
+            # Охвата нет: определять список карт не по чему, а ошибка
+            # об пустом охвате пользователю ничего не говорит.
+            self._cancel_map_index()
+            self._clear_map_index_view(i18n.tr("После выбора охвата"))
+            return
         try:
-            bbox = parse_bbox(self.bbox.text().strip())
+            bbox = parse_bbox(text)
         except Exception as exc:
             self._map_index_plan = None
             self.map_index_status.setText(
@@ -2404,8 +2411,16 @@ class XtopoDockWidget(QDockWidget):
         if self.source_mode.currentData() not in FILE_MODES:
             return
         provider = self._file_provider()
+        text = self.bbox.text().strip()
+        if not text:
+            # Без охвата обновлять нечего.
+            self.map_index_status.setText(i18n.tr("После выбора охвата"))
+            self.map_index_status.setToolTip(
+                i18n.tr("После выбора охвата")
+            )
+            return
         try:
-            bbox = parse_bbox(self.bbox.text().strip())
+            bbox = parse_bbox(text)
         except Exception as exc:
             text = i18n.trf("Не удалось обновить индекс: {}", exc)
             self.map_index_status.setText(text)
@@ -2638,8 +2653,13 @@ class XtopoDockWidget(QDockWidget):
         mode = self.source_mode.currentData()
         if mode not in ("pbf",) + FILE_MODES:
             return
+        text = self.bbox.text().strip()
+        if not text:
+            # Без охвата оценивать нечего.
+            self.pbf_info.setText("")
+            return
         try:
-            bbox = parse_bbox(self.bbox.text().strip())
+            bbox = parse_bbox(text)
         except Exception as exc:
             self.pbf_info.setText(
                 i18n.trf("Оценка PBF недоступна: {}", exc)
