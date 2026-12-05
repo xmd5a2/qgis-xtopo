@@ -711,9 +711,11 @@ class PanelVisibilityTest(unittest.TestCase):
         # Порядок действий — в обычной подсказке под картой, отдельной
         # строки для инструкции нет.
         hint = workspace.hint
-        self.assertIn("Шаг 1.", hint.text())
+        self.assertIn("<b>Шаг 1.</b>", hint.text())
         self.assertIn("Выбрать охват", hint.text())
         self.assertIn("Подготовить данные", hint.text())
+        # Каждый шаг — на своей строке.
+        self.assertEqual(hint.text().count("<br>"), 1)
         # Кнопка выбора охвата подписана и выделена заметнее.
         self.assertEqual(workspace.draw_button.text(), "Выбрать охват")
         self.assertIn("font-weight", workspace.draw_button.styleSheet())

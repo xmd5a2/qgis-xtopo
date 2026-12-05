@@ -386,14 +386,17 @@ class TranslateTreeTest(unittest.TestCase):
         self.addCleanup(workspace.deleteLater)
         self.i18n.set_language("en", save=False)
         translate_tree(workspace)
-        self.assertIn("Step 1.", workspace.hint.text())
+        # Подсказка собрана с разметкой: её пересобирает сама панель.
+        workspace.refresh_hint()
+        self.assertIn("<b>Step 1.</b>", workspace.hint.text())
         self.assertIn("Select extent", workspace.hint.text())
         self.assertIn("Prepare data", workspace.hint.text())
         self.assertEqual(workspace.draw_button.text(), "Select extent")
 
         self.i18n.set_language("ru", save=False)
         translate_tree(workspace)
-        self.assertIn("Шаг 1.", workspace.hint.text())
+        workspace.refresh_hint()
+        self.assertIn("<b>Шаг 1.</b>", workspace.hint.text())
         self.assertIn("Подготовить данные", workspace.hint.text())
         self.assertEqual(workspace.draw_button.text(), "Выбрать охват")
 

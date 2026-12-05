@@ -134,17 +134,21 @@ DRAW_TOOL_STYLE = (
 )
 
 # Та же кнопка в рабочей области выбора охвата: там она первый шаг
-# работы, поэтому у неё есть подпись и жирный шрифт.
+# работы, поэтому она подписана, жирная и залита цветом выделения.
+# В нажатом состоянии заливка снимается: инструмент и так виден по
+# рамке на карте.
 DRAW_TOOL_STYLE_STRONG = (
     "QPushButton {"
     " font-weight: bold;"
     " padding: 4px 12px;"
     " border: 2px solid palette(highlight);"
     " border-radius: 4px;"
-    " background-color: palette(base);"
+    " background-color: palette(highlight);"
+    " color: palette(highlighted-text);"
     "}"
     "QPushButton:checked {"
-    " background-color: palette(highlight);"
+    " background-color: palette(base);"
+    " color: palette(text);"
     "}"
 )
 
@@ -153,6 +157,15 @@ DRAW_TOOL_STYLE_STRONG = (
 # выглядит неровно.
 DRAW_BUTTON_HEIGHT = 38
 DRAW_BUTTON_HEIGHT_STRONG = 44
+
+# Подсказка под картой в рабочей области выбора охвата: порядок
+# действий.  Слова «Шаг» выделяются жирным, каждый шаг стоит на
+# своей строке.
+HINT_STEP1 = (
+    "Выберите охват кнопкой «Выбрать охват» — протяните прямоугольник "
+    "по карте."
+)
+HINT_STEP2 = "Нажмите «Подготовить данные» в панели плагина справа."
 
 # Цвет рамки охвата и её подписей размеров.
 FRAME_COLOR = QColor(0, 120, 215)
@@ -1211,17 +1224,16 @@ class ExtentPanel(QWidget):
         layout.addWidget(self.canvas, 1)
 
         if embedded:
-            hint_text = (
-                "Шаг 1. Выберите охват кнопкой «Выбрать охват» — "
-                "протяните прямоугольник по карте. "
-                "Шаг 2. Нажмите «Подготовить данные» в панели плагина "
-                "справа. "
-                "Карту двигают мышью, колесо меняет масштаб; готовую рамку "
-                "тянут за угол (обе стороны) или за сторону (её ширина "
-                "или высота)."
-            )
+            self.hint = QLabel(self._hint_html())
+            # Подсказка собрана с разметкой: слова «Шаг» жирные, шаги
+            # на своих строках.  По умолчанию QLabel решает по началу
+            # строки и показал бы теги как обычный текст.
+            try:
+                self.hint.setTextFormat(Qt.TextFormat.RichText)
+            except AttributeError:
+                self.hint.setTextFormat(Qt.RichText)
         else:
-            hint_text = (
+            self.hint = QLabel(
                 "Перетаскивайте карту мышью левой или правой кнопкой, "
                 "колесом меняйте масштаб. Готовую рамку можно тянуть прямо "
                 "за неё: за угол — менять обе стороны, а за любую точку "
@@ -1230,7 +1242,6 @@ class ExtentPanel(QWidget):
                 "Затем нажмите "
                 "«Использовать охват»."
             )
-        self.hint = QLabel(hint_text)
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
 
@@ -1279,6 +1290,24 @@ class ExtentPanel(QWidget):
         # запускает поиск.
         self.canvas.setFocus()
         super().showEvent(event)
+
+    def _hint_html(self):
+        """Подсказка под картой: порядок действий, шаг на своей строке.
+
+        Текст собирается из переводимых частей: обход виджетов
+        переводит готовые подписи, а эту подсказку он видит как
+        разметку и оставить бы не смог.
+        """
+        return (
+            f"<b>{i18n.tr('Шаг 1.')}</b> {i18n.tr(HINT_STEP1)}<br>"
+            f"<b>{i18n.tr('Шаг 2.')}</b> {i18n.tr(HINT_STEP2)}"
+        )
+
+    def refresh_hint(self):
+        """Пересобрать подсказку под картой на текущем языке."""
+        if not self._embedded:
+            return
+        self.hint.setText(self._hint_html())
 
     def _remember_canvas_view(self, *_args):
         """Запомнить вид панели перед чтением проекта."""

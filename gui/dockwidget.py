@@ -4440,9 +4440,12 @@ class XtopoDockWidget(QDockWidget):
         """Переводит интерфейс на текущий язык без пересборки панели."""
         translate_tree(self)
         # Рабочая область выбора охвата лежит в центральном стеке QGIS,
-        # а не в доке: её тексты переводятся отдельно.
+        # а не в доке: её тексты переводятся отдельно.  Подсказку под
+        # картой обход виджетов перевести не может — она собрана с
+        # разметкой, её пересобирает сама панель.
         if self._extent_workspace is not None:
             translate_tree(self._extent_workspace)
+            self._extent_workspace.refresh_hint()
         self.language_button.setText(i18n.language().upper())
         self.language_button.setToolTip(i18n.tr("Язык интерфейса"))
         self._update_proxy_tooltip()
