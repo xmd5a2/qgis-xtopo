@@ -3003,7 +3003,8 @@ class PipelineIntegrationTest(unittest.TestCase):
             status = dock.map_index_status.text()
             self.assertNotIn("недоступно", status)
             self.assertNotIn("Bounding box", status)
-            self.assertIn("После выбора охвата", status)
+            # Никакой подписи: заголовок группы остаётся пустым.
+            self.assertEqual(status, "")
             self.assertIsNone(dock.map_index_worker)
         finally:
             dock._map_index_timer.stop()

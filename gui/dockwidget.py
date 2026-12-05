@@ -2244,9 +2244,10 @@ class XtopoDockWidget(QDockWidget):
         text = self.bbox.text().strip()
         if not text:
             # Охвата нет: определять список карт не по чему, а ошибка
-            # об пустом охвате пользователю ничего не говорит.
+            # об пустом охвате пользователю ничего не говорит.  Заголовок
+            # группы оставляем пустым.
             self._cancel_map_index()
-            self._clear_map_index_view(i18n.tr("После выбора охвата"))
+            self._clear_map_index_view("")
             return
         try:
             bbox = parse_bbox(text)
@@ -2414,10 +2415,8 @@ class XtopoDockWidget(QDockWidget):
         text = self.bbox.text().strip()
         if not text:
             # Без охвата обновлять нечего.
-            self.map_index_status.setText(i18n.tr("После выбора охвата"))
-            self.map_index_status.setToolTip(
-                i18n.tr("После выбора охвата")
-            )
+            self.map_index_status.setText("")
+            self.map_index_status.setToolTip("")
             return
         try:
             bbox = parse_bbox(text)
