@@ -8829,6 +8829,29 @@ class AreaFieldTest(unittest.TestCase):
                     'SELECT "area_m2" FROM power_substation').fetchone()[0]
             self.assertGreater(value, 0)
 
+    def test_object_and_landuse_layers_get_planar_area(self):
+        from qgis_xtopo.core.area_field import ensure_area_fields
+
+        names = (
+            "allotments_dissolved", "attraction", "barrier", "breakwater",
+            "camp_site", "castle", "dam", "greenhouse_horticulture",
+            "industrial", "marketplace", "observatory", "pier",
+            "power_plant", "prison", "resort", "ruins", "spoil_heap",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = self._polygon(root / "polygon.geojson")
+            for name in names:
+                save_vector(source, root / f"{name}.sqlite", name)
+            changed = ensure_area_fields(root)
+            for name in names:
+                self.assertIn(name, changed)
+                with sqlite3.connect(root / f"{name}.sqlite") as connection:
+                    value = connection.execute(
+                        f'SELECT "area_m2" FROM "{name}"'
+                    ).fetchone()[0]
+                self.assertGreater(value, 0, name)
+
     def test_missing_layers_are_skipped(self):
         from qgis_xtopo.core.area_field import ensure_area_fields
 

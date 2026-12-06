@@ -1102,6 +1102,33 @@
   polygons` добавлен в `AREA_LAYERS`, поэтому подготовка заполняет
   `area_m2`; без этого правило не работает. Проверки —
   `PowerSubstationAreaFilterTest`, `test_power_substation_gets_planar_area`.
+- **Остальные локальные объекты редеют по той же формуле, что подстанции.**
+  `power plant polygons`, `camp site polygon`, `resort`, `attraction polygon`,
+  `castle polygon`, `ruins polygon`, `barrier polygon`, `observatory polygon`,
+  `dam polygon`, `breakwater polygon`, `greenhouse horticulture`,
+  `marketplace polygon` и `pier polygon` используют тот же
+  `area_m2 * 1000000 >= K(@level_of_detail) * @map_scale^2` и скрыты на
+  своих пределах: 1:130 000 у `power plant polygons`, `camp site polygon`,
+  `resort`, `attraction polygon`, `castle polygon` и `ruins polygon`;
+  1:100 000 у `barrier polygon`, `observatory polygon`, `dam polygon`,
+  `breakwater polygon`, `marketplace polygon` и `pier polygon`;
+  1:300 000 у `greenhouse horticulture`. Подписи `power plant polygons`,
+  `camp site polygon` и `resort` повторяют фильтр площади, а у `resort`
+  убраны полосы 1:300 000 и мельче: название не остаётся без полигона.
+  Все перечисленные слои добавлены в `AREA_LAYERS`. Проверки —
+  `LocalObjectAreaFilterTest`, `AreaLabelFilterTest` и
+  `test_object_and_landuse_layers_get_planar_area`.
+- **Площадные классы и объекты на обзоре пропускают от 1 мм².**
+  `vineyard`, `allotments`, `allotments outline`, `landfill`,
+  `plant nursery`, `industrial`, `prison` и `spoil heap` видны до 1:1M и
+  используют `area_m2 * 1000000 >= @map_scale^2`. У `vineyard`,
+  `allotments`, `landfill` и `plant nursery` порог добавлен к каждой
+  масштабной полосе: area_m2 по-прежнему выбирает small/large-символ, но
+  мелкие площадки уже не рисуются. `allotments outline` читает
+  `allotments_dissolved.sqlite`, поэтому в `AREA_LAYERS` он записан
+  отдельным ключом. Подписи `allotments`, `allotments outline` и
+  `industrial` повторяют фильтр площади. Проверки —
+  `OverviewAreaFilterTest` и `test_object_and_landuse_layers_get_planar_area`.
 - **Заливка residential светлеет на обзоре и исчезает с 1:1 000 000.**
   У слоя `landuse residential` три полосы масштаба: до 1:200 000 заливка
   прежняя, 1:200 000–1:500 000 — на 25 % светлее (смешение с белым),

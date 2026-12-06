@@ -7772,6 +7772,149 @@ class PowerSubstationAreaFilterTest(AreaVisibilityFilterTest):
                     self._evaluate(filter_text, 0, 5000, lod))
 
 
+class LocalObjectAreaFilterTest(AreaVisibilityFilterTest):
+    """Локальные объекты редеют по площади и не видны на обзоре."""
+
+    THRESHOLDS = {2: 2, 3: 1.5, 4: 1, 5: 0.5, 6: 0.25}
+    LAYERS = {
+        "power plant polygons": 130000,
+        "camp site polygon": 130000,
+        "resort": 130000,
+        "attraction polygon": 130000,
+        "castle polygon": 130000,
+        "ruins polygon": 130000,
+        "barrier polygon": 100000,
+        "observatory polygon": 100000,
+        "greenhouse horticulture": 300000,
+        "marketplace polygon": 100000,
+        "pier polygon": 100000,
+        "dam polygon": 100000,
+        "breakwater polygon": 100000,
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
+        }
+
+    def _rule(self, name):
+        rules = self.layers[name].find("renderer-v2/rules")
+        return next(rule for rule in rules.findall("rule")
+                    if rule.get("symbol") is not None)
+
+    def test_layers_hide_at_their_limit(self):
+        for name, cap in self.LAYERS.items():
+            layer = self.layers[name]
+            with self.subTest(layer=name):
+                self.assertEqual(
+                    layer.get("hasScaleBasedVisibilityFlag"), "1")
+                self.assertEqual(layer.get("minScale"), str(cap))
+
+    def test_screen_area_threshold_follows_lod(self):
+        for name in self.LAYERS:
+            filter_text = self._rule(name).get("filter") or ""
+            extra = {"layer": "1"} if name == "barrier polygon" else {}
+            with self.subTest(layer=name):
+                self.assertIn("area_m2", filter_text)
+                self.assertIn("@map_scale", filter_text)
+                for lod, factor in self.THRESHOLDS.items():
+                    threshold = factor * 10000
+                    self.assertFalse(self._evaluate(
+                        filter_text, threshold - 1, 100000, lod, **extra))
+                    self.assertTrue(self._evaluate(
+                        filter_text, threshold, 100000, lod, **extra))
+
+    def test_tiny_polygons_stay_hidden(self):
+        for name in self.LAYERS:
+            filter_text = self._rule(name).get("filter") or ""
+            extra = {"layer": "1"} if name == "barrier polygon" else {}
+            for lod in self.THRESHOLDS:
+                with self.subTest(layer=name, lod=lod):
+                    self.assertFalse(self._evaluate(
+                        filter_text, 0, 5000, lod, **extra))
+
+
+class OverviewAreaFilterTest(AreaVisibilityFilterTest):
+    """Площадные классы на 1:1M пропускают только площадки от 1 мм²."""
+
+    NAMES = (
+        "vineyard", "allotments", "allotments outline", "landfill",
+        "plant nursery", "industrial", "prison", "spoil heap",
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
+        }
+
+    def _rule(self, name):
+        rules = self.layers[name].find("renderer-v2/rules")
+        return next(rule for rule in rules.findall("rule")
+                    if rule.get("filter"))
+
+    def test_layers_hide_on_overview(self):
+        for name in self.NAMES:
+            layer = self.layers[name]
+            with self.subTest(layer=name):
+                self.assertEqual(
+                    layer.get("hasScaleBasedVisibilityFlag"), "1")
+                self.assertEqual(layer.get("minScale"), "1000000")
+
+    def test_one_square_millimetre_on_screen(self):
+        for name in self.NAMES:
+            filter_text = self._rule(name).get("filter") or ""
+            with self.subTest(layer=name):
+                self.assertIn("area_m2", filter_text)
+                self.assertIn("@map_scale", filter_text)
+                self.assertFalse(
+                    self._evaluate(filter_text, 9999, 100000))
+                self.assertTrue(
+                    self._evaluate(filter_text, 10000, 100000))
+                self.assertFalse(
+                    self._evaluate(filter_text, 999999, 1000000))
+                self.assertTrue(
+                    self._evaluate(filter_text, 1000000, 1000000))
+
+
+class AreaLabelFilterTest(unittest.TestCase):
+    """Подписи не остаются у полигонов, скрытых по площади."""
+
+    NAMES = (
+        "power plant polygons", "camp site polygon", "resort",
+        "allotments", "allotments outline", "industrial",
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
+        }
+
+    def test_labels_use_area_filter(self):
+        for name in self.NAMES:
+            rules = self.layers[name].find("labeling/rules")
+            with self.subTest(layer=name):
+                self.assertIsNotNone(rules)
+                labels = [rule for rule in rules.findall("rule")
+                          if rule.find("settings") is not None]
+                self.assertTrue(labels)
+                for rule in labels:
+                    self.assertIn("area_m2", rule.get("filter") or "")
+
+    def test_resort_labels_stop_at_layer_limit(self):
+        rules = self.layers["resort"].find("labeling/rules")
+        for rule in rules.findall("rule"):
+            if rule.find("settings") is None:
+                continue
+            self.assertLessEqual(
+                int(rule.get("scalemaxdenom") or 0), 130000)
+
+
 class FarmlandAreaFilterTest(AreaVisibilityFilterTest):
     """Farmland редеет по площади на обзорных масштабах."""
 
