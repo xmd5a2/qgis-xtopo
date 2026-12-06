@@ -48,10 +48,13 @@
   `LandcoverLayerOrderTest.test_cemetery_stays_below_building`,
   `PoiIconOrderTest.test_cemetery_icons_below_castle` и
   `CemeteryIconBuildTest`.
-  На низком LOD полигоны редеют по абсолютной площади: при
-  `@level_of_detail < 4` полоса 100k–300k требует `area_m2 >= 250000`,
-  300k–1M — `>= 1000000`, 1M+ — `>= 5000000`; с LOD 4 остаются прежние
-  пороги по размеру на экране. Проверка — `CemeteryAreaFilterTest`.
+  Полигоны скрываются там же, где исчезают значки: у `cemetery` включён
+  `hasScaleBasedVisibilityFlag` (`minScale=100000`), поэтому выше 1:100 000
+  полигонов и подписей нет; `[blocking] cemetery` ограничен так же.
+  Внутри 1:100 000 остались две полосы (1–50k и 50–100k), а `area_m2`
+  выбирает только small/large-символ: 6,25 мм² на первой полосе и 4 мм²
+  на второй. Проверка — `CemeteryScaleFilterTest`.
+
 ## Растровая подложка
 
 - **Подложка проекта** (`core/basemap.py`) — слой XYZ Google sat, Bing sat,

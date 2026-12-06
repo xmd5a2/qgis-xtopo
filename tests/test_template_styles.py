@@ -7699,45 +7699,53 @@ class AreaVisibilityFilterTest(unittest.TestCase):
         return bool(result)
 
 
-class CemeteryAreaFilterTest(AreaVisibilityFilterTest):
-    """На низком LOD кладбища скрываются по абсолютной площади."""
+class CemeteryScaleFilterTest(AreaVisibilityFilterTest):
+    """Полигоны кладбищ скрываются там же, где их значки: с 1:100k."""
 
     @classmethod
     def setUpClass(cls):
-        layer = next(
-            element for element in _template_root().iter("maplayer")
-            if element.findtext("layername") == "cemetery"
-        )
-        cls.rules = {
-            (rule.get("scalemindenom"), rule.get("scalemaxdenom")):
-                rule.get("filter") or ""
-            for rule in layer.find("renderer-v2/rules").findall("rule")
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
         }
 
-    def _band(self, minimum, maximum):
-        return self.rules[(minimum, maximum)]
+    def test_polygon_and_icon_layers_end_at_100k(self):
+        layer = self.layers["cemetery"]
+        self.assertEqual(layer.get("hasScaleBasedVisibilityFlag"), "1")
+        self.assertEqual(layer.get("minScale"), "100000")
+        blocking = self.layers["[blocking] cemetery"]
+        self.assertEqual(blocking.get("hasScaleBasedVisibilityFlag"), "1")
+        self.assertEqual(blocking.get("minScale"), "100000")
+        icons = self.layers["cemetery icons"].find("renderer-v2/rules")
+        last = icons.findall("rule")[-1]
+        self.assertEqual(last.get("scalemaxdenom"), "100000")
 
-    def test_close_scale_keeps_everything(self):
-        self.assertTrue(self._evaluate(self._band("1", "50000"), 0, 50000, 2))
+    def test_only_close_bands_remain(self):
+        rules = self.layers["cemetery"].find("renderer-v2/rules")
+        bands = [
+            (rule.get("scalemindenom"), rule.get("scalemaxdenom"))
+            for rule in rules.findall("rule")
+        ]
+        self.assertEqual(bands, [("1", "50000"), ("50000", "100000")])
+        for rule in rules.findall("rule"):
+            self.assertNotIn("area_m2", rule.get("filter") or "")
 
-    def test_low_detail_hides_smaller_polygons(self):
-        band = self._band("100000", "300000")
-        self.assertFalse(self._evaluate(band, 249999, 200000, 3))
-        self.assertTrue(self._evaluate(band, 250000, 200000, 3))
-        self.assertTrue(self._evaluate(band, 0, 200000, 4))
-
-        band = self._band("300000", None)
-        self.assertFalse(self._evaluate(band, 999999, 500000, 3))
-        self.assertTrue(self._evaluate(band, 1000000, 500000, 3))
-        self.assertFalse(self._evaluate(band, 4999999, 1200000, 3))
-        self.assertTrue(self._evaluate(band, 5000000, 1200000, 3))
-        self.assertTrue(self._evaluate(band, 0, 1200000, 4))
+    def test_area_chooses_symbol_inside_visible_bands(self):
+        rules = self.layers["cemetery"].find("renderer-v2/rules")
+        expected = {"50000": "6.25", "100000": "4"}
+        for rule in rules.findall("rule"):
+            upper = rule.get("scalemaxdenom")
+            small = rule.findall("rule")[0]
+            self.assertIn(expected[upper], small.get("filter") or "")
+            self.assertIn("area_m2", small.get("filter") or "")
+            self.assertIn("@map_scale", small.get("filter") or "")
 
 
 class PowerSubstationAreaFilterTest(AreaVisibilityFilterTest):
     """Площадки подстанций видны до 1:130k и редеют по площади и LOD."""
 
     THRESHOLDS = {2: 2, 3: 1.5, 4: 1, 5: 0.5, 6: 0.25}
+
 
     @classmethod
     def setUpClass(cls):
