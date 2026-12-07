@@ -2634,6 +2634,8 @@ class AdminNameFallbackTest(unittest.TestCase):
 
     def test_foreign_island_keeps_country_label_on_own_side(self):
         """Чужой остров рядом с границей не переворачивает подпись."""
+        from unittest import mock
+
         coast = self.config.temp_dir / "coast.geojson"
         coast.write_text(
             json.dumps({
@@ -2679,11 +2681,12 @@ class AdminNameFallbackTest(unittest.TestCase):
         pipeline = Pipeline(
             self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
         )
-        created = pipeline._name_polygons_from_lines(
-            self.config.vector_dir / "admin_level_2_dissolved.sqlite",
-            self.target, "admin_level_2_relation",
-            names=names, level="2",
-        )
+        with mock.patch.object(Pipeline, "_relation_area", return_value=None):
+            created = pipeline._name_polygons_from_lines(
+                self.config.vector_dir / "admin_level_2_dissolved.sqlite",
+                self.target, "admin_level_2_relation",
+                names=names, level="2",
+            )
         self.assertEqual(created, 2)
 
         dataset = ogr.Open(str(self.target))
@@ -2695,6 +2698,90 @@ class AdminNameFallbackTest(unittest.TestCase):
             )
             line = label_line.GetGeometryRef(0)
             self.assertGreater(line.GetPoint(0)[0], line.GetPoint(1)[0])
+            break
+        else:
+            self.fail("relation A not found")
+
+    def test_foreign_coast_on_own_side_does_not_flip_label(self):
+        """Чужой берег на стороне страны не переворачивает подпись.
+
+        Воды у берега соседа: вырез может не содержать собственный берег
+        (Сомали), и ближайшим оказывается чужой.  Территория страны из
+        полного отношения важнее: она на той же стороне, что и чужой
+        берег, а не напротив него.
+        """
+        from unittest import mock
+
+        from qgis.core import QgsGeometry
+        from qgis_xtopo.core.admin_relations import CountryArea
+
+        coast = self.config.temp_dir / "coast.geojson"
+        coast.write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": [{
+                    "type": "Feature",
+                    "properties": {},
+                    "geometry": {
+                        "type": "Point",
+                        "coordinates": [0.5, 0.5],
+                    },
+                }],
+            }),
+            encoding="utf-8",
+        )
+        save_vector(
+            coast, self.config.vector_dir / "coastline.sqlite",
+            "coastline",
+        )
+        self._write_lines([
+            self._feature(
+                None, [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]],
+                **{"@id": "way/2"},
+            ),
+            self._feature(
+                None, [[0, -0.5], [1, -0.5]],
+                **{"@id": "way/1", "maritime": "yes"},
+            ),
+        ])
+        relation_a = {"admin_level": "2", "name": "A"}
+        relation_b = {"admin_level": "2", "name": "B"}
+        names = {
+            "2": {
+                "ways": {1: relation_a, 2: relation_b},
+                "relations": {1: relation_a, 2: relation_b},
+                "way_relations": {
+                    1: [(1, relation_a)],
+                    2: [(2, relation_b)],
+                },
+                "fields": {"name"},
+            },
+        }
+        area = CountryArea(QgsGeometry.fromWkt(
+            "POLYGON ((0 -0.5, 1 -0.5, 1 0, 0 0, 0 -0.5))"
+        ))
+        pipeline = Pipeline(
+            self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
+        )
+        with mock.patch.object(
+            Pipeline, "_relation_area", return_value=area
+        ):
+            created = pipeline._name_polygons_from_lines(
+                self.config.vector_dir / "admin_level_2_dissolved.sqlite",
+                self.target, "admin_level_2_relation",
+                names=names, level="2",
+            )
+        self.assertEqual(created, 2)
+
+        dataset = ogr.Open(str(self.target))
+        for feature in dataset.GetLayer(0):
+            if feature.GetField("name") != "A":
+                continue
+            label_line = ogr.CreateGeometryFromWkt(
+                feature.GetField("label_line")
+            )
+            line = label_line.GetGeometryRef(0)
+            self.assertLess(line.GetPoint(0)[0], line.GetPoint(1)[0])
             break
         else:
             self.fail("relation A not found")

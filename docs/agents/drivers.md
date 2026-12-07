@@ -253,7 +253,10 @@
   (`coastline`/`island`). Берег внутри замкнутого контура другого
   отношения считается чужим: у морской границы Кореи ближайшая суша —
   японская Цусима, поэтому сторона берётся противоположная
-  (`_closed_relation_polygons`, `_land_point_is_foreign`). В шаблоне у слоёв
+  (`_closed_relation_polygons`, `_land_point_is_foreign`). Если чужой
+  берег выиграл, но собственный остался за вырезом (внешняя граница
+  территориальных вод), сторона уточняется по территории страны из
+  полного отношения (`_maritime_land_side`). В шаблоне у слоёв
   `admin level 2 (country names)` и `admin level 4 (region names)` правило
   `open border` использует обычное линейное размещение
   (`placement="2"`, `placementFlags="2"`, `dist="1"`) и geometry generator

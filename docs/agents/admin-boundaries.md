@@ -46,8 +46,10 @@
 4. Стране, чьё отношение прочитать не удалось, достаётся противоположная
    сторона: общая граница разделяет две страны.
 
-Морская граница (`maritime=yes`) территорией страны не определяется: её
-сторона задаётся ближайшим берегом, как и раньше.
+Морская граница (`maritime=yes`) определяется ближайшим берегом, а территория
+страны нужна, когда этот берег чужой: у внешней границы территориальных вод
+собственный берег может остаться за вырезом, и сосед оказывается с той же
+стороны, что и своя суша (`Pipeline._maritime_land_side`).
 
 Код: `core/admin_relations.py` (`cached_relation`, `download_relation`,
 `parse_relation`, `ring_from_members`, `country_area`, `border_side`) и
@@ -207,7 +209,9 @@ union в рецепте не понадобился. `*_relation` — отдел
 
 `AdminNameFallbackTest` проверяет сборку названий из линий, в том числе
 дополнение непустого слоя (`test_missing_regions_are_detected_in_partial_layer`,
-`test_fallback_adds_missing_region_to_partial_layer`). Порядок слоёв и
+`test_fallback_adds_missing_region_to_partial_layer`) и сторону морской
+границы по территории страны, когда ближайший берег чужой
+(`test_foreign_coast_on_own_side_does_not_flip_label`). Порядок слоёв и
 подписи — `AdminBoundaryOrderTest` и `OpenBorderAdminLabelTest`
 (`tests/test_template_styles.py`).  Сторона общей границы по территории
 страны — `AdminRelationSideTest` (`tests/test_pipeline_logic.py`).
