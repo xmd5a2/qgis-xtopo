@@ -162,8 +162,9 @@ QT_QPA_PLATFORM=offscreen python3 tools/check_pbf_coverage.py       # сверк
 - **Админ-границы**: дописанные участки не дублируют существующие, подписи
   идут вдоль кривых и внутри территории. Сторона общей границы без
   `left:/right:` берётся из территории страны (полное отношение через API
-  OSM), а не из порядка членов отношения. `docs/agents/admin-boundaries.md`,
-  `docs/agents/labels.md`.
+  OSM), а не из порядка членов отношения. У морской границы сторона
+  определяется берегом; чужой берег уточняется по территории страны.
+  `docs/agents/admin-boundaries.md`, `docs/agents/labels.md`.
 - **Два списка подложек не связаны**: `core/basemap.py: SOURCES` — подложка
   готового проекта, `gui/extentdialog.py: BASEMAPS` — окно выбора охвата.
   `docs/agents/styles.md`.
