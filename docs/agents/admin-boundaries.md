@@ -46,13 +46,19 @@
 4. Стране, чьё отношение прочитать не удалось, достаётся противоположная
    сторона: общая граница разделяет две страны.
 
-Морская граница (`maritime=yes`) определяется ближайшим берегом, а территория
-страны нужна, когда этот берег чужой: у внешней границы территориальных вод
-собственный берег может остаться за вырезом, и сосед оказывается с той же
-стороны, что и своя суша (`Pipeline._maritime_land_side`).
+Морская граница (`maritime=yes`) одного отношения определяется территорией
+страны из полного отношения: ближайший берег может быть чужим и лежать
+дальше собственного (Малаккский пролив, внешняя граница территориальных
+вод), поэтому берег — запасной путь, когда отношение недоступно или ни одно
+кольцо не замкнулось (`Pipeline._maritime_land_side`).  У страны с
+островами внешняя граница состоит из нескольких колец, и территория
+строится из всех замкнутых колец (`rings_from_members`, мультиполигон), а
+не из самого длинного: иначе подпись у полуострова определялась бы по
+другому острову.
 
 Код: `core/admin_relations.py` (`cached_relation`, `download_relation`,
-`parse_relation`, `ring_from_members`, `country_area`, `border_side`) и
+`parse_relation`, `ring_from_members`, `rings_from_members`, `country_area`,
+`border_side`) и
 `core/pipeline.py` (`Pipeline._relation_area`, `Pipeline._relation_sides`).
 Проверки кэша — `test_fresh_relation_is_not_downloaded_again`,
 `test_stale_relation_is_used_when_network_fails` и
@@ -211,10 +217,15 @@ union в рецепте не понадобился. `*_relation` — отдел
 дополнение непустого слоя (`test_missing_regions_are_detected_in_partial_layer`,
 `test_fallback_adds_missing_region_to_partial_layer`) и сторону морской
 границы по территории страны, когда ближайший берег чужой
-(`test_foreign_coast_on_own_side_does_not_flip_label`). Порядок слоёв и
-подписи — `AdminBoundaryOrderTest` и `OpenBorderAdminLabelTest`
-(`tests/test_template_styles.py`).  Сторона общей границы по территории
-страны — `AdminRelationSideTest` (`tests/test_pipeline_logic.py`).
+(`test_foreign_coast_on_own_side_does_not_flip_label`, Сомали/Джибути) или
+когда чужой островок ближе собственного берега
+(`test_country_territory_wins_over_nearest_foreign_islet`, Малайзия).  Несколько
+замкнутых колец страны проверяет
+`test_country_area_keeps_all_closed_rings` (`AdminRelationSideTest`).
+Порядок слоёв и подписи — `AdminBoundaryOrderTest` и
+`OpenBorderAdminLabelTest` (`tests/test_template_styles.py`).  Сторона
+общей границы по территории страны — `AdminRelationSideTest`
+(`tests/test_pipeline_logic.py`).
 
 Объекты и уникальные `@id`:
 

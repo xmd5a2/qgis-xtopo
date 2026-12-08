@@ -2544,6 +2544,8 @@ class AdminNameFallbackTest(unittest.TestCase):
 
     def test_maritime_border_side_uses_nearest_land(self):
         """Морская граница ориентируется по ближайшему берегу."""
+        from unittest import mock
+
         self._write_lines([
             self._feature(
                 None, [[0, 0], [1, 0]],
@@ -2581,11 +2583,12 @@ class AdminNameFallbackTest(unittest.TestCase):
         pipeline = Pipeline(
             self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
         )
-        created = pipeline._name_polygons_from_lines(
-            self.config.vector_dir / "admin_level_2_dissolved.sqlite",
-            self.target, "admin_level_2_relation",
-            names=names, level="2",
-        )
+        with mock.patch.object(Pipeline, "_relation_area", return_value=None):
+            created = pipeline._name_polygons_from_lines(
+                self.config.vector_dir / "admin_level_2_dissolved.sqlite",
+                self.target, "admin_level_2_relation",
+                names=names, level="2",
+            )
         self.assertEqual(created, 1)
         dataset = ogr.Open(str(self.target))
         feature = next(iter(dataset.GetLayer(0)))
@@ -2594,6 +2597,32 @@ class AdminNameFallbackTest(unittest.TestCase):
         )
         line = label_line.GetGeometryRef(0)
         self.assertGreater(line.GetPoint(0)[0], line.GetPoint(1)[0])
+
+    def test_maritime_relation_area_is_requested(self):
+        """Территория страны для морской границы скачивается заранее."""
+        self._write_lines([
+            self._feature(
+                None, [[0, 0], [1, 0]],
+                **{"@id": "way/200", "maritime": "yes"},
+            ),
+        ])
+        relation = {"admin_level": "2", "name": "Страна"}
+        names = {
+            "2": {
+                "ways": {200: relation},
+                "relations": {1: relation},
+                "way_relations": {200: [(1, relation)]},
+                "fields": {"name"},
+            },
+        }
+        pipeline = Pipeline(
+            self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
+        )
+        needed = pipeline._needed_relation_ids(
+            self.config.vector_dir / "admin_level_2_dissolved.sqlite",
+            names, "2", None,
+        )
+        self.assertEqual(needed, {1})
 
     def test_foreign_land_flips_maritime_side(self):
         """Берег другого отношения не считается стороной страны."""
@@ -2785,6 +2814,78 @@ class AdminNameFallbackTest(unittest.TestCase):
             break
         else:
             self.fail("relation A not found")
+
+    def test_country_territory_wins_over_nearest_foreign_islet(self):
+        """Территория страны важнее ближайшего чужого островка.
+
+        В Малаккском проливе ближайшая суша у морской границы Малайзии —
+        индонезийский остров, а собственный берег лежит дальше.  По
+        ближайшему берегу подпись ушла бы на чужую сторону; территория
+        страны из полного отношения возвращает её на место.
+        """
+        from unittest import mock
+
+        from qgis.core import QgsGeometry
+        from qgis_xtopo.core.admin_relations import CountryArea
+
+        coast = self.config.temp_dir / "coast.geojson"
+        coast.write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": [{
+                    "type": "Feature",
+                    "properties": {},
+                    "geometry": {
+                        "type": "Point",
+                        "coordinates": [0.5, 0.5],
+                    },
+                }],
+            }),
+            encoding="utf-8",
+        )
+        save_vector(
+            coast, self.config.vector_dir / "coastline.sqlite",
+            "coastline",
+        )
+        self._write_lines([
+            self._feature(
+                None, [[0, 0], [1, 0]],
+                **{"@id": "way/1", "maritime": "yes"},
+            ),
+        ])
+        relation = {"admin_level": "2", "name": "A"}
+        names = {
+            "2": {
+                "ways": {1: relation},
+                "relations": {1: relation},
+                "way_relations": {1: [(1, relation)]},
+                "fields": {"name"},
+            },
+        }
+        # Страна лежит ниже линии, островок наверху принадлежит соседу.
+        area = CountryArea(QgsGeometry.fromWkt(
+            "POLYGON ((0 -1, 1 -1, 1 0, 0 0, 0 -1))"
+        ))
+        pipeline = Pipeline(
+            self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
+        )
+        with mock.patch.object(
+            Pipeline, "_relation_area", return_value=area
+        ):
+            created = pipeline._name_polygons_from_lines(
+                self.config.vector_dir / "admin_level_2_dissolved.sqlite",
+                self.target, "admin_level_2_relation",
+                names=names, level="2",
+            )
+        self.assertEqual(created, 1)
+
+        dataset = ogr.Open(str(self.target))
+        feature = next(iter(dataset.GetLayer(0)))
+        label_line = ogr.CreateGeometryFromWkt(
+            feature.GetField("label_line")
+        )
+        line = label_line.GetGeometryRef(0)
+        self.assertGreater(line.GetPoint(0)[0], line.GetPoint(1)[0])
 
     def test_existing_relation_is_kept(self):
         relation = self.config.temp_dir / "relation.geojson"
@@ -9367,6 +9468,51 @@ class AdminRelationSideTest(unittest.TestCase):
         )
         self.assertTrue(area.contains(0.5, 0.9))
         self.assertFalse(area.contains(0.5, -0.1))
+
+    def test_country_area_keeps_all_closed_rings(self):
+        """У страны с островами территория — все замкнутые кольца."""
+        from qgis_xtopo.core import admin_relations
+
+        xml = """<?xml version='1.0' encoding='UTF-8'?>
+<osm version='0.6' generator='test'>
+ <relation id='10'>
+  <member type='way' ref='1' role='outer'/>
+  <member type='way' ref='2' role='outer'/>
+  <member type='way' ref='3' role='outer'/>
+  <member type='way' ref='4' role='outer'/>
+  <member type='way' ref='5' role='outer'/>
+  <member type='way' ref='6' role='outer'/>
+  <member type='way' ref='7' role='outer'/>
+  <member type='way' ref='8' role='outer'/>
+  <tag k='name' v='Страна'/>
+  <tag k='admin_level' v='2'/>
+ </relation>
+ <node id='1' lon='0.0' lat='0.0'/>
+ <node id='2' lon='0.0' lat='1.0'/>
+ <node id='3' lon='1.0' lat='1.0'/>
+ <node id='4' lon='1.0' lat='0.0'/>
+ <node id='5' lon='2.0' lat='0.0'/>
+ <node id='6' lon='2.0' lat='1.0'/>
+ <node id='7' lon='3.0' lat='1.0'/>
+ <node id='8' lon='3.0' lat='0.0'/>
+ <way id='1'><nd ref='1'/><nd ref='2'/></way>
+ <way id='2'><nd ref='3'/><nd ref='2'/></way>
+ <way id='3'><nd ref='4'/><nd ref='3'/></way>
+ <way id='4'><nd ref='1'/><nd ref='4'/></way>
+ <way id='5'><nd ref='5'/><nd ref='6'/></way>
+ <way id='6'><nd ref='7'/><nd ref='6'/></way>
+ <way id='7'><nd ref='8'/><nd ref='7'/></way>
+ <way id='8'><nd ref='5'/><nd ref='8'/></way>
+</osm>
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "relation_10.osm"
+            path.write_text(xml, encoding="utf-8")
+            area = admin_relations.country_area(10, directory)
+        self.assertIsNotNone(area)
+        self.assertTrue(area.contains(0.5, 0.5))
+        self.assertTrue(area.contains(2.5, 0.5))
+        self.assertFalse(area.contains(1.5, 0.5))
 
     def test_side_follows_the_country_territory(self):
         """Страна сверху от линии — она слева, когда линия идёт на восток."""

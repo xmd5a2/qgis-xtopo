@@ -5,9 +5,10 @@
 национальных наборов (Kreisgrenzen, cuzk:km), таких тегов не имеет: понять,
 где территория страны, можно только по геометрии.  Локальный вырез
 содержит лишь часть границы, поэтому отношение скачивается целиком через
-API OSM (``/relation/<id>/full``), из его членов склеивается кольцо и
-строится полигон страны.  Проба точек по обе стороны линии границы даёт
-сторону: та, что внутри полигона, — сторона страны.
+API OSM (``/relation/<id>/full``), из его членов склеиваются кольца и
+строится территория страны (полигон или мультиполигон).  Проба точек по
+обе стороны линии границы даёт сторону: та, что внутри территории, —
+сторона страны.
 
 Загрузка идёт через общий сетевой слой плагина (прокси, предохранитель
 после сбоя) и кэшируется в каталоге кэша: повторная подготовка того же
@@ -175,13 +176,12 @@ def parse_relation(path, relation_id):
     return nodes, ways, members
 
 
-def ring_from_members(members, ways):
-    """Кольцо границы из way-членов отношения.
+def _member_chains(members, ways):
+    """Цепочки узлов, склеенные из way-членов отношения.
 
     Члены идут подряд, но way может быть указан в обратном направлении,
-    поэтому отрезки склеиваются по общим концам.  Если кольцо не
-    замкнулось (все члены не нашлись), возвращается незамкнутая цепочка —
-    вызывающий код её отбросит.
+    поэтому отрезки склеиваются по общим концам.  Незамкнутые цепочки
+    тоже возвращаются: вызывающий код сам решает, годится ли цепочка.
     """
     segments = []
     for kind, ref, role in members:
@@ -234,7 +234,30 @@ def ring_from_members(members, ways):
             if current == chain[0]:
                 break
         chains.append(chain)
+    return chains
+
+
+def ring_from_members(members, ways):
+    """Самое длинное кольцо границы из way-членов отношения.
+
+    Если кольцо не замкнулось (все члены не нашлись), возвращается
+    незамкнутая цепочка — вызывающий код её отбросит.
+    """
+    chains = _member_chains(members, ways)
     return max(chains, key=len) if chains else []
+
+
+def rings_from_members(members, ways):
+    """Все замкнутые кольца границы из way-членов отношения.
+
+    У страны с островами внешняя граница состоит из нескольких колец:
+    полуостров, крупный остров, архипелаг.  Незамкнутые цепочки
+    отбрасываются: площадь по ним не построить.
+    """
+    return [
+        chain for chain in _member_chains(members, ways)
+        if len(chain) >= 4 and chain[0] == chain[-1]
+    ]
 
 
 class CountryArea:
@@ -264,9 +287,12 @@ class CountryArea:
 
 
 def country_area(relation_id, cache_dir, cancel=None, on_stale=None):
-    """Полигон страны из полного отношения.
+    """Территория страны из полного отношения.
 
-    None — кольцо не замкнулось или отношение не прочиталось: страна с
+    Собирается из всех замкнутых колец: у страны с островами внешняя
+    граница состоит из нескольких колец, и только самого длинного из них
+    недостаточно — подпись может оказаться у другого острова.  None —
+    ни одно кольцо не замкнулось или отношение не прочиталось: страна с
     разорванной границей (морские участки в подотношениях) территорию не
     задаёт.  ``on_stale`` получает ошибку обновления устаревшего кэша.
     """
@@ -274,21 +300,28 @@ def country_area(relation_id, cache_dir, cancel=None, on_stale=None):
         relation_id, cache_dir, cancel=cancel, on_stale=on_stale,
     )
     nodes, ways, members = parse_relation(path, relation_id)
-    ring = ring_from_members(members, ways)
-    if len(ring) < 4 or ring[0] != ring[-1]:
+    polygons = []
+    for ring in rings_from_members(members, ways):
+        points = []
+        for node_id in ring[:-1]:
+            position = nodes.get(node_id)
+            if position is None:
+                points = None
+                break
+            points.append(QgsPointXY(position[0], position[1]))
+        if points is not None and len(points) >= 3:
+            polygons.append(points)
+    if not polygons:
         return None
-    points = []
-    for node_id in ring[:-1]:
-        position = nodes.get(node_id)
-        if position is None:
-            return None
-        points.append(QgsPointXY(position[0], position[1]))
-    if len(points) < 3:
+    if len(polygons) == 1:
+        geometry = QgsGeometry.fromPolygonXY(polygons)
+    else:
+        geometry = QgsGeometry.fromMultiPolygonXY(
+            [[points] for points in polygons]
+        )
+    if geometry is None or geometry.isEmpty():
         return None
-    polygon = QgsGeometry.fromPolygonXY([points])
-    if polygon is None or polygon.isEmpty():
-        return None
-    return CountryArea(polygon)
+    return CountryArea(geometry)
 
 
 def _parts(geometry):

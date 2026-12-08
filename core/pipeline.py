@@ -1372,26 +1372,34 @@ class Pipeline:
             return set()
         entry = (names or {}).get(level or "", {})
         needed = set()
+        closed = set()
         try:
             for feature in layer:
                 geometry = feature.GetGeometryRef()
                 if geometry is None or geometry.IsEmpty():
                     continue
                 if _closed_ring_multipolygon(geometry) is not None:
+                    # Замкнутый контур страны уже в вырезе: полное
+                    # отношение для неё не нужно.
+                    closed.update(_feature_relation_ids(feature, entry))
                     continue
                 relations = _admin_feature_relations(feature, entry)
                 if not relations:
                     continue
-                # Сторону по территориям стран ищут только у общей
-                # границы: у линии одного отношения сторону задаёт берег
-                # или её вообще не определить.
-                if len(relations) < 2:
-                    continue
                 maritime = _feature_is_maritime(feature)
                 if maritime:
+                    # У морской границы одного отношения сторону задаёт
+                    # территория страны: ближайший берег может быть чужим.
+                    if len(relations) != 1:
+                        continue
+                elif len(relations) < 2:
+                    # У линии одного отношения сторону задаёт берег или
+                    # её вообще не определить.
                     continue
                 for relation_id, tags in relations:
                     if relation_id is None or relation_id in needed:
+                        continue
+                    if relation_id in closed:
                         continue
                     if not _admin_name_values(tags):
                         continue
@@ -1487,28 +1495,55 @@ class Pipeline:
                 sides[relation_id] = -known
         return sides
 
-    def _maritime_land_side(self, geometry, relation_id, country_polygons):
-        """Сторона морской границы: ближайший берег, затем территория.
+    def _closed_country_area(self, relation_id, country_polygons):
+        """Территория страны из замкнутых контуров выреза.
 
-        Ближайший берег не всегда свой: у внешней границы территориальных
-        вод (Сомали, Йемен) вырез может не содержать берег страны, и
-        ближайшим оказывается берег соседа.  Эвристика «страна напротив
-        чужого берега» здесь неверна — сосед лежит с той же стороны, что
-        и своя суша.  Поэтому чужой берег уточняется по территории страны
-        из полного отношения OSM; без неё остаётся прежняя сторона.
+        Полное отношение не нужно, если страна целиком попала в вырез:
+        ``_closed_relation_polygons`` уже собрал её контуры.  Несколько
+        контуров (у страны с островами) объединяются в одну геометрию.
+        """
+        from qgis.core import QgsGeometry
+
+        if relation_id is None or not country_polygons:
+            return None
+        shapes = [
+            shape for other_id, shape in country_polygons
+            if other_id == relation_id
+        ]
+        if not shapes:
+            return None
+        geometry = (
+            shapes[0] if len(shapes) == 1
+            else QgsGeometry.collectGeometry(shapes)
+        )
+        if geometry is None or geometry.isEmpty():
+            return None
+        return admin_relations.CountryArea(geometry)
+
+    def _maritime_land_side(self, geometry, relation_id, country_polygons):
+        """Сторона морской границы: территория страны, затем берег.
+
+        У морской границы одного отношения сторону задаёт территория
+        страны из полного отношения OSM: ближайший берег может быть
+        чужим.  В Малаккском проливе ближайшая суша у границы Малайзии —
+        индонезийский остров, а собственный берег лежит дальше, поэтому
+        одна лишь эвристика «ближайшего берега» ставит подпись на чужую
+        сторону.  Берег остаётся запасным вариантом, когда отношение
+        недоступно или ни одно кольцо не замкнулось.
         """
         land = self._admin_land_geometry()
-        if land is None:
-            return 0
-        side, foreign = _relation_land_side(
-            geometry, land,
-            relation_id=relation_id,
-            country_polygons=country_polygons,
-            details=True,
-        )
-        if not foreign or relation_id is None:
+        side = 0
+        if land is not None:
+            side = _relation_land_side(
+                geometry, land,
+                relation_id=relation_id,
+                country_polygons=country_polygons,
+            )
+        if relation_id is None:
             return side
-        area = self._relation_area(relation_id)
+        area = self._closed_country_area(relation_id, country_polygons)
+        if area is None:
+            area = self._relation_area(relation_id)
         if area is None:
             return side
         return admin_relations.border_side(area, geometry) or side
@@ -1784,8 +1819,9 @@ class Pipeline:
                 if not relations:
                     continue
                 sides = None
-                # У морской границы сторону задаёт берег; территория
-                # страны нужна только тогда, когда ближайший берег чужой.
+                # У морской границы сторону задаёт территория страны;
+                # ближайший берег — запасной вариант, когда отношение
+                # недоступно.
                 maritime = _feature_is_maritime(feature)
                 for relation_id, tags in relations:
                     values = _admin_name_values(tags)
@@ -1827,6 +1863,7 @@ class Pipeline:
                         )
                     elif inside_side:
                         # У морской границы без left/right сторону задаёт
+                        # территория страны, а при её недоступности —
                         # ближайший берег: страна обращена к своему берегу.
                         polygons = _open_line_multipolygon(geometry)
                         label_line = _oriented_line_geometry(
@@ -3642,7 +3679,7 @@ def _land_point_is_foreign(point, relation_id, country_polygons):
 
 
 def _relation_land_side(geometry, land, relation_id=None,
-                        country_polygons=(), details=False):
+                        country_polygons=()):
     """Сторона морской границы, на которой лежит ближайшая суша.
 
     У морской границы страна всегда обращена к своему берегу. Направление
@@ -3653,18 +3690,11 @@ def _relation_land_side(geometry, land, relation_id=None,
     Если ближайший берег принадлежит другому отношению (например, граница
     Кореи проходит ближе к японской Цусиме), сторона меняется на
     противоположную: страна находится не на стороне чужого берега.
-
-    ``details=True`` возвращает пару ``(сторона, чужой_берег_перевесил)``:
-    по второму признаку вызывающий решает, нужна ли проверка по территории
-    страны.  Чужой берег перевесил, когда на выигравшей стороне его длина
-    больше длины своего.
     """
     from qgis.core import QgsGeometry, QgsPointXY
 
     left = 0.0
     right = 0.0
-    foreign_left = 0.0
-    foreign_right = 0.0
     for part in _line_parts(geometry):
         count = part.GetPointCount()
         for index in range(1, count):
@@ -3686,28 +3716,17 @@ def _relation_land_side(geometry, land, relation_id=None,
                 continue
             point = nearest.asPoint()
             cross = dx * (point.y() - y1) - dy * (point.x() - x1)
-            foreign = _land_point_is_foreign(
+            if _land_point_is_foreign(
                 point, relation_id, country_polygons
-            )
-            if foreign:
+            ):
                 cross = -cross
             if cross > 0:
                 left += length
-                if foreign:
-                    foreign_left += length
             elif cross < 0:
                 right += length
-                if foreign:
-                    foreign_right += length
     if abs(left - right) < 1e-12:
-        side = 0
-    else:
-        side = 1 if left > right else -1
-    if not details:
-        return side
-    foreign_side = foreign_left if side > 0 else foreign_right
-    own_side = (left - foreign_left) if side > 0 else (right - foreign_right)
-    return side, foreign_side > own_side
+        return 0
+    return 1 if left > right else -1
 
 
 def _offset_line_multipolygon(geometry, side):
