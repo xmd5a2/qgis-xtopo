@@ -1316,6 +1316,20 @@ GDAL не создаёт индекс RTree, и запрос по прямоуг
 
 ---
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io),
+certificate by [SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [Leonid Barsukov](https://github.com/xmd5a2)
+- Approvers: [Leonid Barsukov](https://github.com/xmd5a2)
+- Privacy policy: the program does not transfer any information to other
+  networked systems unless specifically requested by the user or the person
+  installing or operating it. Network access happens only to the OSM, DEM and
+  Overpass sources selected by the user.
+
+---
+
 ## Лицензия
 
 GPL-3.0, см. [LICENSE](LICENSE).

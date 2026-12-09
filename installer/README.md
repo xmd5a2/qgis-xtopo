@@ -63,6 +63,14 @@ WINEPREFIX=~/.wine ./installer/build-installer.sh
 Сборка в CI: `.github/workflows/build-installer.yml` (windows-2022,
 Inno Setup из Chocolatey), артефакт `qgis-xtopo-setup`.
 
+## Подпись
+
+Релизный exe подписывается в GitHub Actions через SignPath Foundation
+(`.github/workflows/sign-installer.yml`). Настройка, секреты, переменные и
+порядок выпуска — `docs/agents/build.md`, раздел «Подпись
+Windows-инсталлятора». Метаданные версии, которые проверяет SignPath,
+задаются в `qgis-xtopo.iss` (`VersionInfo*`).
+
 ## Установка QGIS из инсталлятора
 
 Скрипт `scripts/install-qgis.ps1`:

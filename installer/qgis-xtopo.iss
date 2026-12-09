@@ -13,7 +13,7 @@
 ;   * создаёт ярлык «QGIS-xtopo» на рабочем столе и в меню «Пуск».
 
 #define MyAppName "QGIS-xtopo"
-#define MyAppVersion "0.26.122"
+#define MyAppVersion "0.26.123"
 #define MyAppPublisher "Leonid Barsukov"
 #define MyAppURL "https://github.com/xmd5a2/qgis-xtopo"
 #define MyAppExeName "qgis-xtopo.cmd"
@@ -27,6 +27,18 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
+; Метаданные нужны SignPath Foundation для проверки подписываемого файла
+; (.signpath/artifact-configurations/default.xml). Inno Setup заменяет
+; "(C)" на "©" в LegalCopyright.
+VersionInfoVersion={#MyAppVersion}
+VersionInfoTextVersion={#MyAppVersion}
+VersionInfoProductVersion={#MyAppVersion}
+VersionInfoProductTextVersion={#MyAppVersion}
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription={#MyAppName} Setup
+VersionInfoCopyright=Copyright (C) {#MyAppPublisher}
+VersionInfoProductName={#MyAppName}
+VersionInfoOriginalFileName=qgis-xtopo-setup-{#MyAppVersion}.exe
 DefaultDirName={code:DefaultDir}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
