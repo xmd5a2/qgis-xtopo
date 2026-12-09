@@ -6611,12 +6611,12 @@ class FieldSubsetTest(unittest.TestCase):
             "highway", "service", "surface", "smoothness", "tracktype",
             "ice_road", "winter_road", "embankment", "layer",
             "highway_integrity", "name", "name:ru", "ref", "maxspeed",
-            "oneway", "junction", "access",
+            "oneway", "junction", "access", "living_street",
         ]
         selected = field_subset.select("highway_main", available)
         for field in ("surface", "smoothness", "tracktype", "highway",
                       "highway_integrity", "oneway", "junction",
-                      "name:ru", "ref", "access"):
+                      "name:ru", "ref", "access", "living_street"):
             self.assertIn(field, selected)
         self.assertNotIn("maxspeed", selected)
 
@@ -7145,6 +7145,7 @@ class RoadPackingTest(unittest.TestCase):
         ("oneway", ogr.OFTString),
         ("surface", ogr.OFTString),
         ("access", ogr.OFTString),
+        ("living_street", ogr.OFTString),
     )
 
     def _source(self, directory, rows, name="highway_main"):
@@ -7420,6 +7421,9 @@ class RoadPackingTest(unittest.TestCase):
         for name in ("highway_main", "path", "track"):
             for field in ("embankment", "winter_road", "ice_road", "access"):
                 self.assertIn(field, road_packing.KEY_FIELDS[name], name)
+        self.assertIn(
+            "living_street", road_packing.KEY_FIELDS["highway_main"]
+        )
         with tempfile.TemporaryDirectory() as directory:
             rows = []
             for value in ({}, {"winter_road": "yes"}, {"ice_road": "yes"}):
@@ -7456,6 +7460,48 @@ class RoadPackingTest(unittest.TestCase):
             self.assertEqual(
                 road_packing.pack(directory, "highway_main"), 4
             )
+
+    def test_living_street_is_not_packed_with_residential(self):
+        """Сегменты с разным living_street остаются раздельными.
+
+        Стиль исключает residential + living_street=yes из обзора, а
+        упаковка иначе взяла бы тег одного случайного сегмента.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            self._source(directory, [
+                {
+                    "highway": "residential", "highway_integrity": 10,
+                    "name": "Main", "oneway": "",
+                    "living_street": "yes",
+                    "coords": [(0, 0), (1, 0)],
+                },
+                {
+                    "highway": "residential", "highway_integrity": 10,
+                    "name": "Main", "oneway": "",
+                    "living_street": "",
+                    "coords": [(1, 0), (2, 0)],
+                },
+            ])
+            self.assertEqual(
+                road_packing.pack(directory, "highway_main"), 2
+            )
+            dataset, _layer, features = self._features(directory)
+            self.assertEqual(
+                sorted(feature.GetField("living_street")
+                       for feature in features),
+                ["", "yes"],
+            )
+            dataset = None
+
+    def test_bridge_dissolve_keeps_living_street(self):
+        """Мост с разным living_street не растворяется в один объект."""
+        recipe = recipe_for("highway_main_bridge")
+        dissolve_steps = [
+            parameters for operation, parameters in recipe.steps
+            if operation == "dissolve"
+        ]
+        self.assertTrue(dissolve_steps)
+        self.assertIn("living_street", dissolve_steps[0]["field"])
 
     def test_railway_key_ignores_names_and_packs_by_type(self):
         with tempfile.TemporaryDirectory() as directory:

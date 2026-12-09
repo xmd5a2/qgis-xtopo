@@ -114,6 +114,7 @@ KEY_FIELDS = {
     "highway_main": (
         "highway", "highway_integrity", "service", "embankment",
         "winter_road", "ice_road", "layer", "oneway", "access",
+        "living_street",
     ),
     "path": (
         "highway", "service", "embankment", "winter_road", "ice_road",

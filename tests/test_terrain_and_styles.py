@@ -1363,6 +1363,13 @@ class BasemapLabelInversionTest(unittest.TestCase):
             "\"highway\" NOT IN ('residential','unclassified','service')"
         )
         self.assertTrue(label_tags.excluded(complement))
+        # Новый обзорный subset с исключением living_street=yes — дороги.
+        overview = label_tags.profile(
+            "\"highway\" NOT IN ('living_street','pedestrian','service') "
+            "AND (\"highway\" != 'residential' "
+            "OR coalesce(\"living_street\", '') != 'yes')"
+        )
+        self.assertTrue(label_tags.excluded(overview))
 
     def test_area_road_tags_are_recognized(self):
         """Площадная дорога отличается от площади по тегам."""

@@ -565,11 +565,12 @@
   или 1:800000 (остальные) неотличим от обычной дороги того же класса.
   Проверка — `BridgeDeckOverviewTest`.
 - **Линия и значок моста живут только там, где видна дорога класса.**
-  Обзорный слой не читает residential/living_street/pedestrian/service,
-  поэтому `highway main bridge` и `highway main bridge icons` для этих
-  классов заканчиваются на 1:200000 (у service значков не было и раньше).
-  `unclassified` и `tertiary_link` остаются на обзоре, но с тем же LOD,
-  что и дорога: 200–300k без LOD, 300k+ `>= 3`, выше 1:1M — `>= 6`.
+  Обзорный слой не читает `living_street`, `pedestrian`, `service` и
+  `residential` с `living_street=yes`, поэтому для них `highway main
+  bridge` и `highway main bridge icons` заканчиваются на 1:200000 (у
+  service значков не было и раньше). `unclassified`, `tertiary_link` и
+  `residential` остаются на обзоре, но с тем же LOD, что и дорога:
+  200–300k без LOD, 300k+ `>= 3`, выше 1:1M — `>= 6`.
   Secondary выше 1:1M требует LOD 4, tertiary/secondary_link — LOD 6.
   У `track bridge`/`path bridge` мост повторяет LOD дороги, включая
   обзорные полосы: track — 50–100k `>= 3`, 100–200k `>= 3`,

@@ -305,12 +305,15 @@
   обязателен: если поля `access` в старых данных нет, выражение иначе
   возвращает NULL, а QGIS считает NULL в data-defined `enabled`
   включённым и рисует доступ на всех дорогах.
-- **`access` входит в ключ упаковки дорог** (`road_packing.KEY_FIELDS`
-  у `highway_main`, `track`, `path`) и в растворение
-  `highway_main_bridge`. Иначе слитая группа получает тег одного
-  случайного сегмента, и линия доступа появляется не там. Поле добавлено в
-  наборы `HIGHWAY`, `PATH`, `TRACK` и в `COMMON_FIELDS` (мост сначала
-  сохраняется без явного набора полей).
+- **`access` и `living_street` входят в ключ упаковки дорог**.
+  `access` — в `road_packing.KEY_FIELDS` у `highway_main`, `track`, `path`
+  и в растворение `highway_main_bridge`; `living_street` — в ключ
+  `highway_main` и в растворение мостов. Иначе слитая группа получает тег
+  одного случайного сегмента: линия доступа появляется не там, а
+  `residential` с `living_street=yes` на обзоре исчезает или, наоборот,
+  остаётся. `access` добавлен в наборы `HIGHWAY`, `PATH`, `TRACK`,
+  `living_street` — в `HIGHWAY`; оба поля есть в `COMMON_FIELDS` (мост
+  сначала сохраняется без явного набора полей).
 - **Пунктир не режется маской значков**: `tools/update_icon_masks.py`
   исключает symbol layer с `@show_access` в data-defined свойствах, как
   поверхность дороги `highway main`. Иначе под значком и подписью
@@ -422,11 +425,15 @@
   шаблоном, выражения правил генерируются из тех же диапазонов. Проверка —
   `PoiSuppressionTest`.
 - **Обзорные дороги.** В `highway main overview` на 1:1M и мельче
-  `secondary` виден с LOD 4, `tertiary`, `tertiary_link` и `unclassified` —
-  с LOD 6; `motorway`/`trunk`/`primary` остаются без ограничений. Ближе
-  1:1M правила прежние. На 1M+ ширина символов `700_*` уменьшена до 0,82
-  прежней через data-defined `outlineWidth`; цвета и обводки не менялись.
-  Проверки — `RoadOverviewLodTest`, `RoadOverviewWidthTest`.
+  `secondary` виден с LOD 4, `tertiary`, `tertiary_link`, `unclassified`
+  и `residential` — с LOD 6; `motorway`/`trunk`/`primary` остаются без
+  ограничений. `residential` идёт в том же правиле и с теми же символами,
+  что `unclassified`, поэтому появляется и исчезает на тех же масштабах.
+  Исключение — `highway=residential` с `living_street=yes`: такие линии
+  в обзорный слой не читаются и на обзоре не рисуются. Ближе 1:1M правила
+  прежние. На 1M+ ширина символов `700_*` уменьшена до 0,82 прежней через
+  data-defined `outlineWidth`; цвета и обводки не менялись. Проверки —
+  `RoadOverviewLodTest`, `RoadOverviewWidthTest`.
 - **Родники видны только на близких масштабах**: в слое `spring` (значки и
   подписи) порог зависит от уровня детализации — LOD 2 скрывает родники с
   1:50000, LOD 3 — с 1:100000, LOD 4 — с 1:120000, LOD 5 и 6 — с
@@ -483,43 +490,49 @@
   `layer`. Где у 100k+ один и тот же символ (туннели, зимние дороги),
   диапазон не делят на два правила: QGIS теряет символ у второго,
   поэтому LOD проверяется через `@map_scale` внутри одного фильтра.
-  Мосты улиц и service (`highway main bridge`) заканчиваются на
-  1:200000 вместе с ближним слоем: обзорный слой эти классы не читает,
-  и мост без дороги висел бы в воздухе. `unclassified` и `tertiary_link`
-  остаются в мостах на обзоре с тем же LOD, что и дорога.
+  Мосты `service`, `pedestrian` и `living_street` (`highway main bridge`)
+  заканчиваются на 1:200000 вместе с ближним слоем: обзорный слой эти
+  классы не читает, и мост без дороги висел бы в воздухе.
+  `unclassified`, `tertiary_link` и `residential` остаются в мостах на
+  обзоре с тем же LOD, что и дорога; `residential` с `living_street=yes`
+  исключён, как и сама дорога. Значки мостов (`highway main bridge icons`)
+  для `residential` повторяют пороги `unclassified` до 1:800000.
+  В `highway main tunnel` та же граница 1:200000: до неё видны все
+  `residential`, на обзоре — только без `living_street=yes`. Иначе
+  туннель остался бы висеть над скрытой улицей.
   Проверки — `ServiceRoadLodTest`, `ServiceOverviewLodTest`,
   `BridgeClassVisibilityTest`.
 - **Копии дорог с тегом `layer` повторяют обзорную видимость классов.**
   У `highway main layer >=1` и `highway main layer <=-1` те же условия,
-  что у `highway main overview`: `residential`/`living_street` исчезают
-  с 1:200000, `unclassified` остаётся и выше 1:1M требует LOD 6,
-  `secondary` — LOD 4, `tertiary`/`tertiary_link` — LOD 6; `pedestrian`
-  и `service` заканчиваются на 1:200000. Иначе шестиметровый
-  `unclassified` с `layer=1` рисуется на 1:1M при LOD 3 отдельно от
-  скрытой дорожной сети. Проверка — `LayerRoadOverviewTest`.
-- **Улицы не читаются на обзорных масштабах, а вблизи рисуются одним
-  слоем**: слой `highway main` виден до 1:200000 и читает все дороги (без
-  `subset`); слой `highway main overview` виден на 1:200000 и мельче и
-  читает только дороги без улиц (`highway` NOT IN
-  residential/living_street/pedestrian/service). `unclassified` остаётся
-  в обзорном слое: это не внутриквартальная улица, и он должен читаться
-  на 1:200000+. Вблизи один
+  что у `highway main overview`: `living_street` исчезает с 1:200000,
+  `residential` (кроме `living_street=yes`) остаётся вместе с
+  `unclassified` и выше 1:1M требует LOD 6, `secondary` — LOD 4,
+  `tertiary`/`tertiary_link` — LOD 6; `pedestrian` и `service`
+  заканчиваются на 1:200000. Иначе шестиметровый `unclassified` с
+  `layer=1` рисуется на 1:1M при LOD 3 отдельно от скрытой дорожной сети.
+  Проверка — `LayerRoadOverviewTest`.
+- **Улицы на обзоре: `residential` с `unclassified`, остальные — нет.**
+  Слой `highway main` виден до 1:200000 и читает все дороги (без
+  `subset`). Слой `highway main overview` виден на 1:200000 и мельче и
+  читает дороги, кроме `living_street`, `pedestrian`, `service` и
+  `residential` с `living_street=yes`. `residential` добавлен в правило
+  `unclassified` с теми же символами и полосами масштаба; отдельной
+  ветки нет, иначе QGIS потерял бы символ у второго правила. Вблизи один
   слой нужен, чтобы symbol levels клали casing всех дорог под заливки: с
   двумя слоями на стыке магистрали с улицей внешний casing верхнего слоя
-  рисовался поверх заливки нижнего и появлялась граница. На обзорных
-  масштабах улицы по-прежнему не читаются: слой с ними скрыт целиком. Так
-  же устроены служебные копии `[blocking] highway main` и
+  рисовался поверх заливки нижнего и появлялась граница. Так же устроены
+  служебные копии `[blocking] highway main` и
   `[blocking] highway main overview`. Стиль обзорного слоя вычищен от
   недостижимых правил: остались только диапазоны от 1:200000, ветки
-  `residential`/`living_street`/`pedestrian`/`service` удалены (кроме
-  `unclassified`), а на 1:700000+ линии в 1.2 раза тоньше, чем в полосе
-  300000–700000. Проверки —
+  `living_street`/`pedestrian`/`service` удалены, а на 1:700000+ линии в
+  1.2 раза тоньше, чем в полосе 300000–700000. Проверки —
   `RoadLayerScaleSplitTest.test_overview_renderer_has_only_reachable_scale_bands`
   и `test_overview_coarse_band_is_thinner`.
-  Это важно для скорости: на охвате
-  100×100 км в Альпах 47 тыс. service и 29 тыс. residential давали 25,9 с
-  кадра, после ограничения обзорных масштабов — 8,7 с. Слой `building` по
-  той же причине скрыт дальше 1:120877.
+  Возврат `residential` на обзор стоит скорости: на охвате 100×100 км в
+  Альпах 47 тыс. service и 29 тыс. residential давали 25,9 с кадра, после
+  исключения обоих классов — 8,7 с. Теперь `service` по-прежнему исключён,
+  а `residential` вернулся; кадр на 1:250000 нужно замерять отдельно.
+  Слой `building` по той же причине скрыт дальше 1:120877.
 - **У гоночной трассы обводка и поверхность — в разных rendering pass.**
   `highway raceway` рисуется тёмной обводкой (`122,90,68`) и светлой
   поверхностью (`232,220,200`). В одном pass QGIS рисует каждый объект

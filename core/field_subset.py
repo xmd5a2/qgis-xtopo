@@ -33,7 +33,7 @@ BUILDING = (
 HIGHWAY = (
     "highway", "service", "oneway", "junction", "ice_road", "winter_road",
     "embankment", "layer", "surface", "smoothness", "tracktype",
-    "highway_integrity", "access",
+    "highway_integrity", "access", "living_street",
 )
 
 # Промзоны: стиль рисует один символ, подписи берут только name*.
@@ -110,7 +110,7 @@ COMMON_FIELDS = frozenset({
     "service", "oneway", "junction", "surface", "smoothness", "tracktype",
     "bridge", "tunnel", "length", "width", "ele", "height", "population",
     "capital", "ref", "capacity", "capacity:tents", "drinking_water",
-    "access",
+    "access", "living_street",
 })
 
 

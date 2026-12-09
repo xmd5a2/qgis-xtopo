@@ -2968,7 +2968,7 @@ class RoadOverviewLodTest(unittest.TestCase):
                 return rule
         self.fail(f"нет правила {base}")
 
-    def _visible(self, rule, scale, lod, highway):
+    def _visible(self, rule, scale, lod, highway, living_street=""):
         from qgis.core import (
             QgsExpression, QgsExpressionContext, QgsExpressionContextScope,
             QgsFeature, QgsField, QgsFields,
@@ -2977,8 +2977,10 @@ class RoadOverviewLodTest(unittest.TestCase):
 
         fields = QgsFields()
         fields.append(QgsField("highway", QVariant.String))
+        fields.append(QgsField("living_street", QVariant.String))
         feature = QgsFeature(fields)
         feature.setAttribute("highway", highway)
+        feature.setAttribute("living_street", living_street)
         context = QgsExpressionContext()
         scope = QgsExpressionContextScope("road")
         scope.setVariable("map_scale", scale)
@@ -3003,12 +3005,21 @@ class RoadOverviewLodTest(unittest.TestCase):
             ("(highway = 'tertiary' OR highway = 'secondary_link')",
              "tertiary"),
             ("(highway = 'tertiary_link')", "tertiary_link"),
-            ("(\"highway\" = 'unclassified')", "unclassified"),
+            ("((\"highway\" = 'unclassified') OR", "unclassified"),
         ):
             rule = self._rule(base)
             self.assertTrue(self._visible(rule, 999999, 2, highway))
             self.assertFalse(self._visible(rule, 1000000, 5, highway))
             self.assertTrue(self._visible(rule, 1000000, 6, highway))
+
+    def test_residential_requires_lod6(self):
+        rule = self._rule("((\"highway\" = 'unclassified') OR")
+        self.assertTrue(self._visible(rule, 999999, 2, "residential"))
+        self.assertFalse(self._visible(rule, 1000000, 5, "residential"))
+        self.assertTrue(self._visible(rule, 1000000, 6, "residential"))
+        self.assertFalse(self._visible(
+            rule, 1000000, 6, "residential", "yes",
+        ))
 
     def test_motorway_trunk_primary_are_unrestricted(self):
         for base, highway in (
@@ -4821,16 +4832,19 @@ class RoadLayerScaleSplitTest(unittest.TestCase):
         self.assertIsNotNone(renderer)
         self.assertEqual(renderer.get("symbollevels"), "1")
 
-    def test_overview_layer_keeps_unclassified_roads(self):
+    def test_overview_layer_keeps_unclassified_and_residential(self):
         layer = self.layers.get("highway main overview")
         self.assertIsNotNone(layer)
         datasource = self._datasource("highway main overview")
         self.assertIn("highway_main.sqlite", datasource)
         self.assertIn("subset=", datasource)
-        self.assertIn("NOT IN", datasource)
-        self.assertIn("'service'", datasource)
-        # unclassified — не улица: он должен читаться и на обзоре.
-        self.assertNotIn("'unclassified'", datasource)
+        subset = datasource.split("|subset=", 1)[1]
+        self.assertEqual(
+            subset,
+            '"highway" NOT IN (\'living_street\',\'pedestrian\',\'service\') '
+            'AND ("highway" != \'residential\' '
+            'OR coalesce("living_street", \'\') != \'yes\')',
+        )
         self.assertEqual(layer.get("hasScaleBasedVisibilityFlag"), "1")
         self.assertEqual(layer.get("minScale"), "0")
         self.assertEqual(layer.get("maxScale"), "200000")
@@ -4859,10 +4873,11 @@ class RoadLayerScaleSplitTest(unittest.TestCase):
         filters = " ".join(
             rule.get("filter") or "" for rule in rules.iter("rule")
         )
-        for hidden in (
-            "residential", "living_street", "pedestrian", "service",
-        ):
+        for hidden in ("pedestrian", "service"):
             self.assertNotIn(hidden, filters)
+        self.assertIn("residential", filters)
+        self.assertIn("living_street", filters)
+        self.assertNotIn("highway = 'living_street'", filters)
 
     def test_overview_coarse_band_is_thinner(self):
         """На 1:700000+ линии в 1.2 раза тоньше полосы 300000–700000."""
@@ -4912,13 +4927,9 @@ class RoadLayerScaleSplitTest(unittest.TestCase):
         self.assertIsNotNone(close)
         self.assertIsNotNone(overview)
         self.assertNotIn("subset=", self._datasource("[blocking] highway main"))
-        self.assertIn(
-            "NOT IN",
+        self.assertEqual(
             self._datasource("[blocking] highway main overview"),
-        )
-        self.assertNotIn(
-            "'unclassified'",
-            self._datasource("[blocking] highway main overview"),
+            self._datasource("highway main overview"),
         )
         self.assertEqual(close.get("hasScaleBasedVisibilityFlag"), "1")
         self.assertEqual(close.get("minScale"), "200000")
@@ -5013,10 +5024,9 @@ class DeadScaleRuleTest(unittest.TestCase):
                     rule.get("filter") or ""
                     for rule in style.iter("rule")
                 )
-                for hidden in (
-                    "residential", "living_street", "pedestrian", "service",
-                ):
+                for hidden in ("pedestrian", "service"):
                     self.assertNotIn(hidden, filters, tag)
+                self.assertNotIn("highway = 'living_street'", filters, tag)
 
 
 class PackedGeometryTest(unittest.TestCase):
@@ -6806,10 +6816,11 @@ class SettlementPriorityTest(unittest.TestCase):
 class BridgeClassVisibilityTest(unittest.TestCase):
     """Мост рисуется только там, где видна дорога того же класса.
 
-    Обзорный слой не читает residential/living_street/pedestrian/service,
-    а выше 1:1M ограничивает secondary/tertiary/unclassified уровнем
-    детализации.  Линии и значки мостов должны повторять эти условия,
-    иначе мост остаётся висеть без дороги.
+    Обзорный слой не читает living_street/pedestrian/service и
+    residential с living_street=yes, а выше 1:1M ограничивает
+    secondary/tertiary/unclassified/residential уровнем детализации.
+    Линии и значки мостов должны повторять эти условия, иначе мост
+    остаётся висеть без дороги.
     """
 
     NAMES = (
@@ -6847,7 +6858,9 @@ class BridgeClassVisibilityTest(unittest.TestCase):
         from qgis.PyQt.QtCore import QVariant
 
         fields = QgsFields()
-        for field in ("highway", "service", "railway", "hide"):
+        for field in (
+            "highway", "service", "railway", "hide", "living_street",
+        ):
             fields.append(QgsField(field, QVariant.String))
         feature = QgsFeature(fields)
         feature.setAttribute("hide", "1e30")
@@ -6890,16 +6903,28 @@ class BridgeClassVisibilityTest(unittest.TestCase):
 
         return descend(self.layers[name].renderer().rootRule())
 
-    def test_overview_hides_minor_class_bridges(self):
+    def test_overview_shows_residential_bridges(self):
         for name in self.NAMES[:2]:
-            for cls in (
-                "residential", "living_street", "pedestrian", "service",
-            ):
+            for lod in (2, 3, 4, 5, 6):
+                self.assertTrue(
+                    self._draws(name, {"highway": "residential"}, 267589, lod),
+                    (name, lod),
+                )
+            for cls in ("living_street", "pedestrian", "service"):
                 for lod in (2, 3, 4, 5, 6):
                     self.assertFalse(
                         self._draws(name, {"highway": cls}, 267589, lod),
                         (name, cls, lod),
                     )
+            for lod in (2, 3, 4, 5, 6):
+                self.assertFalse(
+                    self._draws(
+                        name,
+                        {"highway": "residential", "living_street": "yes"},
+                        267589, lod,
+                    ),
+                    (name, lod),
+                )
             for cls in ("unclassified", "tertiary_link"):
                 self.assertTrue(
                     self._draws(name, {"highway": cls}, 267589, 4),
@@ -6915,6 +6940,14 @@ class BridgeClassVisibilityTest(unittest.TestCase):
                     self._draws(name, {"highway": cls}, 150000, 3),
                     (name, cls),
                 )
+            self.assertTrue(
+                self._draws(
+                    name,
+                    {"highway": "residential", "living_street": "yes"},
+                    150000, 3,
+                ),
+                name,
+            )
 
     def test_overview_lod_matches_road(self):
         bridge = "highway main bridge"
@@ -6923,11 +6956,47 @@ class BridgeClassVisibilityTest(unittest.TestCase):
         self.assertTrue(self._draws(bridge, {"highway": "secondary"},
                                     1200000, 4))
         for cls in ("tertiary", "secondary_link", "tertiary_link",
-                    "unclassified"):
+                    "unclassified", "residential"):
             self.assertFalse(self._draws(bridge, {"highway": cls},
                                          1200000, 5), cls)
             self.assertTrue(self._draws(bridge, {"highway": cls},
                                         1200000, 6), cls)
+        self.assertFalse(self._draws(
+            bridge,
+            {"highway": "residential", "living_street": "yes"},
+            1200000, 6,
+        ))
+
+    def test_bridge_icons_follow_residential(self):
+        icons = "highway main bridge icons"
+        for scale, lod in ((267589, 4), (600000, 3)):
+            self.assertTrue(
+                self._draws(icons, {"highway": "residential"}, scale, lod),
+                (scale, lod),
+            )
+            self.assertFalse(
+                self._draws(
+                    icons,
+                    {"highway": "residential", "living_street": "yes"},
+                    scale, lod,
+                ),
+                (scale, lod),
+            )
+
+    def test_tunnel_residential_matches_road(self):
+        tunnel = "highway main tunnel"
+        self.assertTrue(self._draws(
+            tunnel, {"highway": "residential"}, 250000, 2))
+        self.assertFalse(self._draws(
+            tunnel,
+            {"highway": "residential", "living_street": "yes"},
+            250000, 2,
+        ))
+        self.assertTrue(self._draws(
+            tunnel,
+            {"highway": "residential", "living_street": "yes"},
+            150000, 3,
+        ))
 
     def test_track_and_path_bridges_follow_lod(self):
         for name in ("track bridge", "path bridge"):
@@ -7141,7 +7210,7 @@ class LayerRoadOverviewTest(unittest.TestCase):
         raise AssertionError((name, symbol))
 
     @staticmethod
-    def _evaluate(filter_text, highway, scale, lod=4):
+    def _evaluate(filter_text, highway, scale, lod=4, living_street=""):
         from qgis.core import (
             QgsExpression, QgsExpressionContext,
             QgsExpressionContextScope, QgsFeature, QgsField, QgsFields,
@@ -7150,8 +7219,10 @@ class LayerRoadOverviewTest(unittest.TestCase):
 
         fields = QgsFields()
         fields.append(QgsField("highway", QVariant.String))
+        fields.append(QgsField("living_street", QVariant.String))
         feature = QgsFeature(fields)
         feature.setAttribute("highway", highway)
+        feature.setAttribute("living_street", living_street)
         context = QgsExpressionContext()
         scope = QgsExpressionContextScope("layer_road")
         scope.setVariable("map_scale", scale)
@@ -7163,15 +7234,28 @@ class LayerRoadOverviewTest(unittest.TestCase):
         assert not expression.hasEvalError(), expression.evalErrorString()
         return bool(result)
 
-    def test_unclassified_requires_lod6_above_1m(self):
+    def test_unclassified_and_residential_require_lod6_above_1m(self):
         for name in self.NAMES:
             rule = self._rule(name, "51")
+            for cls in ("unclassified", "residential"):
+                self.assertFalse(self._evaluate(
+                    rule.get("filter"), cls, 1200000, 3), (name, cls))
+                self.assertTrue(self._evaluate(
+                    rule.get("filter"), cls, 1200000, 6), (name, cls))
             self.assertFalse(self._evaluate(
-                rule.get("filter"), "unclassified", 1200000, 3), name)
-            self.assertTrue(self._evaluate(
-                rule.get("filter"), "unclassified", 1200000, 6), name)
-            self.assertFalse(self._evaluate(
-                rule.get("filter"), "residential", 1200000, 6), name)
+                rule.get("filter"), "residential", 1200000, 6, "yes",
+            ), name)
+
+    def test_residential_starts_with_unclassified_at_200k(self):
+        for name in self.NAMES:
+            for symbol in ("46", "50"):
+                rule = self._rule(name, symbol)
+                for cls in ("unclassified", "residential"):
+                    self.assertTrue(self._evaluate(
+                        rule.get("filter"), cls, 250000, 2), (name, symbol))
+                self.assertFalse(self._evaluate(
+                    rule.get("filter"), "residential", 250000, 2, "yes",
+                ), (name, symbol))
 
     def test_secondary_requires_lod4_above_1m(self):
         for name in self.NAMES:
