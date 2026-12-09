@@ -6883,6 +6883,16 @@ class HighwayIntegrityTest(unittest.TestCase):
             (("residential", "cobblestone", "", ""), 2),
             (("residential", "dirt", "", ""), 3),
             (("residential", "grass", "", ""), 4),
+            (("residential", "laterite", "", ""), 3),
+            (("residential", "clay", "", ""), 3),
+            (("residential", "grass;ground", "", ""), 4),
+            (("residential", "gravel;ground", "", ""), 4),
+            (("residential", "asphalt;mud", "", ""), 6),
+            (("residential", "soil", "", ""), 3),
+            (("residential", "dirt/sand", "", ""), 3),
+            (("residential", "bare_rock", "", ""), 4),
+            (("residential", "woodchips", "", ""), 1),
+            (("residential", "tarmac", "very_bad", ""), 4),
             (("residential", "sand", "excellent", ""), 3),
             (("residential", "asphalt", "very_bad", ""), 4),
             (("residential", "", "horrible", ""), 3),
@@ -6896,6 +6906,38 @@ class HighwayIntegrityTest(unittest.TestCase):
         for arguments, expected in cases:
             self.assertEqual(
                 highway_integrity.calculate(*arguments), expected, arguments)
+
+    def test_surface_aliases_match_their_target(self):
+        """Переименования rendering_types.xml дают баллы целевого surface."""
+        for alias, target in [
+            ("soil", "ground"), ("grit", "gravel"), ("hard", "compacted"),
+            ("bare_rock", "stone"), ("granite", "stone"),
+            ("rocks", "stone"), ("rock", "stone"),
+            ("woodchips", "wood"), ("boardwalk", "wood"),
+            ("metal_grid", "metal"), ("dirt/sand", "dirt"),
+            ("moss", "grass"), ("grass;earth", "grass;ground"),
+            ("laterite", "ground"), ("clay", "ground"),
+            ("cement", "concrete"), ("brick", "cobblestone"),
+            ("cobblestone:flattened", "sett"),
+            ("unhewn_cobblestone", "cobblestone"),
+            ("paving_stones:20", "paving_stones"),
+            ("stepping_stones", "paving_stones"),
+            ("brick_weave", "paving_stones"), ("shells", "paved"),
+        ]:
+            self.assertEqual(
+                highway_integrity.calculate("unclassified", alias, "", ""),
+                highway_integrity.calculate("unclassified", target, "", ""),
+                alias)
+
+    def test_mixed_surface_scores_roughest_part(self):
+        for mixed, target in [
+            ("grass;ground", "grass"), ("ground;grass", "grass"),
+            ("gravel;ground", "gravel"), ("asphalt;mud", "mud"),
+        ]:
+            self.assertEqual(
+                highway_integrity.calculate("unclassified", mixed, "", ""),
+                highway_integrity.calculate("unclassified", target, "", ""),
+                mixed)
 
     def _roads(self, directory, name, rows):
         connection = sqlite3.connect(str(Path(directory) / f"{name}.sqlite"))

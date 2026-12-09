@@ -8,7 +8,10 @@
 Численная оценка повторяет ``calculateIntegrity`` из OsmAnd-tools
 (``MapRenderingTypesEncoder.java``): значения ``surface``, штрафы
 ``smoothness``/``tracktype`` и правила ``path`` с
-``bicycle``/``foot=designated``.
+``bicycle``/``foot=designated``. Составной ``surface`` оценивается по
+худшей части, а переименования из ``rendering_types.xml``
+(``soil`` → ``ground`` и т. п.) применяются до расчёта, как
+``tag_transform`` в OsmAnd.
 
 Выражение QGIS ``calculate_highway_integrity`` вызывает ту же функцию
 ``calculate``, поэтому формула у подготовки и у старых проектов одна.
@@ -45,6 +48,34 @@ _SYSTEM_TABLES = frozenset({
     "SpatialIndex", "ElementaryGeometries", "KNN2",
 })
 
+# Переименования surface из rendering_types.xml: OsmAnd применяет их
+# tag_transform до расчёта интегритета, и оценка берёт уже новое значение.
+_SURFACE_RENAMES = {
+    "grass;earth": "grass;ground",
+    "earth": "ground", "soil": "ground",
+    "dirt/sand": "dirt",
+    "granite": "stone", "rock": "stone", "rocks": "stone",
+    "rocky": "stone", "bare_rock": "stone",
+    "metal_grid": "metal",
+    "boardwalk": "wood", "woodchips": "wood",
+    "grit": "gravel",
+    "hard": "compacted",
+    "tarmac": "asphalt",
+    "concrete:plates": "concrete", "concrete:lanes": "concrete",
+    "cement": "concrete",
+    "cobblestone:flattened": "sett",
+    "brick": "cobblestone", "bricks": "cobblestone",
+    "unhewn_cobblestone": "cobblestone",
+    "paving_stones:20": "paving_stones",
+    "paving_stones:30": "paving_stones",
+    "paving_stones:double_t": "paving_stones",
+    "paving_stones:lanes": "paving_stones",
+    "stepping_stones": "paving_stones",
+    "brick_weave": "paving_stones",
+    "shells": "paved",
+    "moss": "grass",
+}
+
 _SURFACE_VALUES = {
     "paved": 3, "concrete": 3, "concrete:lanes": 3,
     "concrete:plates": 3, "sett": 3, "paving_stones": 3,
@@ -52,6 +83,7 @@ _SURFACE_VALUES = {
     "fine_gravel": 4, "grass_paver": 4,
     "compacted": 8, "cobblestone": 8,
     "ground": 9, "earth": 9, "pebblestone": 9, "dirt": 9,
+    "laterite": 9, "clay": 9,
     "grass": 12, "gravel": 12,
     "stone": 13, "rock": 13, "rocky": 13,
     "unpaved": 14,
@@ -92,17 +124,27 @@ _PAVED_HIGHWAYS = frozenset({
 })
 
 
+def _surface_points(surface):
+    """Баллы surface; составное ``a;b`` оценивается по худшей части."""
+    return max(
+        (_SURFACE_VALUES.get(part.strip(), 0)
+         for part in surface.split(";")),
+        default=0,
+    )
+
+
 def calculate(highway, surface, smoothness, tracktype, bicycle=None,
               foot=None):
     """Целочисленная оценка проезжаемости дороги, 0…33."""
     highway = "" if highway is None else str(highway)
     surface = ("" if surface is None else str(surface)).lower()
+    surface = _SURFACE_RENAMES.get(surface, surface)
     smoothness = ("" if smoothness is None else str(smoothness)).lower()
     tracktype = ("" if tracktype is None else str(tracktype)).lower()
     bicycle = "" if bicycle is None else str(bicycle)
     foot = "" if foot is None else str(foot)
 
-    result = _SURFACE_VALUES.get(surface, 0)
+    result = _surface_points(surface)
     track_or_path = highway in ("track", "path") and surface == ""
     if smoothness in _SMOOTHNESS_FIXED and track_or_path:
         result = _SMOOTHNESS_FIXED[smoothness]

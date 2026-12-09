@@ -341,8 +341,11 @@
   `core/highway_integrity.py`, а `resources/expressions/
   calculate_highway_integrity.py` вызывает её же для старых проектов.
   Она повторяет `calculateIntegrity` из OsmAnd-tools
-  (`MapRenderingTypesEncoder.java`), включая `surface=chipseal` и
-  правила `path` с `bicycle`/`foot=designated`.
+  (`MapRenderingTypesEncoder.java`): `surface=chipseal`, `laterite` и
+  `clay` как `ground`, составные `a;b` — по худшей части,
+  переименования `surface` из `rendering_types.xml` (`soil` → `ground`,
+  `grit` → `gravel` и т. п.) и правила `path` с
+  `bicycle`/`foot=designated`.
   Проверки — `HighwayIntegrityTest`, `HighwayIntegrityFieldTest`.
 - **Цвет дорог по `highway_integrity` — выражение шаблона, не Python.**
   `get_highway_color()` вызывалась на каждый объект каждого дорожного
