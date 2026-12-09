@@ -2976,11 +2976,110 @@ class AdminNameFallbackTest(unittest.TestCase):
         self.assertEqual(missing["4"], {2})
 
     def test_empty_name_layer_without_lines_skips_fallback(self):
-        """Без линий в вырезе собирать названия не из чего."""
+        """Без линий и членов отношений собирать названия не из чего."""
         pipeline = Pipeline(
             self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
         )
         self.assertEqual(pipeline._admin_missing_relations({}), {})
+
+    def test_empty_layer_with_untagged_relation_members_is_missing(self):
+        """Отношение без собственного admin_level у way не теряется.
+
+        В национальных наборах участки границы — это way-члены
+        отношения без собственных тегов.  Слой линий тогда пуст, но
+        название страны всё равно нужно собрать.
+        """
+        tags = {"admin_level": "2", "name": "Россия"}
+        names = {
+            "2": {
+                "relations": {60189: tags},
+                "ways": {100: tags},
+                "way_relations": {100: [(60189, tags)]},
+            },
+        }
+        pipeline = Pipeline(
+            self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
+        )
+        missing = pipeline._admin_missing_relations(names)
+        self.assertIsNone(missing.get("2"))
+
+    def test_empty_admin_layer_gets_names_from_untagged_members(self):
+        """Пустой слой стран собирается из way-членов отношений.
+
+        В национальном наборе way границы может не иметь собственного
+        ``admin_level``: тег есть только у отношения.  Тогда обычный
+        запрос не даёт ни одной линии, но названия стран всё равно
+        должны появиться из членов отношения.
+        """
+        from unittest import mock
+
+        russia = {"admin_level": "2", "name": "Россия"}
+        azerbaijan = {"admin_level": "2", "name": "Azərbaycan"}
+        way_tags = {
+            "admin_level": "2",
+            "boundary": "administrative",
+            "name": "Россия",
+        }
+        names = {
+            "2": {
+                "relations": {1: russia, 2: azerbaijan},
+                "ways": {100: way_tags},
+                "way_relations": {
+                    100: [(1, russia), (2, azerbaijan)],
+                },
+                "fields": {"name"},
+            },
+        }
+        pipeline = Pipeline(
+            self.config, BBox(0, 0, 2, 2), _FakeRunner(None)
+        )
+        missing = pipeline._admin_missing_relations(names)
+        self.assertIsNone(missing.get("2"))
+
+        line = ogr.Geometry(ogr.wkbLineString)
+        line.AddPoint_2D(0, 0)
+        line.AddPoint_2D(1, 0)
+        pipeline._member_way_geometries = lambda *args: {100: line}
+        pipeline._needed_relation_ids = lambda *args: set()
+        pipeline._relation_sides = lambda geometry, relations: {
+            1: 1, 2: -1,
+        }
+        source = SimpleNamespace(dataset=SimpleNamespace(
+            source_paths=["fake.pbf"]
+        ))
+        with mock.patch(
+            "qgis_xtopo.core.pipeline.osmium_tool.find_osmium",
+            return_value="osmium",
+        ):
+            pipeline._admin_border_members(source, names, missing=missing)
+            pipeline._admin_name_fallback(names=names, missing=missing)
+
+        lines = self.config.vector_dir / "admin_level_2_lines.sqlite"
+        display = self.config.vector_dir / "admin_level_2_dissolved.sqlite"
+        for path in (lines, display):
+            self.assertTrue(path.exists(), path)
+            dataset = ogr.Open(str(path))
+            layer = dataset.GetLayer(0)
+            self.assertEqual(layer.GetFeatureCount(), 1)
+            feature = next(iter(layer))
+            self.assertEqual(feature.GetField("name"), "Россия")
+            self.assertEqual(feature.GetField("@id"), "way/100")
+            self.assertEqual(
+                feature.GetGeometryRef().GetGeometryName(),
+                "MULTILINESTRING",
+            )
+            dataset = None
+
+        dataset = ogr.Open(str(self.target))
+        features = {
+            feature.GetField("name"): feature
+            for feature in dataset.GetLayer(0)
+        }
+        self.assertEqual(set(features), {"Россия", "Azərbaycan"})
+        for feature in features.values():
+            self.assertEqual(feature.GetField("open_border"), "yes")
+            self.assertIsNotNone(feature.GetField("label_line"))
+        dataset = None
 
     def _partial_region_case(self):
         """Слой названий с готовым регионом A и линией границы A/B."""

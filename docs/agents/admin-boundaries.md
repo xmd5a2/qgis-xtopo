@@ -88,6 +88,16 @@
 нет ни в `_lines`, ни в `_dissolved`/`_proc`. Без osmium или без названий
 отношений дописывание не выполняется.
 
+Если в вырезе нет **ни одного** way с собственным `admin_level`, слой
+линий вообще не создаётся. Но у национальных наборов вся граница может
+быть задана way-членами отношения без тегов. Поэтому пустой уровень
+считается недостающим, когда в PBF есть отношения и их way-члены;
+`_admin_border_members` создаёт `_lines` и `_dissolved` из этих членов,
+а `_admin_name_fallback` строит по ним полосы. Проверки —
+`test_empty_layer_with_untagged_relation_members_is_missing` и
+`test_empty_admin_layer_gets_names_from_untagged_members` в
+`tests/test_pipeline_logic.py`.
+
 Названия отношений не читаются второй раз: обычное чтение PBF уже
 разбирает их для восстановления way-членов
 (`pbf_source._recover_relation_member_ways`), и `PbfDataset.admin_relations`

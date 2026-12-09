@@ -1077,8 +1077,20 @@ class Pipeline:
                 # fallback тянул бы границы всей выгрузки ради полос,
                 # которым неоткуда взяться.  Без `_lines` берутся
                 # `_dissolved`/`_proc`, как и в самом fallback.
-                if line_ways or _admin_line_source_has_features(
-                    self.config.vector_dir, level
+                entry = (names or {}).get(level) or {}
+                # У национальных наборов участки границы часто не имеют
+                # собственного `admin_level`: они входят в отношение как
+                # way-члены.  Тогда `_lines` пуст, но члены отношений в
+                # PBF есть — их нужно дописать, иначе уровень пропадёт.
+                has_members = bool(
+                    entry.get("relations") and entry.get("ways")
+                )
+                if (
+                    line_ways
+                    or _admin_line_source_has_features(
+                        self.config.vector_dir, level
+                    )
+                    or has_members
                 ):
                     missing[level] = None
                 continue
@@ -1582,8 +1594,6 @@ class Pipeline:
                 continue
             lines_path = self.config.vector_dir / f"{lines_name}.sqlite"
             display_path = self.config.vector_dir / f"{display_name}.sqlite"
-            if not lines_path.exists():
-                continue
             entry = names.get(level) or {}
             wanted = None if missing is None else missing.get(level)
             if wanted is None:
@@ -1633,6 +1643,8 @@ class Pipeline:
                 _line_feature_ids(display_path)
                 if display_path.exists() else set()
             )
+            display_missing = not display_path.exists()
+            created = []
             appended = 0
             for way_id, geometry in geometries.items():
                 if geometry is None or geometry.IsEmpty():
@@ -1657,9 +1669,15 @@ class Pipeline:
                 values["@type"] = "way"
                 values["admin_level"] = level
                 values["boundary"] = "administrative"
-                _append_border_feature(
-                    lines_path, geometry, values, multiline=True
-                )
+                if lines_path.exists():
+                    _append_border_feature(
+                        lines_path, geometry, values, multiline=True
+                    )
+                else:
+                    # Слой линий не создан: в вырезе не было ни одного
+                    # way с собственным admin_level.  Соберём члены
+                    # отношений и запишем слой целиком ниже.
+                    created.append((geometry.Clone(), dict(values)))
                 identifier = f"way/{way_id}"
                 if display_path.exists() and identifier not in display_ids:
                     _append_border_feature(
@@ -1667,11 +1685,62 @@ class Pipeline:
                     )
                     display_ids.add(identifier)
                 appended += 1
+            if created:
+                self._write_admin_border_members(
+                    lines_path, display_path, level, created
+                )
+            elif display_missing and appended and lines_path.exists():
+                # Линии уже были, а слоя отрисовки нет: восстановим его
+                # из готовых линий, не теряя старые участки.
+                save_vector(
+                    lines_path, display_path,
+                    f"admin_level_{level}_dissolved",
+                )
             if appended:
                 self.progress(
                     f"admin_level_{level}: добавлены участки границы "
                     f"без тегов admin_level, объектов {appended}"
                 )
+
+    def _write_admin_border_members(self, lines_path, display_path,
+                                    level, features):
+        """Создаёт слои границы из членов отношений, если линий не было.
+
+        В вырезе может не оказаться ни одного way с собственным
+        ``admin_level``: вся граница задана way-членами отношения.
+        Тогда ``admin_level_*_lines`` не создаётся, и дописывать членов
+        некуда.  Здесь из уже отобранных членов собираются оба слоя —
+        линейный и слой отрисовки.
+        """
+        from osgeo import ogr
+
+        temporary = self.config.temp_dir / (
+            f"admin_level_{level}_members.geojson"
+        )
+        collection = {"type": "FeatureCollection", "features": []}
+        for geometry, values in features:
+            if geometry.GetGeometryName() == "LINESTRING":
+                multi = ogr.Geometry(ogr.wkbMultiLineString)
+                multi.AddGeometry(geometry.Clone())
+                geometry = multi
+            collection["features"].append({
+                "type": "Feature",
+                "properties": values,
+                "geometry": json.loads(geometry.ExportToJson()),
+            })
+        temporary.write_text(
+            json.dumps(collection, ensure_ascii=False), encoding="utf-8"
+        )
+        try:
+            save_vector(
+                temporary, lines_path, f"admin_level_{level}_lines"
+            )
+            save_vector(
+                temporary, display_path,
+                f"admin_level_{level}_dissolved",
+            )
+        finally:
+            temporary.unlink(missing_ok=True)
 
     def _member_way_geometries(self, executable, paths, way_ids):
         """Геометрии членов отношений из PBF через ``osmium getid -r``."""
@@ -4001,6 +4070,8 @@ def _line_geometry_union(paths):
 
     geometries = []
     for path in paths:
+        if not Path(path).exists():
+            continue
         dataset = ogr.Open(str(path))
         if dataset is None:
             continue
@@ -4024,6 +4095,8 @@ def _line_endpoint_entries(path):
     """Начала и концы размеченных линий вместе с их полями."""
     from osgeo import ogr
 
+    if not Path(path).exists():
+        return []
     dataset = ogr.Open(str(path))
     if dataset is None:
         return []
