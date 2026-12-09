@@ -5,6 +5,11 @@
 заметно на плотных дорожных слоях. Подготовка пишет те же значения в
 обычный столбец, и рендер читает его без Python.
 
+Численная оценка повторяет ``calculateIntegrity`` из OsmAnd-tools
+(``MapRenderingTypesEncoder.java``): значения ``surface``, штрафы
+``smoothness``/``tracktype`` и правила ``path`` с
+``bicycle``/``foot=designated``.
+
 Выражение QGIS ``calculate_highway_integrity`` вызывает ту же функцию
 ``calculate``, поэтому формула у подготовки и у старых проектов одна.
 """
@@ -43,15 +48,13 @@ _SYSTEM_TABLES = frozenset({
 _SURFACE_VALUES = {
     "paved": 3, "concrete": 3, "concrete:lanes": 3,
     "concrete:plates": 3, "sett": 3, "paving_stones": 3,
-    "metal": 3, "wood": 3,
+    "metal": 3, "wood": 3, "chipseal": 3,
     "fine_gravel": 4, "grass_paver": 4,
-    "compacted": 8,
-    "ground": 9, "earth": 9, "pebblestone": 9,
-    "grass": 10,
-    "cobblestone": 11,
-    "gravel": 12,
+    "compacted": 8, "cobblestone": 8,
+    "ground": 9, "earth": 9, "pebblestone": 9, "dirt": 9,
+    "grass": 12, "gravel": 12,
     "stone": 13, "rock": 13, "rocky": 13,
-    "unpaved": 14, "dirt": 14,
+    "unpaved": 14,
     "salt": 15, "ice": 15, "snow": 15,
     "sand": 16,
     "mud": 18,
@@ -89,12 +92,15 @@ _PAVED_HIGHWAYS = frozenset({
 })
 
 
-def calculate(highway, surface, smoothness, tracktype):
+def calculate(highway, surface, smoothness, tracktype, bicycle=None,
+              foot=None):
     """Целочисленная оценка проезжаемости дороги, 0…33."""
     highway = "" if highway is None else str(highway)
     surface = ("" if surface is None else str(surface)).lower()
     smoothness = ("" if smoothness is None else str(smoothness)).lower()
     tracktype = ("" if tracktype is None else str(tracktype)).lower()
+    bicycle = "" if bicycle is None else str(bicycle)
+    foot = "" if foot is None else str(foot)
 
     result = _SURFACE_VALUES.get(surface, 0)
     track_or_path = highway in ("track", "path") and surface == ""
@@ -117,6 +123,11 @@ def calculate(highway, surface, smoothness, tracktype):
     if highway in ("track", "path") and not (
             surface or smoothness or tracktype):
         result = 100
+    if highway == "path":
+        if bicycle == "designated":
+            result = 0
+        elif foot == "designated":
+            result = 2
     if result < 0:
         result = 0
     return int(result * 10 / MAX_INTEGRITY)
@@ -173,12 +184,13 @@ def _add_to_file(path):
         )
         source = [
             _quote(field) if field in columns else "NULL"
-            for field in ("highway", "surface", "smoothness", "tracktype")
+            for field in ("highway", "surface", "smoothness", "tracktype",
+                          "bicycle", "foot")
         ]
         # Одна SQL-команда вызывает calculate для каждой строки: выборка
         # всех строк в Python и отдельный UPDATE на строку заметно дороже.
         connection.create_function(
-            "xtopo_integrity", 4, calculate, deterministic=True,
+            "xtopo_integrity", 6, calculate, deterministic=True,
         )
         connection.execute(
             f'UPDATE {_quote(table)} SET "highway_integrity" = '

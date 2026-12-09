@@ -6879,11 +6879,18 @@ class HighwayIntegrityTest(unittest.TestCase):
             (("track", "", "excellent", ""), 2),
             (("track", "", "very_horrible", ""), 6),
             (("residential", "paved", "good", ""), 0),
+            (("residential", "chipseal", "", ""), 1),
+            (("residential", "cobblestone", "", ""), 2),
+            (("residential", "dirt", "", ""), 3),
+            (("residential", "grass", "", ""), 4),
             (("residential", "sand", "excellent", ""), 3),
             (("residential", "asphalt", "very_bad", ""), 4),
             (("residential", "", "horrible", ""), 3),
             (("primary", "", "impassable", ""), 4),
             (("primary", "asphalt", "impassable", ""), 8),
+            (("path", "gravel", "", "", "", ""), 4),
+            (("path", "gravel", "", "", "designated", None), 0),
+            (("path", "gravel", "", "", None, "designated"), 0),
             ((None, None, None, None), 0),
         ]
         for arguments, expected in cases:
@@ -6922,6 +6929,26 @@ class HighwayIntegrityTest(unittest.TestCase):
             self.assertEqual(highway_integrity.store(directory, "track")[0], 0)
             self.assertEqual(
                 self._values(directory, "track"), {1: 33, 2: 4, 3: 0})
+
+    def test_store_reads_bicycle_and_foot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            connection = sqlite3.connect(str(Path(directory) / "path.sqlite"))
+            connection.execute(
+                'CREATE TABLE "roads" (ogc_fid INTEGER PRIMARY KEY, '
+                "highway TEXT, surface TEXT, smoothness TEXT, "
+                "tracktype TEXT, bicycle TEXT, foot TEXT)")
+            connection.executemany(
+                'INSERT INTO "roads" (ogc_fid, highway, surface, smoothness, '
+                "tracktype, bicycle, foot) VALUES (?, ?, ?, ?, ?, ?, ?)", [
+                    (1, "path", "gravel", "", "", "", ""),
+                    (2, "path", "gravel", "", "", "designated", ""),
+                    (3, "path", "gravel", "", "", "", "designated"),
+                ])
+            connection.commit()
+            connection.close()
+            self.assertEqual(highway_integrity.store(directory, "path")[0], 3)
+            self.assertEqual(
+                self._values(directory, "path"), {1: 4, 2: 0, 3: 0})
 
     def test_highway_main_covers_layer_split_files(self):
         with tempfile.TemporaryDirectory() as directory:
