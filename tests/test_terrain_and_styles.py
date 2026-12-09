@@ -1045,6 +1045,64 @@ class SurfaceIntegrityToggleTest(unittest.TestCase):
         # Старый проект без переменной: шаблон красит дороги, как раньше.
         self.assertTrue(surface_integrity_coloring(self.project))
 
+    def test_off_branch_uses_integrity_zero_colour(self):
+        """Выключенная галка даёт цвет integrity=0, а не белый @value."""
+        import zipfile
+        from xml.etree import ElementTree
+
+        from qgis_xtopo.core.resources import template_path
+
+        with zipfile.ZipFile(template_path()) as archive:
+            root = ElementTree.fromstring(archive.read("automap.qgs"))
+        names = (
+            "highway main overview", "highway service overview",
+            "highway main", "highway main layer >=1",
+            "highway main layer <=-1", "highway main tunnel",
+            "highway main bridge",
+        )
+        def used_symbols(renderer):
+            """Символы, на которые ссылаются правила рендерера."""
+            result = []
+
+            def walk(rule):
+                name = rule.get("symbol")
+                if name:
+                    symbol = renderer.find(
+                        f"symbols/symbol[@name='{name}']")
+                    if symbol is not None:
+                        result.append(symbol)
+                for child in rule.findall("rule"):
+                    walk(child)
+
+            rules = renderer.find("rules")
+            if rules is not None:
+                for rule in rules.findall("rule"):
+                    walk(rule)
+            return result
+
+        for layer in root.iter("maplayer"):
+            name = layer.findtext("layername")
+            if name not in names:
+                continue
+            renderer = layer.find("renderer-v2")
+            self.assertIsNotNone(renderer, name)
+            old = []
+            for symbol in used_symbols(renderer):
+                for option in symbol.iter("Option"):
+                    if option.get("name") != "expression":
+                        continue
+                    value = option.get("value") or ""
+                    if "disable_surface_integrity IS 'true'" in value \
+                            and "@value" in value:
+                        old.append(value[:80])
+            # У плёнки туннеля цвет остаётся статическим белым.
+            if name == "highway main tunnel":
+                self.assertEqual(len(old), 1, name)
+            else:
+                self.assertEqual(old, [], name)
+            text = ElementTree.tostring(renderer, encoding="unicode")
+            self.assertIn("'#ffff7900'", text, name)
+
     def test_toggle_sets_project_variable(self):
         from qgis_xtopo.gui.projectpanel import (
             set_surface_integrity_coloring, surface_integrity_coloring,
