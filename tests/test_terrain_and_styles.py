@@ -1010,6 +1010,61 @@ class AccessRestrictionsToggleTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_QGIS, "QGIS Python bindings are not available")
+class SurfaceIntegrityToggleTest(unittest.TestCase):
+    """Раскраска дорог по качеству поверхности выключена по умолчанию."""
+
+    @classmethod
+    def setUpClass(cls):
+        from tests import qgis_app
+
+        cls.app = qgis_app()
+
+    def setUp(self):
+        from qgis.core import QgsProject
+
+        self.project = QgsProject()
+
+    def test_template_default_is_off(self):
+        """Новый проект рисует дороги как с максимальным качеством."""
+        import zipfile
+        from xml.etree import ElementTree
+
+        from qgis_xtopo.core.resources import template_path
+
+        with zipfile.ZipFile(template_path()) as archive:
+            root = ElementTree.fromstring(archive.read("automap.qgs"))
+        variables = root.find(".//Variables")
+        names = [item.text for item in variables.find("variableNames")]
+        values = [item.text for item in variables.find("variableValues")]
+        self.assertEqual(
+            dict(zip(names, values))["disable_surface_integrity"], "true")
+
+    def test_default_without_variable_is_on(self):
+        from qgis_xtopo.gui.projectpanel import surface_integrity_coloring
+
+        # Старый проект без переменной: шаблон красит дороги, как раньше.
+        self.assertTrue(surface_integrity_coloring(self.project))
+
+    def test_toggle_sets_project_variable(self):
+        from qgis_xtopo.gui.projectpanel import (
+            set_surface_integrity_coloring, surface_integrity_coloring,
+        )
+
+        set_surface_integrity_coloring(False, self.project)
+        self.assertEqual(
+            self.project.customVariables().get("disable_surface_integrity"),
+            "true",
+        )
+        self.assertFalse(surface_integrity_coloring(self.project))
+        set_surface_integrity_coloring(True, self.project)
+        self.assertEqual(
+            self.project.customVariables().get("disable_surface_integrity"),
+            "false",
+        )
+        self.assertTrue(surface_integrity_coloring(self.project))
+
+
+@unittest.skipUnless(HAS_QGIS, "QGIS Python bindings are not available")
 class BasemapLabelInversionTest(unittest.TestCase):
     """Инверсия надписей: цвет текста и цвет halo меняются местами."""
 

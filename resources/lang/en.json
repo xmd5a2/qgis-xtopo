@@ -440,6 +440,8 @@
   "Растровая подложка: снимок или карта OSM под картой; площадные слои показывают только названия": "Raster basemap: imagery or OSM map under the map; area layers show only names",
   "Запреты доступа": "Access restrictions",
   "Показывать запреты и ограничения доступа на дорогах: частные и закрытые — красным, по пропуску — зелёным; customers не показывается. У основных дорог — короткий пунктир, у треков и троп — круги. Линия видна до масштаба 1:100 000": "Show access restrictions on roads: private and closed in red, permit in green; customers are not shown. Main roads use short dashes and tracks and paths use circles. The line is visible up to 1:100,000",
+  "Поверхность": "Surface",
+  "Красить дороги по качеству поверхности. Выключено — все дороги рисуются как с максимальным качеством.": "Color roads by surface quality. When off, all roads are drawn as having the best surface.",
   "Не удалось включить растровую подложку": "Could not enable the raster basemap",
   "3 — главное": "3 — main",
   "4 — обычный": "4 — normal",

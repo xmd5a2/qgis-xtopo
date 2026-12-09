@@ -519,7 +519,9 @@ class ProjectTextSizeTest(unittest.TestCase):
                 text = archive.read("demo.qgs").decode("utf-8")
         variables = project_variables(text)
         self.assertEqual(variables["dem_attribution"], "ATTRIBUTION")
-        self.assertEqual(variables["disable_surface_integrity"], "false")
+        # По умолчанию раскраска по качеству поверхности выключена:
+        # дороги выглядят как с максимальным качеством.
+        self.assertEqual(variables["disable_surface_integrity"], "true")
         self.assertEqual(variables["mountain_pass_text_buffer_width"], "0.5")
 
     def test_project_variable_is_written(self):

@@ -227,6 +227,27 @@ ISOLINES_WIDTH_VARIABLE = "isolines_width_mult"
 # умолчанию рисует запреты.
 ACCESS_VARIABLE = "show_access"
 
+# Переменная проекта, которая отключает раскраску дорог по качеству
+# поверхности.  `true` — все дороги рисуются статическим цветом, как
+# будто качество максимальное; `false` — по полю `highway_integrity`.
+SURFACE_INTEGRITY_VARIABLE = "disable_surface_integrity"
+
+# Слои, в символах и подписях которых читается переменная.
+SURFACE_INTEGRITY_LAYERS = (
+    "bridge area",
+    "highway main overview",
+    "highway service overview",
+    "highway main area",
+    "highway main bridge",
+    "highway main bridge names",
+    "highway main",
+    "highway main layer >=1",
+    "highway main layer <=-1",
+    "highway main tunnel",
+    "place square highway area names",
+    "track",
+)
+
 # Слои, в символах которых живёт пунктир запретов доступа.
 ACCESS_LAYERS = (
     "highway main",
@@ -759,6 +780,39 @@ def set_access_restrictions_visible(enabled, project=None):
             _repaint_layer(layer)
 
 
+def surface_integrity_coloring(project=None):
+    """Включена ли раскраска дорог по качеству поверхности.
+
+    Шаблон читает `@disable_surface_integrity`: при `true` поверхность
+    берёт статический цвет и дорога выглядит как с максимальным
+    качеством.  Отсутствие переменной старый проект трактует как
+    включённую раскраску — так же, как выражение шаблона.
+    """
+    project = project or QgsProject.instance()
+    try:
+        value = project.customVariables().get(SURFACE_INTEGRITY_VARIABLE)
+    except Exception:
+        return True
+    return str(value).strip().lower() != "true"
+
+
+def set_surface_integrity_coloring(enabled, project=None):
+    """Включает или выключает раскраску дорог по качеству поверхности.
+
+    `enabled=False` пишет `disable_surface_integrity=true`: все дороги
+    рисуются как с максимальным качеством.  Перерисовываем слои, чьи
+    символы и подписи читают переменную.
+    """
+    project = project or QgsProject.instance()
+    QgsExpressionContextUtils.setProjectVariable(
+        project, SURFACE_INTEGRITY_VARIABLE,
+        "false" if enabled else "true",
+    )
+    for name in SURFACE_INTEGRITY_LAYERS:
+        for layer in project.mapLayersByName(name):
+            _repaint_layer(layer)
+
+
 class ProjectPanel(QWidget):
     """Map settings for a project prepared by QGIS-xtopo."""
 
@@ -1243,12 +1297,21 @@ class ProjectPanel(QWidget):
         )
         # Строка общая с запретами доступа: отдельная строка выводила
         # минимальную высоту панели за 700 px.
+        self.surface_integrity_check = QCheckBox("Поверхность", self)
+        self.surface_integrity_check.setToolTip(
+            "Красить дороги по качеству поверхности. Выключено — все "
+            "дороги рисуются как с максимальным качеством."
+        )
+        self.surface_integrity_check.toggled.connect(
+            self._surface_integrity_toggled
+        )
         access_row = QWidget(self)
         access_layout = QHBoxLayout(access_row)
         access_layout.setContentsMargins(0, 0, 0, 0)
         access_layout.setSpacing(8)
         access_layout.addWidget(self.access_check)
         access_layout.addWidget(self.mountain_check)
+        access_layout.addWidget(self.surface_integrity_check)
         access_layout.addStretch(1)
         layout.addWidget(access_row)
 
@@ -4513,6 +4576,11 @@ class ProjectPanel(QWidget):
             self.access_check.blockSignals(True)
             self.access_check.setChecked(access_restrictions_visible())
             self.access_check.blockSignals(False)
+            self.surface_integrity_check.blockSignals(True)
+            self.surface_integrity_check.setChecked(
+                surface_integrity_coloring()
+            )
+            self.surface_integrity_check.blockSignals(False)
         finally:
             self._syncing = False
 
@@ -5706,6 +5774,12 @@ class ProjectPanel(QWidget):
         if self._syncing:
             return
         set_access_restrictions_visible(bool(checked))
+
+    def _surface_integrity_toggled(self, checked):
+        """Раскраска дорог по качеству поверхности через переменную."""
+        if self._syncing:
+            return
+        set_surface_integrity_coloring(bool(checked))
 
     def _isoline_width_toggled(self, checked):
         """Двойная ширина линий изогипс через переменную проекта."""

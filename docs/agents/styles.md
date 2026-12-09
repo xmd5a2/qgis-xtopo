@@ -1381,3 +1381,12 @@
   для всех `INTEGRITY_LAYERS`, а выражение шаблона — оставаться в обёртке
   `IF(@disable_surface_integrity IS 'true', @value, "highway_color")`,
   чтобы переключатель раскраски продолжал работать.
+- **Переключатель «Поверхность»** — галка в панели проекта
+  (`gui/projectpanel.py: SURFACE_INTEGRITY_LAYERS`). По умолчанию она
+  снята: шаблон пишет `disable_surface_integrity=true`, и дороги
+  рисуются статическим цветом, как с максимальным качеством. Включённая
+  галка пишет `false` и перерисовывает двенадцать слоёв, читающих
+  переменную. Отсутствие переменной старый проект трактует как
+  включённую раскраску — так же, как выражение шаблона. Проверки —
+  `SurfaceIntegrityToggleTest` в `tests/test_terrain_and_styles.py` и
+  `ProjectPanelLanguageTest` в `tests/test_ui_panels.py`.
