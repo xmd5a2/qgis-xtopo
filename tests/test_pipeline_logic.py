@@ -8917,6 +8917,69 @@ class PoiNameTest(unittest.TestCase):
             self.assertIsNone(rows[0]["name"])
             self.assertIsNone(rows[1]["name"])
 
+    def test_description_names_cleared(self):
+        """Слово-тип и оборот положения без имени — описание, не название."""
+        names = (
+            "стоянка в кармане ледника",
+            "Стоянки в кармане морены",
+            "Стоянки у родника",
+            "Полянка для ночевки",
+            "Ночёвки у ледника",
+            "Ночёвки напротив чёрных скал",
+            "Бивуак",
+            "домик",
+            "глэмпинг",
+            "база отдыха",
+            "не очень ровно",
+            "наша стоянка",
+        )
+        for name in names:
+            self.assertEqual(
+                poi_names.clean_name(name, "camp_site"), "", name,
+            )
+        # «Несколько десятков» — известен минимум, а не «несколько палаток».
+        self.assertEqual(
+            poi_names.clean_name_and_capacity(
+                "Площадка под несколько десятков палаток. С водой сложно.",
+                "camp_site",
+            ),
+            ("", "20+"),
+        )
+
+    def test_real_camp_names_kept(self):
+        """Слова-типы не должны съедать настоящие имена кемпингов."""
+        names = (
+            "Стоянка Лемура",
+            "Стоянки под Кичи-Муруджу",
+            "Ночевки 3000",
+            "Стоянки 3900",
+            "ночевки 5030",
+            'Турбаза "Лесная Поляна"',
+            "База отдыха «У Махмуда»",
+            "Ночёвки у Мертвого озера",
+            'Кемпинг-бивуак "Терскол"',
+            "Полянка хурзук",
+        )
+        for name in names:
+            self.assertEqual(
+                poi_names.clean_name(name, "camp_site"), name,
+            )
+
+    def test_tens_capacity_written_to_tag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._layer(directory, "camp_site", [
+                {"name": "Площадка под несколько десятков палаток. "
+                         "С водой сложно."},
+            ])
+            poi_names.apply(directory)
+            rows = self._rows(directory, "camp_site")
+            self.assertEqual(rows[0]["capacity:tents"], "20+")
+            self.assertIsNone(rows[0]["name"])
+            self.assertEqual(
+                rows[0]["name_original"],
+                "Площадка под несколько десятков палаток. С водой сложно.",
+            )
+
     def test_peak_keeps_mountain_name(self):
         self.assertEqual(
             poi_names.clean_name(

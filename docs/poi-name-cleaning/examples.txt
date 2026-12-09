@@ -77,6 +77,11 @@
   ücretsiz kamp alanı  ->  (пусто)
   Place for 1 tent with nice view  ->  (пусто) [capacity:tents=1]
   Кемпинг  ->  (пусто)
+  Бивуак  ->  (пусто)
+  не очень ровно  ->  (пусто)
+  наша стоянка  ->  (пусто)
+  стоянка в кармане ледника  ->  (пусто)
+  Площадка под несколько десятков палаток. С водой сложно.  ->  (пусто) [capacity:tents=20+]
 
 ## Пикник (picnic_site)
   Kargılı Dere Piknik Alanı  ->  Kargılı Dere

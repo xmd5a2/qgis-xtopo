@@ -31,7 +31,7 @@ FILLER = set("""
 будет можно нельзя нужно надо тут здесь там это этот эта эти тот та те вокруг
 так такое как какой какая какие где куда откуда когда если потому очень
 более менее самый самая самое лично пожалуйста спасибо привет его её их
-мой наш ваш свой своих них ней нему также то же бы ещё еще уже только
+мой наш наша наше наши ваш свой своих них ней нему также то же бы ещё еще уже только
 совсем ничего что чтобы или даже вроде я ты вы мы он она оно они
 turizm turismo turistik turist tourist tourism ücretsiz bedava
 градус градусов degree degrees
@@ -54,7 +54,7 @@ QUALITY = set("""
 лучший лучшая прекрасный
 прекрасная великолепный великолепная невероятный невероятная замечательный
 потрясающий потрясающая шикарный классный приятный тихий тихая тихое
-уединённый уединенная удобный удобная удобно ровный ровная ровное неровный
+уединённый уединенная удобный удобная удобно ровный ровная ровное ровно неровный
 неровная небольшой небольшая чистый чистая чистое грязный грязная
 бесплатный бесплатная платный платная дикий дикая дикое старый старая
 старые новый новая новые летний летняя зимний зимняя весенний осенний
@@ -145,10 +145,18 @@ TYPE_WORDS = {
 """.split()),
     "camp_site": set("""
 кемпинг кемпинга кемпы лагерь лагеря лагерю лагере палаточный палаточная
-палаточных палатка палатки палаток палатку стоянка зона отдыха поляна
+палаточных палатка палатки палаток палатку стоянка стоянки стоянке стоянку
+стоянкой стоянок стоянкам зона отдыха поляна полянка полянки полянке полянку
+полянкой полянок полянкам
+ночевка ночёвка ночевки ночёвки ночевке ночёвке ночевку ночёвку
+ночевкой ночёвкой ночевок ночёвок
+домик домика домику домиком домике домики домиков домикам
+глэмпинг глэмпинга глэмпингу глэмпингом глэмпинге глэмпинги
+база базы базе базу базой баз
 площадка площадки площадку площадке площадкой площадок
 camping camp campsite campground tent tents tenting spot
 bivouac bivouacs kamp zeltplatz zeltplätze campingplatz
+бивуак бивуака бивуаку бивуаком бивуаке бивуаки бивуаков бивуакам
 """.split()),
     "picnic_site": set("""
 пикник пикника пикнику пикничный пикничная столик столы стол беседка
@@ -370,7 +378,7 @@ ve ile
 # «Под Укю-кошем»).  В слое информации такие имена — направления указателей
 # («На Оштен»), они остаются.
 POSITION_PREPOSITIONS = set("""
-у под над за на в во между около возле перед после через к от до из с со по при про
+у под над за на в во между около возле рядом напротив перед после через к от до из с со по при про
 """.split())
 POSITION_PHRASE_KINDS = (
     "camp_site", "picnic_site", "viewpoint", "spring", "drinking_water",
@@ -438,6 +446,16 @@ CAPACITY_FEW_RE = re.compile(
 )
 # Оба размытых случая записываются одинаково: минимум два места.
 CAPACITY_OPEN = "2+"
+
+# «Несколько десятков палаток» — число не названо, но минимум известен:
+# два десятка.  Это не «несколько палаток»: между словом и единицей стоит
+# «десятков», поэтому CAPACITY_FEW_RE такой оборот не видит.
+CAPACITY_TENS_RE = re.compile(
+    rf"\b(?:(?:несколько|пара|пару)\s+десятков|десятки)\s+"
+    rf"(?P<tens_unit>{TENT_WORD})\b",
+    re.IGNORECASE,
+)
+CAPACITY_TENS = "20+"
 
 # Сведения о воде в описании родника/питьевой воды.  «Вода есть» — подпись
 # снимается, значок остаётся; «воды нет / сухой / плохая» — объект убирается
@@ -510,7 +528,8 @@ CAPACITY_FORMS = {
 # Слова, после которых номер означает имя объекта («Camp 2», «Лагерь 3»).
 NUMBERED_TYPE_WORDS = {
     "viewpoint": "площадка viewpoint",
-    "camp_site": "кемпинг лагерь лагеря camp campsite campground tent",
+    "camp_site": "кемпинг лагерь лагеря стоянка стоянки ночевка ночёвка "
+                 "ночевки ночёвки camp campsite campground tent",
     "picnic_site": "пикник picnic",
     "information": "информация info",
     "waterfall": "водопад waterfall",
@@ -724,6 +743,19 @@ def _is_position_phrase(text):
     return True
 
 
+def _strip_leading_type(text, kind):
+    """Снимает слова-типы с начала: «стоянка в кармане ледника».
+
+    Позиционный оборот проверяется по фразе из 2–3 слов, а слово-тип
+    перед предлогом («стоянка», «площадка») в неё не входит.
+    """
+    words = text.split()
+    types = TYPE_WORDS.get(kind, ())
+    while words and words[0].lower().strip(".,;:!?()«»\"'") in types:
+        words.pop(0)
+    return " ".join(words)
+
+
 def _is_orphan_landmark(text, cleaned):
     """«кран с водой при мечети» → «мечети»: ориентир без объекта.
 
@@ -821,6 +853,13 @@ def _clean_segment(text, kind):
             capacity.append(item)
         if value is None:
             value = CAPACITY_OPEN
+    for match in CAPACITY_TENS_RE.finditer(text):
+        unit = match.group("tens_unit")
+        item = _ru_capacity(CAPACITY_TENS, unit)
+        if item.lower() not in [x.lower() for x in capacity]:
+            capacity.append(item)
+        if value is None:
+            value = CAPACITY_TENS
     for match in CAPACITY_MANY_RE.finditer(text):
         unit = match.group("many_unit")
         item = _ru_capacity(CAPACITY_OPEN, unit)
@@ -872,6 +911,10 @@ def _clean_segment(text, kind):
         return cleaned, None
     if kind in POSITION_PHRASE_KINDS and _is_position_phrase(cleaned):
         return "", None
+    if kind in POSITION_PHRASE_KINDS:
+        without_type = _strip_leading_type(cleaned, kind)
+        if without_type != cleaned and _is_position_phrase(without_type):
+            return "", None
     if not _has_content(cleaned, kind, whole=cleaned == text):
         return "", None
     if kind in POSITION_PHRASE_KINDS and _is_orphan_landmark(text, cleaned):
