@@ -22,6 +22,7 @@ INTEGRITY_LAYERS = (
     "bridge_area",
     "highway_main",
     "highway_main_area",
+    "highway_main_bridge",
     "highway_main_tunnel",
     "place_square_highway_area",
     "track",
@@ -147,6 +148,10 @@ def _geometry_table(connection):
 def _file_names(name):
     if name == "highway_main":
         return (name, f"{name}_layer_1", f"{name}_layer_-1")
+    if name == "highway_main_bridge":
+        # Шаблон красит мост цветом дороги только по растворённому слою:
+        # белая поверхность остаётся на масштабах, где виден значок.
+        return (f"{name}_dissolved",)
     return (name,)
 
 

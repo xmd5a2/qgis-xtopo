@@ -333,8 +333,9 @@
   (50–100k ≥3, 100–200k ≥3, 200–300k ≥4, 300k+ ≥5). Проверка — `TrackScaleTest`.
 - **`highway_integrity` хранится в данных**: поле пишет подготовка
   (`core/highway_integrity.py`) после сохранения `track`, `highway_main`,
-  `highway_main_layer_1/-1`, `highway_main_tunnel`, `bridge_area`,
-  `highway_main_area` и `place_square_highway_area`. В шаблоне это обычный
+  `highway_main_layer_1/-1`, `highway_main_bridge` (растворённый файл),
+  `highway_main_tunnel`, `bridge_area`, `highway_main_area` и
+  `place_square_highway_area`. В шаблоне это обычный
   столбец, а не виртуальное поле: виртуальное QGIS вычислял выражением с
   Python-функцией на каждый объект при каждом кадре. Формула живёт в
   `core/highway_integrity.py`, а `resources/expressions/
@@ -792,14 +793,26 @@
   их правила `pedestrian` разбирает `pedestrian_surface_layers` в
   `tools/update_icon_masks.py`. Проверка —
   `IconMaskReferencesTest.test_pedestrian_surface_is_not_masked`.
+- **Белая поверхность моста заканчивается на масштабе значка.** У
+  `highway main bridge` поверхность остаётся белой до 1:500000 у
+  motorway/trunk и до 1:800000 у остальных классов. Выше порога
+  `outlineColor` считается по `highway_integrity` (в растворённом файле
+  поле пишет подготовка; без поля `try(...)` даёт цвет дороги), а
+  `outlineWidth` повторяет обзорные полосы: с 1:700000 ширина
+  меняется на обзорную, с 1:1M поверхность сужается множителем 0.82.
+  Обводка остаётся статической, как у `highway main overview`. Проверка —
+  `BridgeDeckOverviewTest`.
 - **Поверхность мостов и туннелей тоже не режется.** У `highway main
-  bridge` дорога на мосту рисуется белой поверхностью, у `highway main
-  tunnel` поверх цвета дороги лежит белая полупрозрачная плёнка. Если их
-  резать, под значком остаётся невыкрашенный клин или пятно другого
-  цвета. `bridge_surface_layers` убирает из целей все `SimpleLine` этих
-  слоёв с `pass > 0`; обводка (`pass=0`) и штриховка туннеля остаются
-  вырезанными. Проверка —
-  `IconMaskReferencesTest.test_bridge_surface_is_not_masked`.
+  bridge` дорога на мосту рисуется белой поверхностью только до масштаба
+  значка; выше порога поверхность берёт цвет обзорной дороги по
+  `highway_integrity`, и мост перестаёт выделяться белой полосой. У
+  `highway main tunnel` поверх цвета дороги лежит белая полупрозрачная
+  плёнка. Если поверхности резать, под значком остаётся невыкрашенный
+  клин или пятно другого цвета. `bridge_surface_layers` убирает из целей
+  все `SimpleLine` этих слоёв с `pass > 0`; обводка (`pass=0`) и
+  штриховка туннеля остаются вырезанными. Проверка —
+  `IconMaskReferencesTest.test_bridge_surface_is_not_masked`,
+  цвет и ширины обзора — `BridgeDeckOverviewTest`.
 - **У гоночной трассы маска режет только тёмную обводку.** У `highway
   raceway` тёмная обводка (1,8/1,5/1,3 мм) и светлая поверхность
   (1,0/0,8/0,7 мм) разнесены по rendering pass, поэтому

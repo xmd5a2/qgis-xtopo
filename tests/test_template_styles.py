@@ -6945,6 +6945,182 @@ class BridgeClassVisibilityTest(unittest.TestCase):
         self.assertTrue(self._draws("track bridge icons", {}, 70000, 3))
 
 
+class BridgeDeckOverviewTest(unittest.TestCase):
+    """Белая поверхность моста живёт только там, где виден значок.
+
+    Выше порога значка мост рисуется символом обзорной дороги: цвет по
+    ``highway_integrity`` и те же ширины, что у ``highway main overview``.
+    """
+
+    CASES = (
+        ("highway = 'motorway'", 500000, "255,121,0"),
+        ("highway = 'trunk' OR highway = 'motorway_link'",
+         500000, "255,121,0"),
+        ("highway = 'primary' OR highway = 'trunk_link'",
+         800000, "255,121,0"),
+        ("highway = 'secondary' OR highway = 'primary_link'",
+         800000, "255,121,0"),
+        ("highway = 'tertiary' OR highway = 'secondary_link'",
+         800000, "255,121,0"),
+        ("highway = 'residential' OR highway = 'unclassified' OR "
+         "highway = 'living_street' OR highway = 'tertiary_link'",
+         800000, "255,188,128"),
+    )
+
+    # (casing, core) на 1:900000 для motorway/trunk и на 1:1M для
+    # остальных: те же значения, что в последней полосе overview.
+    WIDTHS = {
+        "highway = 'motorway'": (0.67, 0.53),
+        "highway = 'trunk' OR highway = 'motorway_link'": (0.67, 0.53),
+        "highway = 'primary' OR highway = 'trunk_link'": (0.56, 0.3444),
+        "highway = 'secondary' OR highway = 'primary_link'": (0.47, 0.2706),
+        "highway = 'tertiary' OR highway = 'secondary_link'": (0.47, 0.2706),
+        "highway = 'residential' OR highway = 'unclassified' OR "
+        "highway = 'living_street' OR highway = 'tertiary_link'":
+            (0.39, 0.205),
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        from tests import qgis_app
+
+        cls.app = qgis_app()
+        from qgis.core import QgsProject
+
+        cls.project = QgsProject()
+        if not cls.project.read(str(template_path())):
+            raise unittest.SkipTest("шаблон проекта не читается")
+        cls.layers = {
+            layer.name(): layer for layer in cls.project.mapLayers().values()
+        }
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.project.clear()
+
+    def _band(self, prefix):
+        layer = self.layers["highway main bridge"]
+        for rule in layer.renderer().rootRule().children():
+            expression = rule.filter()
+            if expression is None or expression.expression() != prefix:
+                continue
+            for child in rule.children():
+                if child.maximumScale() == 300000:
+                    return child
+        raise AssertionError(prefix)
+
+    @staticmethod
+    def _layer(symbol, passes):
+        for index in range(symbol.symbolLayerCount()):
+            item = symbol.symbolLayer(index)
+            if item.renderingPass() in passes:
+                return item
+        raise AssertionError(passes)
+
+    @staticmethod
+    def _context(scale, integrity=3, with_field=True):
+        from qgis.core import (
+            QgsExpressionContext, QgsExpressionContextScope,
+            QgsFeature, QgsField, QgsFields,
+        )
+        from qgis.PyQt.QtCore import QVariant
+
+        fields = QgsFields()
+        if with_field:
+            fields.append(QgsField("highway_integrity", QVariant.Int))
+        feature = QgsFeature(fields)
+        if with_field:
+            feature.setAttribute("highway_integrity", integrity)
+        context = QgsExpressionContext()
+        scope = QgsExpressionContextScope("bridge_deck")
+        scope.setVariable("map_scale", scale)
+        scope.setVariable("disable_surface_integrity", "false")
+        context.appendScope(scope)
+        context.setFeature(feature)
+        return context
+
+    @staticmethod
+    def _evaluate(symbol_layer, key, context):
+        from qgis.core import QgsExpression
+
+        prop = symbol_layer.dataDefinedProperties().property(key)
+        if not prop.isActive():
+            return None
+        expression = QgsExpression(prop.expressionString())
+        value = expression.evaluate(context)
+        assert not expression.hasEvalError(), expression.evalErrorString()
+        return value
+
+    def _width(self, symbol_layer, context):
+        value = self._evaluate(symbol_layer, 5, context)
+        if value is None:
+            value = symbol_layer.properties()["line_width"]
+        return float(value)
+
+    def test_deck_is_white_where_icon_is_drawn(self):
+        for prefix, cutoff, _base in self.CASES:
+            band = self._band(prefix)
+            core = self._layer(band.symbol(), set(range(1, 11)))
+            for scale in (300000, cutoff - 1):
+                for integrity in (3, 33):
+                    self.assertEqual(
+                        self._evaluate(
+                            core, 4, self._context(scale, integrity)),
+                        "#ffffffff",
+                        (prefix, scale, integrity),
+                    )
+
+    def test_deck_uses_road_colour_above_icon(self):
+        for prefix, cutoff, _base in self.CASES:
+            band = self._band(prefix)
+            core = self._layer(band.symbol(), set(range(1, 11)))
+            for scale in (cutoff, 1000000, 2000000):
+                self.assertEqual(
+                    self._evaluate(core, 4, self._context(scale, 3)),
+                    "#ffffbb6e", (prefix, scale))
+                self.assertEqual(
+                    self._evaluate(core, 4, self._context(scale, 7)),
+                    "#ffffdbb0", (prefix, scale))
+                # NULL — поверхность берёт статический цвет дороги.
+                self.assertIsNone(
+                    self._evaluate(core, 4, self._context(scale, 33)),
+                    (prefix, scale))
+
+    def test_base_colour_matches_overview_road(self):
+        for prefix, _cutoff, base in self.CASES:
+            band = self._band(prefix)
+            core = self._layer(band.symbol(), set(range(1, 11)))
+            self.assertTrue(
+                core.properties()["line_color"].startswith(base + ","),
+                (prefix, core.properties()["line_color"]),
+            )
+
+    def test_widths_follow_overview(self):
+        for prefix, (casing, core) in self.WIDTHS.items():
+            band = self._band(prefix)
+            scale = 900000 if prefix.startswith("highway = 'motorway'") \
+                or prefix.startswith("highway = 'trunk'") else 1000000
+            context = self._context(scale)
+            self.assertAlmostEqual(
+                self._width(self._layer(band.symbol(), {0}), context),
+                casing, places=4, msg=(prefix, "casing"))
+            self.assertAlmostEqual(
+                self._width(
+                    self._layer(band.symbol(), set(range(1, 11))), context),
+                core, places=4, msg=(prefix, "core"))
+
+    def test_missing_integrity_field_keeps_road_colour(self):
+        for prefix, _cutoff, _base in self.CASES:
+            band = self._band(prefix)
+            core = self._layer(band.symbol(), set(range(1, 11)))
+            self.assertIsNone(
+                self._evaluate(
+                    core, 4,
+                    self._context(2000000, with_field=False)),
+                prefix,
+            )
+
+
 class LayerRoadOverviewTest(unittest.TestCase):
     """Копии дорог с layer=±1 подчиняются обзорной видимости классов."""
 

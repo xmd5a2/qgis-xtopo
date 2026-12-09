@@ -6932,6 +6932,17 @@ class HighwayIntegrityTest(unittest.TestCase):
             self.assertEqual(
                 highway_integrity.store(directory, "highway_main")[0], 3)
 
+    def test_highway_main_bridge_covers_dissolved_file(self):
+        """Стиль мостов читает интеграцию из растворённого файла."""
+        with tempfile.TemporaryDirectory() as directory:
+            self._roads(
+                directory, "highway_main_bridge_dissolved",
+                [(1, "primary", "paved", "", "")],
+            )
+            self.assertEqual(
+                highway_integrity.store(directory, "highway_main_bridge")[0],
+                1)
+
     def test_recipes_store_field_after_saving(self):
         for name in highway_integrity.INTEGRITY_LAYERS:
             operations = [

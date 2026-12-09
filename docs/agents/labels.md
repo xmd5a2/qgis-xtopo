@@ -550,12 +550,20 @@
   списком целей, что у остальных значков; маски `*_m.svg` строит
   `tools/build_icon_masks.py --init`. Список целей пересобирает
   `tools/update_icon_masks.py`. Проверка — `BridgeIconMaskTest`.
-- **Значок моста не попадает на обзорные масштабы.** Последнее правило
-  значка (`highway main bridge icons`, `railway bridge icons`) не имеет
-  `scalemaxdenom`, но содержит `@map_scale < 800000`: канонические
-  диапазоны подавления не меняются, а выше 1:800000 значок не рисуется.
-  У `path bridge icons` и `track bridge icons` правила и раньше
-  заканчивались на 1:200000/1:300000.
+- **Значок моста не попадает на обзорные масштабы.** У motorway/trunk
+  последняя полоса `highway main bridge icons` заканчивается на
+  1:500000; у primary…unclassified и у `railway bridge icons` последнее
+  правило не имеет `scalemaxdenom`, но содержит `@map_scale < 800000`,
+  поэтому выше 1:800000 значка нет. У `path bridge icons` и
+  `track bridge icons` правила и раньше заканчивались на
+  1:200000/1:300000.
+- **Белая поверхность моста живёт ровно там, где виден значок.** Выше
+  порога значка `highway main bridge` больше не рисует белую полосу:
+  поверхность берёт статический цвет дороги и `outlineColor` по
+  `highway_integrity`, а ширины на 1:700000 и 1:1M повторяют
+  `highway main overview`. Поэтому мост выше 1:500000 (motorway/trunk)
+  или 1:800000 (остальные) неотличим от обычной дороги того же класса.
+  Проверка — `BridgeDeckOverviewTest`.
 - **Линия и значок моста живут только там, где видна дорога класса.**
   Обзорный слой не читает residential/living_street/pedestrian/service,
   поэтому `highway main bridge` и `highway main bridge icons` для этих
