@@ -7026,14 +7026,14 @@ class BridgeDeckOverviewTest(unittest.TestCase):
         ("highway = 'trunk' OR highway = 'motorway_link'",
          500000, "255,121,0"),
         ("highway = 'primary' OR highway = 'trunk_link'",
-         800000, "255,121,0"),
+         800000, "255,154,55"),
         ("highway = 'secondary' OR highway = 'primary_link'",
-         800000, "255,121,0"),
+         800000, "255,187,110"),
         ("highway = 'tertiary' OR highway = 'secondary_link'",
-         800000, "255,121,0"),
+         800000, "255,203,143"),
         ("highway = 'residential' OR highway = 'unclassified' OR "
          "highway = 'living_street' OR highway = 'tertiary_link'",
-         800000, "255,188,128"),
+         800000, "255,219,176"),
     )
 
     # (casing, core) на 1:900000 для motorway/trunk и на 1:1M для

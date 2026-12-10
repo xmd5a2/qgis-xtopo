@@ -1045,63 +1045,245 @@ class SurfaceIntegrityToggleTest(unittest.TestCase):
         # Старый проект без переменной: шаблон красит дороги, как раньше.
         self.assertTrue(surface_integrity_coloring(self.project))
 
-    def test_off_branch_uses_integrity_zero_colour(self):
-        """Выключенная галка даёт цвет integrity=0, а не белый @value."""
+    LINE_LAYERS = (
+        "highway main overview", "highway service overview",
+        "highway main", "highway main layer >=1",
+        "highway main layer <=-1", "highway main tunnel",
+        "highway main bridge",
+    )
+    AREA_LAYERS = ("highway main area", "bridge area")
+    BUFFER_LAYERS = (
+        "highway main", "highway main layer >=1",
+        "highway main layer <=-1",
+    )
+    PALETTE = {
+        "motorway": (255, 121, 0),
+        "trunk": (255, 121, 0),
+        "primary": (255, 154, 55),
+        "primary link": (255, 154, 55),
+        "secondary": (255, 187, 110),
+        "tertiary": (255, 203, 143),
+        "tertiary link": (255, 203, 143),
+        "residential": (255, 219, 176),
+        "unclassified": (255, 219, 176),
+        "service": (255, 235, 209),
+    }
+    BUFFERS = {
+        "main": (255, 121, 0),
+        "intermediate": (255, 187, 110),
+        "minor": (255, 219, 176),
+    }
+
+    @staticmethod
+    def _option(parent, name):
+        if parent is None:
+            return None
+        for option in parent.findall("Option"):
+            if option.get("name") == name:
+                return option
+        return None
+
+    @classmethod
+    def _ddi_expression(cls, layer, prop_name):
+        data = layer.find("data_defined_properties")
+        if data is None:
+            return None
+        option = data.find("Option")
+        properties = cls._option(option, "properties")
+        prop = cls._option(properties, prop_name)
+        expression = cls._option(prop, "expression")
+        return expression.get("value") if expression is not None else None
+
+    @staticmethod
+    def _class_rules(renderer):
+        """Пары (класс, имя символа) из всех правил рендерера."""
+        result = []
+        rules = renderer.find("rules")
+        if rules is None:
+            return result
+
+        def walk(rule, label):
+            name = rule.get("symbol")
+            if name:
+                result.append((label, name))
+            for child in rule.findall("rule"):
+                walk(child, label)
+
+        for top in rules.findall("rule"):
+            label = top.get("label") or top.get("description") or ""
+            walk(top, label)
+        return result
+
+    @staticmethod
+    def _class_key(label):
+        return label.strip().lower().replace("_", " ")
+
+    def _template_root(self):
         import zipfile
         from xml.etree import ElementTree
 
-        from qgis_xtopo.core.resources import template_path
-
         with zipfile.ZipFile(template_path()) as archive:
-            root = ElementTree.fromstring(archive.read("automap.qgs"))
-        names = (
-            "highway main overview", "highway service overview",
-            "highway main", "highway main layer >=1",
-            "highway main layer <=-1", "highway main tunnel",
-            "highway main bridge",
-        )
-        def used_symbols(renderer):
-            """Символы, на которые ссылаются правила рендерера."""
-            result = []
+            return ElementTree.fromstring(archive.read("automap.qgs"))
 
-            def walk(rule):
-                name = rule.get("symbol")
-                if name:
-                    symbol = renderer.find(
-                        f"symbols/symbol[@name='{name}']")
-                    if symbol is not None:
-                        result.append(symbol)
-                for child in rule.findall("rule"):
-                    walk(child)
+    def test_off_branch_uses_class_colours(self):
+        """Снятая галка берёт статический цвет правила, а не один оранжевый."""
+        import re
+        from xml.etree import ElementTree
 
-            rules = renderer.find("rules")
-            if rules is not None:
-                for rule in rules.findall("rule"):
-                    walk(rule)
-            return result
-
+        root = self._template_root()
+        checked = set()
+        found_classes = set()
+        pattern = re.compile(
+            r"IF\(\s*@disable_surface_integrity\s+IS\s+'true'\s*,"
+            r"\s*@value\s*,", re.IGNORECASE)
         for layer in root.iter("maplayer"):
             name = layer.findtext("layername")
-            if name not in names:
+            if name not in self.LINE_LAYERS:
                 continue
-            renderer = layer.find("renderer-v2")
-            self.assertIsNotNone(renderer, name)
-            old = []
-            for symbol in used_symbols(renderer):
-                for option in symbol.iter("Option"):
-                    if option.get("name") != "expression":
+            for renderer in layer.iter("renderer-v2"):
+                symbols_element = renderer.find("symbols")
+                if symbols_element is None:
+                    continue
+                symbols = {
+                    item.get("name"): item
+                    for item in symbols_element.findall("symbol")
+                }
+                for label, symbol_name in self._class_rules(renderer):
+                    key = self._class_key(label)
+                    expected = self.PALETTE.get(key)
+                    if expected is None:
                         continue
-                    value = option.get("value") or ""
-                    if "disable_surface_integrity IS 'true'" in value \
-                            and "@value" in value:
-                        old.append(value[:80])
-            # У плёнки туннеля цвет остаётся статическим белым.
-            if name == "highway main tunnel":
-                self.assertEqual(len(old), 1, name)
-            else:
-                self.assertEqual(old, [], name)
-            text = ElementTree.tostring(renderer, encoding="unicode")
-            self.assertIn("'#ffff7900'", text, name)
+                    symbol = symbols.get(symbol_name)
+                    self.assertIsNotNone(symbol, (name, label))
+                    for symbol_layer in symbol.findall("layer"):
+                        if symbol_layer.get("class") != "SimpleLine":
+                            continue
+                        expression = self._ddi_expression(
+                            symbol_layer, "outlineColor")
+                        if not expression or \
+                                "disable_surface_integrity" not in expression:
+                            continue
+                        checked.add((name, key))
+                        colour = self._option(
+                            symbol_layer.find("Option"), "line_color")
+                        self.assertIsNotNone(colour, (name, label))
+                        parts = colour.get("value").split(",")
+                        if parts[3] != "255":
+                            continue
+                        found_classes.add((name, key))
+                        self.assertEqual(
+                            tuple(int(value) for value in parts[:3]),
+                            expected, (name, label))
+                        self.assertRegex(expression, pattern)
+            text = ElementTree.tostring(layer, encoding="unicode")
+            self.assertIn("#ffffbb6e", text, name)
+            self.assertIn("#ffffdbb0", text, name)
+        self.assertEqual(checked - found_classes, set())
+        for required in (
+            ("highway main", "motorway"),
+            ("highway main", "primary"),
+            ("highway main", "secondary"),
+            ("highway main", "tertiary"),
+            ("highway main", "residential"),
+            ("highway main", "service"),
+            ("highway main overview", "unclassified"),
+            ("highway main tunnel", "tertiary link"),
+            ("highway main bridge", "residential"),
+            ("highway service overview", "service"),
+        ):
+            self.assertIn(required, checked)
+
+    def test_tunnel_film_keeps_static_white(self):
+        """Полупрозрачная плёнка туннеля не получает цвет класса."""
+        import re
+        from xml.etree import ElementTree
+
+        root = self._template_root()
+        films = []
+        for layer in root.iter("maplayer"):
+            if layer.findtext("layername") != "highway main tunnel":
+                continue
+            for renderer in layer.iter("renderer-v2"):
+                symbols_element = renderer.find("symbols")
+                if symbols_element is None:
+                    continue
+                for symbol in symbols_element.findall("symbol"):
+                    for symbol_layer in symbol.findall("layer"):
+                        if symbol_layer.get("class") != "SimpleLine":
+                            continue
+                        expression = self._ddi_expression(
+                            symbol_layer, "outlineColor")
+                        if not expression or \
+                                "disable_surface_integrity" not in expression:
+                            continue
+                        colour = self._option(
+                            symbol_layer.find("Option"), "line_color")
+                        parts = colour.get("value").split(",")
+                        if parts[3] != "255":
+                            films.append((parts, expression))
+        self.assertEqual(len(films), 1)
+        parts, expression = films[0]
+        self.assertEqual(parts[:3], ["255", "255", "255"])
+        self.assertEqual(parts[3], "163")
+        self.assertRegex(
+            expression,
+            re.compile(r"IF\(\s*@disable_surface_integrity\s+IS\s+'true'"
+                       r"\s*,\s*@value\s*,", re.IGNORECASE))
+
+    def test_area_and_label_buffers_use_class_palette(self):
+        """Площади и буферы подписей идут по той же шкале, что и линии."""
+        root = self._template_root()
+        areas = 0
+        for layer in root.iter("maplayer"):
+            name = layer.findtext("layername")
+            if name not in self.AREA_LAYERS:
+                continue
+            for renderer in layer.iter("renderer-v2"):
+                symbols_element = renderer.find("symbols")
+                if symbols_element is None:
+                    continue
+                for symbol in symbols_element.findall("symbol"):
+                    fills = [item for item in symbol.findall("layer")
+                             if item.get("class") == "SimpleFill"]
+                    for symbol_layer in fills[:1]:
+                        expression = self._ddi_expression(
+                            symbol_layer, "fillColor")
+                        self.assertIsNotNone(expression, (name, symbol.get("name")))
+                        self.assertIn(
+                            "disable_surface_integrity IS 'true'", expression)
+                        self.assertIn("ELSE @value", expression)
+                        for colour in (
+                            "#ff7900", "#ff9a37", "#ffbb6e",
+                            "#ffcb8f", "#ffdbb0", "#ffebd1",
+                        ):
+                            self.assertIn(colour, expression, name)
+                        self.assertIn("#ffffbb6e", expression, name)
+                        areas += 1
+        self.assertGreaterEqual(areas, 6)
+
+        buffers = 0
+        for layer in root.iter("maplayer"):
+            name = layer.findtext("layername")
+            if name not in self.BUFFER_LAYERS:
+                continue
+            for labeling in layer.iter("labeling"):
+                rules = labeling.find("rules")
+                if rules is None:
+                    continue
+                for top in rules.findall("rule"):
+                    description = (top.get("description") or "").lower()
+                    expected = self.BUFFERS.get(description)
+                    if expected is None:
+                        continue
+                    elements = list(top.iter("text-buffer"))
+                    self.assertTrue(elements, (name, description))
+                    for buffer in elements:
+                        parts = buffer.get("bufferColor").split(",")
+                        self.assertEqual(
+                            tuple(int(value) for value in parts[:3]),
+                            expected, (name, description))
+                    buffers += 1
+        self.assertGreaterEqual(buffers, 9)
 
     def test_toggle_sets_project_variable(self):
         from qgis_xtopo.gui.projectpanel import (
