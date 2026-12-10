@@ -1103,6 +1103,71 @@ class SurfaceIntegrityToggleTest(unittest.TestCase):
             text = ElementTree.tostring(renderer, encoding="unicode")
             self.assertIn("'#ffff7900'", text, name)
 
+    def test_label_halos_use_integrity_zero_colour(self):
+        """Снятая галка даёт обводке подписей цвет полотна."""
+        import zipfile
+        from xml.etree import ElementTree
+
+        from qgis_xtopo.core.resources import template_path
+
+        names = (
+            "highway main", "highway main layer >=1",
+            "highway main layer <=-1",
+        )
+        with zipfile.ZipFile(template_path()) as archive:
+            root = ElementTree.fromstring(archive.read("automap.qgs"))
+        parents = {
+            child: parent
+            for parent in root.iter()
+            for child in parent
+        }
+
+        def is_pedestrian(rule):
+            """Пешеходные дороги не красятся по integrity."""
+            node = rule
+            while node is not None:
+                text = " ".join(filter(None, (
+                    node.get("filter"), node.get("description"))))
+                if "pedestrian" in text:
+                    return True
+                node = parents.get(node)
+            return False
+
+        checked = 0
+        for layer in root.iter("maplayer"):
+            name = layer.findtext("layername")
+            if name not in names:
+                continue
+            layer_checked = 0
+            for rule in layer.iter("rule"):
+                settings = rule.find("settings")
+                if settings is None:
+                    continue
+                dd = settings.find("dd_properties")
+                props = dd.find(".//Option[@name='properties']") \
+                    if dd is not None else None
+                if props is None:
+                    continue
+                for prop in props:
+                    if prop.get("name") != "BufferColor":
+                        continue
+                    values = {
+                        item.get("name"): item.get("value")
+                        for item in prop
+                    }
+                    if values.get("active") != "true":
+                        continue
+                    if is_pedestrian(rule):
+                        continue
+                    self.assertNotIn("@value", values.get("expression", ""),
+                                     name)
+                    self.assertIn("'#ffff7900'",
+                                  values.get("expression", ""), name)
+                    layer_checked += 1
+            self.assertGreater(layer_checked, 0, name)
+            checked += layer_checked
+        self.assertGreater(checked, 0)
+
     def test_toggle_sets_project_variable(self):
         from qgis_xtopo.gui.projectpanel import (
             set_surface_integrity_coloring, surface_integrity_coloring,
