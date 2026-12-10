@@ -241,13 +241,14 @@
 - **Цвет halo повторяет полотно.** В слоях `highway main`,
   `highway main layer >=1` и `highway main layer <=-1` свойство
   `BufferColor` подписей считается тем же выражением, что и заливка
-  дороги: при `disable_surface_integrity='true'` — `#ff7900`, иначе —
-  по `highway_integrity` (`≤2` — `#ff7900`, `=3` — `#ffbb6e`, `≤10` —
+  дороги: при `disable_surface_integrity='true'` — статический `@value`
+  класса (`#ff7900`, `#ffbc80` или `#ffffff`), иначе — по
+  `highway_integrity` (`≤2` — `#ff7900`, `=3` — `#ffbb6e`, `≤10` —
   `#ffdbb0`). Пешеходные дороги не красятся по integrity, их halo
   остаётся статическим. Мостовые подписи (`highway main bridge names`)
   живут до 1:20000 на белой поверхности моста и сохраняют `#f3f3f3`;
   туннельная плёнка — тоже белая. Проверка —
-  `SurfaceIntegrityToggleTest.test_label_halos_use_integrity_zero_colour`
+  `SurfaceIntegrityToggleTest.test_label_halos_use_static_colour`
   в `tests/test_terrain_and_styles.py`.
 
 ## Линия подписи вдоль полигона

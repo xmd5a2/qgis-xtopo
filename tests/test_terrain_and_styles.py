@@ -1045,8 +1045,8 @@ class SurfaceIntegrityToggleTest(unittest.TestCase):
         # Старый проект без переменной: шаблон красит дороги, как раньше.
         self.assertTrue(surface_integrity_coloring(self.project))
 
-    def test_off_branch_uses_integrity_zero_colour(self):
-        """Выключенная галка даёт цвет integrity=0, а не белый @value."""
+    def test_off_branch_uses_static_colour(self):
+        """Выключенная галка возвращает статические цвета классов."""
         import zipfile
         from xml.etree import ElementTree
 
@@ -1060,51 +1060,21 @@ class SurfaceIntegrityToggleTest(unittest.TestCase):
             "highway main layer <=-1", "highway main tunnel",
             "highway main bridge",
         )
-        def used_symbols(renderer):
-            """Символы, на которые ссылаются правила рендерера."""
-            result = []
-
-            def walk(rule):
-                name = rule.get("symbol")
-                if name:
-                    symbol = renderer.find(
-                        f"symbols/symbol[@name='{name}']")
-                    if symbol is not None:
-                        result.append(symbol)
-                for child in rule.findall("rule"):
-                    walk(child)
-
-            rules = renderer.find("rules")
-            if rules is not None:
-                for rule in rules.findall("rule"):
-                    walk(rule)
-            return result
-
         for layer in root.iter("maplayer"):
             name = layer.findtext("layername")
             if name not in names:
                 continue
             renderer = layer.find("renderer-v2")
             self.assertIsNotNone(renderer, name)
-            old = []
-            for symbol in used_symbols(renderer):
-                for option in symbol.iter("Option"):
-                    if option.get("name") != "expression":
-                        continue
-                    value = option.get("value") or ""
-                    if "disable_surface_integrity IS 'true'" in value \
-                            and "@value" in value:
-                        old.append(value[:80])
-            # У плёнки туннеля цвет остаётся статическим белым.
-            if name == "highway main tunnel":
-                self.assertEqual(len(old), 1, name)
-            else:
-                self.assertEqual(old, [], name)
             text = ElementTree.tostring(renderer, encoding="unicode")
-            self.assertIn("'#ffff7900'", text, name)
+            self.assertIn("disable_surface_integrity IS 'true',@value",
+                          text, name)
+            self.assertNotIn(
+                "disable_surface_integrity IS 'true','#ffff7900'",
+                text, name)
 
-    def test_label_halos_use_integrity_zero_colour(self):
-        """Снятая галка даёт обводке подписей цвет полотна."""
+    def test_label_halos_use_static_colour(self):
+        """Снятая галка даёт обводке подписей цвет класса полотна."""
         import zipfile
         from xml.etree import ElementTree
 
@@ -1116,33 +1086,12 @@ class SurfaceIntegrityToggleTest(unittest.TestCase):
         )
         with zipfile.ZipFile(template_path()) as archive:
             root = ElementTree.fromstring(archive.read("automap.qgs"))
-        parents = {
-            child: parent
-            for parent in root.iter()
-            for child in parent
-        }
-
-        def is_pedestrian(rule):
-            """Пешеходные дороги не красятся по integrity."""
-            node = rule
-            while node is not None:
-                text = " ".join(filter(None, (
-                    node.get("filter"), node.get("description"))))
-                if "pedestrian" in text:
-                    return True
-                node = parents.get(node)
-            return False
-
         checked = 0
         for layer in root.iter("maplayer"):
             name = layer.findtext("layername")
             if name not in names:
                 continue
-            layer_checked = 0
-            for rule in layer.iter("rule"):
-                settings = rule.find("settings")
-                if settings is None:
-                    continue
+            for settings in layer.iter("settings"):
                 dd = settings.find("dd_properties")
                 props = dd.find(".//Option[@name='properties']") \
                     if dd is not None else None
@@ -1157,15 +1106,12 @@ class SurfaceIntegrityToggleTest(unittest.TestCase):
                     }
                     if values.get("active") != "true":
                         continue
-                    if is_pedestrian(rule):
-                        continue
-                    self.assertNotIn("@value", values.get("expression", ""),
-                                     name)
-                    self.assertIn("'#ffff7900'",
-                                  values.get("expression", ""), name)
-                    layer_checked += 1
-            self.assertGreater(layer_checked, 0, name)
-            checked += layer_checked
+                    expression = values.get("expression", "")
+                    self.assertIn("@value", expression, name)
+                    self.assertNotIn(
+                        "disable_surface_integrity IS 'true','#ffff7900'",
+                        expression, name)
+                    checked += 1
         self.assertGreater(checked, 0)
 
     def test_toggle_sets_project_variable(self):
