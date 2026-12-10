@@ -66,6 +66,9 @@
 - `core/peak_placement.py` — правило проверки пиков;
   `core/peak_filter.py` — его применение к слою `peak`;
   `core/underwater.py` — удаление подводных вершин и вулканов.
+- `core/volcano_names.py` — правила названий грязевых вулканов;
+  `core/mud_volcano.py` — перенос в `volcano_dirt` и нормализация
+  `dirt`/`mud` → `mud_volcano`.
 - `core/bridge_icons.py` — точки значков мостов из линий;
   `core/poi_icons.py` — вытеснение значков.
 - `core/label_cache.py` — кэш линий подписи;

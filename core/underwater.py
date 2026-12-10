@@ -137,8 +137,13 @@ def _filter_layer(path, index, geometries, cancel=None):
             if geometry is None or geometry.IsEmpty():
                 continue
             if volcano_type is not None:
-                value = str(feature.GetField(volcano_type) or "").strip().lower()
-                if value == "submarine":
+                value = str(feature.GetField(volcano_type) or "").strip()
+                values = {
+                    part.strip().lower()
+                    for part in value.split(";")
+                    if part.strip()
+                }
+                if "submarine" in values:
                     underwater.append(feature.GetFID())
                     continue
             if _contains_point(index, geometries, geometry):

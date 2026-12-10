@@ -99,6 +99,13 @@
   Парсятся и значения с единицами (`9.9 m`). Проверки —
   `PeakHillConversionTest` и `PeakHillStageOrderTest` в
   `tests/test_pipeline_logic.py`.
+- **Грязевые вулканы переносятся в коричневый слой.** После
+  `peak_hills` шаг `core/mud_volcano.py` переносит объекты с
+  `volcano:type=dirt`/`mud_volcano`, а также вулканы без типа с
+  «грязевым» именем, в `volcano_dirt.sqlite` вместе с центроидами и
+  заменяет `dirt`/`mud` на `mud_volcano`.  Имена чистит
+  `core/poi_names.py` по правилам `core/volcano_names.py`.  Проверка —
+  `MudVolcanoTest` в `tests/test_pipeline_logic.py`.
 - **Подводные вершины и вулканы удаляются после береговой линии.**
   `core/underwater.py` проверяет точки слоёв `peak`, `volcano` и
   `volcano_dirt` (включая `*_centroids`) по полигонам `water_dissolved`/

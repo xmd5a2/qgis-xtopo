@@ -21,8 +21,8 @@ from qgis_xtopo.core.project import (
     begin_staging, commit_staging, discard_staging,
 )
 from qgis_xtopo.core import (
-    field_subset, highway_integrity, oneway, poi_names, riverbank_names,
-    road_packing, stream_drying,
+    field_subset, highway_integrity, mud_volcano, oneway, poi_names,
+    riverbank_names, road_packing, stream_drying, volcano_names,
 )
 from qgis_xtopo.core.query_recipes import RECIPES, recipe_for
 from qgis_xtopo.core.resources import query_names, read_query
@@ -474,6 +474,10 @@ class UnderwaterTest(unittest.TestCase):
                 {"@id": "node/6", "name": "Tagged submarine",
                  "ele": "1000", "volcano:type": "submarine",
                  "x": 3.0, "y": 3.0},
+                {"@id": "node/7", "name": "Mud submarine",
+                 "ele": "1000",
+                 "volcano:type": "mud_volcano;submarine",
+                 "x": 3.2, "y": 3.2},
             ])
             self._write_points(
                 config.vector_dir / "volcano_centroids.sqlite",
@@ -482,7 +486,7 @@ class UnderwaterTest(unittest.TestCase):
                   "ele": "-1600", "x": 0.6, "y": 0.6}],
             )
 
-            self.assertEqual(remove_underwater(config), 4)
+            self.assertEqual(remove_underwater(config), 5)
             self.assertEqual(
                 self._identifiers(config.vector_dir / "peak.sqlite"),
                 {"node/2", "node/3"},
@@ -542,6 +546,294 @@ class UnderwaterTest(unittest.TestCase):
             self.assertEqual(
                 self._identifiers(config.vector_dir / "peak.sqlite"),
                 {"node/2", "node/3"},
+            )
+
+
+class MudVolcanoTest(unittest.TestCase):
+    """Грязевые вулканы: тип по имени, перенос и нормализация."""
+
+    FIELDS = ("@id", "name", "name:en", "volcano:type")
+
+    @staticmethod
+    def _write(path, layer_name, rows, geometry_type=ogr.wkbUnknown):
+        ogr.UseExceptions()
+        path.unlink(missing_ok=True)
+        dataset = ogr.GetDriverByName("SQLite").CreateDataSource(str(path))
+        srs = osr.SpatialReference()
+        srs.ImportFromEPSG(4326)
+        layer = dataset.CreateLayer(layer_name, srs, geometry_type)
+        for name in MudVolcanoTest.FIELDS:
+            layer.CreateField(ogr.FieldDefn(name, ogr.OFTString))
+        for row in rows:
+            feature = ogr.Feature(layer.GetLayerDefn())
+            for name in MudVolcanoTest.FIELDS:
+                if row.get(name) is not None:
+                    feature.SetField(name, str(row[name]))
+            x = row.get("x", 0.0)
+            y = row.get("y", 0.0)
+            if row.get("polygon"):
+                ring = ogr.Geometry(ogr.wkbLinearRing)
+                for dx, dy in ((0, 0), (0.2, 0), (0.2, 0.2),
+                               (0, 0.2), (0, 0)):
+                    ring.AddPoint_2D(x + dx, y + dy)
+                geometry = ogr.Geometry(ogr.wkbPolygon)
+                geometry.AddGeometry(ring)
+            else:
+                geometry = ogr.Geometry(ogr.wkbPoint)
+                geometry.AddPoint_2D(x, y)
+            feature.SetGeometry(geometry)
+            layer.CreateFeature(feature)
+        dataset = None
+
+    @staticmethod
+    def _rows(path):
+        dataset = ogr.Open(str(path))
+        try:
+            layer = dataset.GetLayer(0)
+            definition = layer.GetLayerDefn()
+            names = [
+                definition.GetFieldDefn(index).GetName()
+                for index in range(definition.GetFieldCount())
+            ]
+            return [
+                {name: feature.GetField(name) for name in names}
+                for feature in layer
+            ]
+        finally:
+            dataset = None
+
+    @staticmethod
+    def _config(directory, queries):
+        config = Config(
+            qgis_projects_dir=directory, project_name="mud-volcano"
+        )
+        config.ensure_directories()
+        return SimpleNamespace(
+            vector_dir=config.vector_dir, array_queries=list(queries)
+        )
+
+    def test_rules_recognize_and_clean_names(self):
+        for name in (
+            "Грязевой вулкан Тиздар",
+            "Mud volcano",
+            "Palçıq vulkanı",
+            "Volcán de lodo",
+            "Schlammvulkan",
+            "泥火山",
+            "گل‌فشان",
+            "ტალახის ვულკანი",
+        ):
+            self.assertTrue(
+                volcano_names.is_mud_volcano_name(name), name
+            )
+        for name in ("Ключевская сопка", "Грязевая гора",
+                     "Muddy Creek Volcano"):
+            self.assertFalse(
+                volcano_names.is_mud_volcano_name(name), name
+            )
+
+        self.assertEqual(
+            volcano_names.clean_mud_volcano_name(
+                "Грязевой вулкан Тиздар"
+            ),
+            "Тиздар",
+        )
+        self.assertEqual(
+            volcano_names.clean_mud_volcano_name(
+                "Малый грязевой вулкан Пугачево"
+            ),
+            "Малый грязевой вулкан Пугачево",
+        )
+        self.assertEqual(
+            volcano_names.clean_mud_volcano_name(
+                "Южно-Сахалинский грязевой вулкан"
+            ),
+            "Южно-Сахалинский",
+        )
+        self.assertEqual(
+            volcano_names.clean_mud_volcano_name("Mud volcano"), ""
+        )
+        self.assertEqual(
+            volcano_names.clean_mud_volcano_name("Mud volcano (active)"),
+            "",
+        )
+        self.assertEqual(
+            volcano_names.clean_mud_volcano_name("Mud volcano (Tizdar)"),
+            "Tizdar",
+        )
+        self.assertEqual(
+            volcano_names.clean_mud_volcano_name("Mud Volcano 1"),
+            "Mud Volcano 1",
+        )
+        self.assertEqual(
+            volcano_names.clean_mud_volcano_name(
+                "Erin Bouffe Mud Volcano"
+            ),
+            "Erin Bouffe",
+        )
+        self.assertEqual(
+            volcano_names.clean_mud_volcano_name(
+                "Vulcanii noroioși de la Pâclele Mici"
+            ),
+            "Pâclele Mici",
+        )
+
+    def test_dirt_is_normalized_to_mud_volcano(self):
+        self.assertTrue(volcano_names.is_mud_type("dirt"))
+        self.assertTrue(volcano_names.is_mud_type("Mud_Volcano"))
+        self.assertFalse(volcano_names.is_mud_type("scoria"))
+        self.assertEqual(
+            volcano_names.normalize_mud_type("dirt"), "mud_volcano"
+        )
+        self.assertEqual(
+            volcano_names.normalize_mud_type("mud;submarine"),
+            "mud_volcano;submarine",
+        )
+
+    def test_mud_volcanoes_move_with_their_centroids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = self._config(
+                directory, ["volcano", "volcano_dirt"]
+            )
+            rows = [
+                {"@id": "node/1", "name": "Грязевой вулкан Тиздар"},
+                {"@id": "node/2", "name": "Mud volcano"},
+                {"@id": "node/3", "name": "Ключевская сопка"},
+                {"@id": "node/4", "name": "X", "volcano:type": "dirt"},
+                {"@id": "node/5", "name": "Y", "volcano:type": "scoria"},
+                {"@id": "node/6", "name": "Palçıq vulkanı",
+                 "volcano:type": ""},
+                {"@id": "node/7", "name": "Z",
+                 "volcano:type": "mud_volcano"},
+            ]
+            self._write(
+                config.vector_dir / "volcano.sqlite", "volcano", rows
+            )
+            self._write(
+                config.vector_dir / "volcano_centroids.sqlite",
+                "volcano_centroids", rows, geometry_type=ogr.wkbPoint,
+            )
+            dirt = [rows[3], rows[6]]
+            self._write(
+                config.vector_dir / "volcano_dirt.sqlite",
+                "volcano_dirt", dirt,
+            )
+            self._write(
+                config.vector_dir / "volcano_dirt_centroids.sqlite",
+                "volcano_dirt_centroids", dirt, geometry_type=ogr.wkbPoint,
+            )
+
+            stats = mud_volcano.reclassify(config)
+            self.assertEqual(stats["moved"], 5)
+            self.assertEqual(
+                {row["@id"] for row in self._rows(
+                    config.vector_dir / "volcano.sqlite"
+                )},
+                {"node/3", "node/5"},
+            )
+            dirt_rows = self._rows(
+                config.vector_dir / "volcano_dirt.sqlite"
+            )
+            self.assertEqual(
+                {row["@id"] for row in dirt_rows},
+                {"node/1", "node/2", "node/4", "node/6", "node/7"},
+            )
+            self.assertEqual(
+                {row["volcano:type"] for row in dirt_rows},
+                {"mud_volcano"},
+            )
+            centroid_rows = self._rows(
+                config.vector_dir / "volcano_dirt_centroids.sqlite"
+            )
+            self.assertEqual(
+                {row["@id"] for row in centroid_rows},
+                {"node/1", "node/2", "node/4", "node/6", "node/7"},
+            )
+            self.assertEqual(
+                {row["volcano:type"] for row in centroid_rows},
+                {"mud_volcano"},
+            )
+
+    def test_missing_centroids_are_created(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = self._config(directory, ["volcano"])
+            self._write(
+                config.vector_dir / "volcano.sqlite", "volcano", [
+                    {"@id": "node/1", "name": "Mud volcano"},
+                    {"@id": "way/2", "name": "Грязевой вулкан",
+                     "polygon": True, "x": 1.0, "y": 1.0},
+                    {"@id": "node/3", "name": "Ключевская сопка"},
+                ],
+            )
+            stats = mud_volcano.reclassify(config)
+            self.assertEqual(stats["moved"], 2)
+            self.assertEqual(stats["centroids"], 2)
+            self.assertTrue(
+                (config.vector_dir / "volcano_dirt.sqlite").exists()
+            )
+            centroids = self._rows(
+                config.vector_dir / "volcano_dirt_centroids.sqlite"
+            )
+            self.assertEqual(
+                {row["@id"] for row in centroids}, {"node/1", "way/2"}
+            )
+
+    def test_only_dirt_layer_normalizes_type(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = self._config(directory, ["volcano_dirt"])
+            rows = [
+                {"@id": "node/1", "name": "Mud volcano",
+                 "volcano:type": "dirt"},
+                {"@id": "node/2", "name": "X",
+                 "volcano:type": "mud"},
+                {"@id": "node/3", "name": "Y",
+                 "volcano:type": "mud_volcano"},
+            ]
+            self._write(
+                config.vector_dir / "volcano_dirt.sqlite",
+                "volcano_dirt", rows,
+            )
+            self._write(
+                config.vector_dir / "volcano_dirt_centroids.sqlite",
+                "volcano_dirt_centroids", rows, geometry_type=ogr.wkbPoint,
+            )
+            stats = mud_volcano.reclassify(config)
+            self.assertEqual(stats["moved"], 0)
+            self.assertEqual(stats["normalized"], 4)
+            self.assertEqual(
+                {row["volcano:type"] for row in self._rows(
+                    config.vector_dir / "volcano_dirt.sqlite"
+                )},
+                {"mud_volcano"},
+            )
+
+    def test_poi_names_clean_mud_volcano_layer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = self._config(directory, ["volcano_dirt"])
+            self._write(
+                config.vector_dir / "volcano_dirt.sqlite",
+                "volcano_dirt", [
+                    {"@id": "node/1", "name": "Грязевой вулкан Тиздар"},
+                    {"@id": "node/2", "name": "Mud volcano"},
+                    {"@id": "node/3",
+                     "name": "Малый грязевой вулкан Пугачево"},
+                ],
+            )
+            stats = poi_names.apply(config.vector_dir)
+            self.assertEqual(stats["changed"], 2)
+            rows = self._rows(
+                config.vector_dir / "volcano_dirt.sqlite"
+            )
+            self.assertEqual(rows[0]["name"], "Тиздар")
+            self.assertIsNone(rows[1]["name"])
+            self.assertEqual(
+                rows[2]["name"], "Малый грязевой вулкан Пугачево"
+            )
+            self.assertEqual(
+                rows[0]["name_original"], "Грязевой вулкан Тиздар"
+            )
+            self.assertEqual(
+                rows[1]["name_original"], "Mud volcano"
             )
 
 
@@ -8837,6 +9129,8 @@ class PoiNameTest(unittest.TestCase):
         self.assertTrue(poi_names.enabled(config("camp_site")))
         self.assertTrue(poi_names.enabled(config("spring")))
         self.assertTrue(poi_names.enabled(config("peak")))
+        self.assertTrue(poi_names.enabled(config("volcano")))
+        self.assertTrue(poi_names.enabled(config("volcano_dirt")))
         self.assertFalse(poi_names.enabled(config("highway_main")))
         self.assertFalse(poi_names.enabled(config()))
 

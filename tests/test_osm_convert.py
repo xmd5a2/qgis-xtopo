@@ -241,6 +241,42 @@ class OsmConvertTest(unittest.TestCase):
         selected = filter_features(features, query)
         self.assertEqual(len(selected), 2)
 
+    def test_volcano_dirt_query_includes_mud_volcano(self):
+        root = Path(__file__).resolve().parents[1] / "resources/queries"
+        query = (root / "volcano_dirt.txt").read_text(encoding="utf-8")
+        features = [
+            {"properties": {"@type": "node", "natural": "volcano",
+                            "volcano:type": "dirt"},
+             "geometry": {"type": "Point"}},
+            {"properties": {"@type": "node", "natural": "volcano",
+                            "volcano:type": "mud_volcano"},
+             "geometry": {"type": "Point"}},
+            {"properties": {"@type": "way", "natural": "volcano",
+                            "volcano:type": "mud_volcano"},
+             "geometry": {"type": "Polygon"}},
+            {"properties": {"@type": "relation", "natural": "volcano",
+                            "volcano:type": "mud_volcano"},
+             "geometry": {"type": "MultiPolygon"}},
+            {"properties": {"@type": "node", "natural": "volcano",
+                            "volcano:type": "scoria"},
+             "geometry": {"type": "Point"}},
+        ]
+        selected = filter_features(features, query)
+        self.assertEqual(
+            [feature["properties"]["@type"] for feature in selected],
+            ["node", "node", "way", "relation"],
+        )
+
+        # volcano.txt намеренно оставляет mud_volcano: если выбран только
+        # этот слой, post-шаг перенесёт объект в коричневый слой, а не
+        # потеряет его.
+        regular = (root / "volcano.txt").read_text(encoding="utf-8")
+        selected = filter_features(features, regular)
+        self.assertEqual(
+            [feature["properties"]["@type"] for feature in selected],
+            ["node", "way", "relation", "node"],
+        )
+
     def test_island_query_includes_archipelago(self):
         """Острова, сгруппированные в relation, тоже должны попадать в слой.
 

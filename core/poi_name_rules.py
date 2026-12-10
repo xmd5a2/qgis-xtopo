@@ -935,6 +935,14 @@ def clean_name_and_capacity(value, kind):
     text = " ".join(str(value).split())
     if not text:
         return "", None
+    if kind == "volcano_dirt":
+        # У грязевого вулкана типовой оборот — описание, а не имя:
+        # «Грязевой вулкан Тиздар» → «Тиздар».  Зависимое прилагательное
+        # («Малый грязевой вулкан Пугачево») оборот сохраняет.  Импорт
+        # внутри ветки: poi_name_rules загружается и отдельным файлом
+        # в tools/poi_names_report.py, где пакетного контекста нет.
+        from .volcano_names import clean_mud_volcano_name
+        return clean_mud_volcano_name(text), None
     if kind == "peak":
         # У вершины описание площадки снимается, а имя горы остаётся:
         # «Смотровая площадка на горе Тюнектепе» → «Тюнектепе».

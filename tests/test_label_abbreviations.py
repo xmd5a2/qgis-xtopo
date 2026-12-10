@@ -56,6 +56,26 @@ class LabelAbbreviationTests(unittest.TestCase):
             "format_glacier_name(format_peak_pass_name('%s'), 'ru')" % name
         )
 
+    def test_mud_volcano_type_phrase_is_removed(self):
+        self.assertEqual(
+            self._evaluate(
+                "format_volcano_dirt_name('Грязевой вулкан Тиздар')"
+            ),
+            "Тиздар",
+        )
+        self.assertEqual(
+            self._evaluate(
+                "format_volcano_dirt_name('Mud volcano')"
+            ),
+            "",
+        )
+        self.assertEqual(
+            self._evaluate(
+                "format_volcano_dirt_name('Малый грязевой вулкан Пугачево')"
+            ),
+            "Малый грязевой вулкан Пугачево",
+        )
+
     def test_water_type_words_are_shortened(self):
         """Типовые слова водных объектов сокращаются в любом месте."""
         self.assertEqual(self.water("река Адегой"), "р. Адегой")

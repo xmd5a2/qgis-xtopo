@@ -1818,6 +1818,35 @@ class LabelPriorityTest(unittest.TestCase):
             self.assertGreater(min(self._priorities(name)), peak)
 
 
+class VolcanoStyleTest(unittest.TestCase):
+    """Грязевые вулканы рисуются коричневой иконкой, обычные — красной."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.layers = {
+            layer.findtext("layername"): layer
+            for layer in _template_root().iter("maplayer")
+        }
+
+    def _icons(self, name):
+        layer = self.layers.get(name)
+        self.assertIsNotNone(layer, f"в шаблоне нет слоя {name}")
+        return {
+            option.get("value")
+            for option in layer.iter("Option")
+            if option.get("name") == "name"
+            and str(option.get("value", "")).endswith(".svg")
+        }
+
+    def test_mud_volcano_layer_uses_brown_icon(self):
+        self.assertIn(
+            "../icons/volcano_dirt.svg", self._icons("volcano dirt")
+        )
+
+    def test_regular_volcano_layer_uses_red_icon(self):
+        self.assertIn("../icons/volcano.svg", self._icons("volcano"))
+
+
 class LabelHaloTest(unittest.TestCase):
     """Обводки подписей: прозрачность, цвет и размер."""
 

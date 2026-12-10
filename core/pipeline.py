@@ -9,8 +9,9 @@ from pathlib import Path
 from . import (
     admin_relations, area_field, bridge_icons, cemetery_icons, coastline,
     dem_sources, disk_space, field_subset, gdal_log, highway_integrity,
-    i18n, icon_angles, label_cache, oneway, osm_convert, osmium_tool,
-    peak_filter, peak_hills, poi_icons, poi_names, polygon_overlaps, project,
+    i18n, icon_angles, label_cache, mud_volcano, oneway, osm_convert,
+    osmium_tool, peak_filter, peak_hills, poi_icons, poi_names,
+    polygon_overlaps, project,
     render_fields, riverbank_names, road_packing, sources,
     spatialite, station_icons, stream_drying, terrain, underwater,
 )
@@ -5126,6 +5127,28 @@ def run_project(config, progress=None, cancel=None, percent=None, status=None):
         finally:
             gdal_log.LOG.restore()
         timings.add_stage("пики → холмы", time.monotonic() - started)
+        if mud_volcano.enabled(config):
+            report("Грязевые вулканы")
+            started = time.monotonic()
+            gdal_log.LOG.install()
+            try:
+                stats = mud_volcano.reclassify(config, cancel=cancel)
+                if stats.get("moved") or stats.get("normalized"):
+                    report(i18n.trf(
+                        "Грязевые вулканы: перенесено {}, тип исправлен у {}",
+                        stats.get("moved", 0), stats.get("normalized", 0),
+                    ))
+            except InterruptedError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - карта не должна страдать
+                report(i18n.trf(
+                    "WARNING: грязевые вулканы: {}; шаг пропущен", exc,
+                ))
+            finally:
+                gdal_log.LOG.restore()
+            timings.add_stage(
+                "грязевые вулканы", time.monotonic() - started,
+            )
         # Сторона общих границ требует полных отношений стран из API OSM:
         # это сеть, и она не зависит от пересечений полигонов.  Этап идёт
         # в своём потоке и перекрывается береговой линией и пересечениями;

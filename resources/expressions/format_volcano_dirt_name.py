@@ -1,13 +1,19 @@
 from qgis.core import *
 from qgis.gui import *
-import re
+
+try:
+    from qgis_xtopo.core.volcano_names import clean_mud_volcano_name
+except Exception:  # noqa: BLE001 - выражение не должно ломать шаблон
+    def clean_mud_volcano_name(value):
+        return "" if value is None else value
+
 
 @qgsfunction(args='auto', group='Custom')
 def format_volcano_dirt_name(name, feature, parent):
-    n = name
-    if n.lower() == 'грязевой вулкан': n = ''
-    if n.lower() == 'грязевая сопка': n = ''
-    if 'грязевой вулкан' in n.lower(): n = re.sub("грязевой вулкан","гряз. вулкан", n, flags=re.IGNORECASE)
-    if 'грязевая сопка' in n.lower(): n = re.sub("грязевая сопка","гряз. сопка", n, flags=re.IGNORECASE)
+    """Подпись грязевого вулкана без типового оборота.
 
-    return n
+    Основная чистка выполняется при подготовке данных; выражение
+    остаётся страховкой для уже собранных проектов и повторяет те же
+    правила, включая исключение для «Малый грязевой вулкан Пугачево».
+    """
+    return clean_mud_volcano_name(name)
