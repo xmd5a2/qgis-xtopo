@@ -71,6 +71,9 @@
   `dirt`/`mud` → `mud_volcano`.
 - `core/bridge_icons.py` — точки значков мостов из линий;
   `core/poi_icons.py` — вытеснение значков.
+- `core/lifecycle.py` — перенос `abandoned:key`/`disused:key` в поля
+  `key`/`abandoned`/`disused`, которые читает шаблон (шаг `lifecycle`
+  в рецепте `building`).
 - `core/label_cache.py` — кэш линий подписи;
   `core/road_packing.py` — слияние и упаковка линий и площадей.
 - `core/cpu.py` — число потоков; `core/disk_space.py` — свободное место на

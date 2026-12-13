@@ -5,4 +5,7 @@ relation["amenity"="place_of_worship"]["religion"="muslim"]["ruins"!~".*"]["aban
 node["disused:amenity"="place_of_worship"]["religion"="muslim"]["ruins"!~".*"]["abandoned"!~".*"];
 way["disused:amenity"="place_of_worship"]["religion"="muslim"]["ruins"!~".*"]["abandoned"!~".*"];
 relation["disused:amenity"="place_of_worship"]["religion"="muslim"]["ruins"!~".*"]["abandoned"!~".*"];
+node["abandoned:amenity"="place_of_worship"]["religion"="muslim"]["ruins"!~".*"]["abandoned"!~".*"];
+way["abandoned:amenity"="place_of_worship"]["religion"="muslim"]["ruins"!~".*"]["abandoned"!~".*"];
+relation["abandoned:amenity"="place_of_worship"]["religion"="muslim"]["ruins"!~".*"]["abandoned"!~".*"];
 );

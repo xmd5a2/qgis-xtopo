@@ -1,4 +1,8 @@
 (
+way["abandoned:building"]["abandoned:building"!="no"]["layer"!="-1"]["layer"!="-2"]["layer"!="-3"]["layer"!="-4"]["layer"!="-5"];
+relation["abandoned:building"]["abandoned:building"!="no"]["layer"!="-1"]["layer"!="-2"]["layer"!="-3"]["layer"!="-4"]["layer"!="-5"];
+way["disused:building"]["disused:building"!="no"]["layer"!="-1"]["layer"!="-2"]["layer"!="-3"]["layer"!="-4"]["layer"!="-5"];
+relation["disused:building"]["disused:building"!="no"]["layer"!="-1"]["layer"!="-2"]["layer"!="-3"]["layer"!="-4"]["layer"!="-5"];
 way["building"]["layer"!="-1"]["layer"!="-2"]["layer"!="-3"]["layer"!="-4"]["layer"!="-5"];
 relation["building"]["layer"!="-1"]["layer"!="-2"]["layer"!="-3"]["layer"!="-4"]["layer"!="-5"];
 way["tower:type"="cooling"];

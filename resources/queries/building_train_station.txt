@@ -1,4 +1,6 @@
 (
 way["building"="train_station"];
 relation["building"="train_station"];
+way["railway"="station"]["building"="yes"];
+relation["railway"="station"]["building"="yes"];
 );

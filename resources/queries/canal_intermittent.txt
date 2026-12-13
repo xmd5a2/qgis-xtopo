@@ -1,4 +1,6 @@
 (
 way["waterway"="canal"]["intermittent"="yes"];
 relation["waterway"="canal"]["intermittent"="yes"];
+way["waterway"="canal"]["seasonal"="yes"];
+relation["waterway"="canal"]["seasonal"="yes"];
 );

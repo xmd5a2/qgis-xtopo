@@ -5,4 +5,7 @@ relation["amenity"="place_of_worship"]["religion"="christian"]["ruins"!~".*"]["a
 node["disused:amenity"="place_of_worship"]["religion"="christian"]["ruins"!~".*"]["abandoned"!~".*"]["level"!~".*"];
 way["disused:amenity"="place_of_worship"]["religion"="christian"]["ruins"!~".*"]["abandoned"!~".*"];
 relation["disused:amenity"="place_of_worship"]["religion"="christian"]["ruins"!~".*"]["abandoned"!~".*"];
+node["abandoned:amenity"="place_of_worship"]["religion"="christian"]["ruins"!~".*"]["abandoned"!~".*"]["level"!~".*"];
+way["abandoned:amenity"="place_of_worship"]["religion"="christian"]["ruins"!~".*"]["abandoned"!~".*"];
+relation["abandoned:amenity"="place_of_worship"]["religion"="christian"]["ruins"!~".*"]["abandoned"!~".*"];
 );

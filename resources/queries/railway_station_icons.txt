@@ -1,4 +1,8 @@
 (
 node["railway"="station"]["subway"!="yes"]["station"!="subway"]["abandoned"!="yes"]["disused"!="yes"];
 way["railway"="station"]["subway"!="yes"]["station"!="subway"]["abandoned"!="yes"]["disused"!="yes"];
+node["abandoned:railway"="station"]["subway"!="yes"]["station"!="subway"];
+way["abandoned:railway"="station"]["subway"!="yes"]["station"!="subway"];
+node["disused:railway"="station"]["subway"!="yes"]["station"!="subway"];
+way["disused:railway"="station"]["subway"!="yes"]["station"!="subway"];
 );

@@ -18,4 +18,13 @@ node["disused:amenity"="place_of_worship"]["religion"="christian"]["historic"="r
 way["disused:amenity"="place_of_worship"]["religion"="christian"]["historic"="ruins"];
 relation["disused:amenity"="place_of_worship"]["religion"="christian"]["historic"="ruins"];
 way["building"="church"]["ruins"="yes"];
+node["abandoned:amenity"="place_of_worship"]["religion"="christian"]["ruins"];
+way["abandoned:amenity"="place_of_worship"]["religion"="christian"]["ruins"];
+relation["abandoned:amenity"="place_of_worship"]["religion"="christian"]["ruins"];
+node["abandoned:amenity"="place_of_worship"]["religion"="christian"]["abandoned"];
+way["abandoned:amenity"="place_of_worship"]["religion"="christian"]["abandoned"];
+relation["abandoned:amenity"="place_of_worship"]["religion"="christian"]["abandoned"];
+node["abandoned:amenity"="place_of_worship"]["religion"="christian"]["historic"="ruins"];
+way["abandoned:amenity"="place_of_worship"]["religion"="christian"]["historic"="ruins"];
+relation["abandoned:amenity"="place_of_worship"]["religion"="christian"]["historic"="ruins"];
 );

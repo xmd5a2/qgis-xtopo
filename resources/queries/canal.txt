@@ -1,4 +1,4 @@
 (
-way["waterway"="canal"]["intermittent"!="yes"]["tunnel"!~".*"];
-way["waterway"="canal"]["intermittent"!="yes"]["tunnel"="no"];
+way["waterway"="canal"]["intermittent"!="yes"]["seasonal"!="yes"]["tunnel"!~".*"];
+way["waterway"="canal"]["intermittent"!="yes"]["seasonal"!="yes"]["tunnel"="no"];
 );

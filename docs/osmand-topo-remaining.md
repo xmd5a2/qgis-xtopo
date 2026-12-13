@@ -10,7 +10,7 @@ python3 tools/compare_osmand_style.py
 
 ## Уже добавлено
 
-`bus_station`; `tourism=viewpoint`, `highway=trailhead`, `tourism=information` (`information=guidepost` отдельным слоем); `artwork`, `museum`, `zoo`, `aquarium`, `theme_park`; `hotel`, `hostel`, `guest_house`, `motel`, `apartment`; `caravan_site`, `camp_pitch`; `tourism=cabin` в слое `wilderness hut`; линии `ladder=yes`, `ford=stepping_stones`, `highway=raceway`, `highway=escape`.
+`bus_station`; `tourism=viewpoint`, `highway=trailhead`, `tourism=information` (`information=guidepost` отдельным слоем); `artwork`, `museum`, `zoo`, `aquarium`, `theme_park`; `hotel`, `hostel`, `guest_house`, `motel`, `apartment`; `caravan_site`, `camp_pitch`; `tourism=cabin` в слое `wilderness hut`; линии `ladder=yes`, `ford=stepping_stones`, `highway=raceway`, `highway=escape`; `natural=crevasse` (отдельная линия), `railway=disused`, `boundary=protected_area`, lifecycle-префиксы `abandoned:building`/`disused:building` и `abandoned/disused:railway=station`, узловые `power=substation`, `amenity=monastery`, `natural=reef`/`beach` и `landuse=reservoir`.
 
 ## 1. Приоритет по массовости
 

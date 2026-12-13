@@ -5,4 +5,7 @@ relation["amenity"="place_of_worship"]["religion"!~"christian"]["religion"!~"mus
 node["disused:amenity"="place_of_worship"]["religion"!~"christian"]["religion"!~"muslim"]["religion"!~"hindu"]["religion"!~"buddhist"]["religion"!~"shinto"]["religion"!~"jewish"]["religion"!~"taoist"]["religion"!~"sikh"];
 way["disused:amenity"="place_of_worship"]["religion"!~"christian"]["religion"!~"muslim"]["religion"!~"hindu"]["religion"!~"buddhist"]["religion"!~"shinto"]["religion"!~"jewish"]["religion"!~"taoist"]["religion"!~"sikh"];
 relation["disused:amenity"="place_of_worship"]["religion"!~"christian"]["religion"!~"muslim"]["religion"!~"hindu"]["religion"!~"buddhist"]["religion"!~"shinto"]["religion"!~"jewish"]["religion"!~"taoist"]["religion"!~"sikh"];
+node["abandoned:amenity"="place_of_worship"]["religion"!~"christian"]["religion"!~"muslim"]["religion"!~"hindu"]["religion"!~"buddhist"]["religion"!~"shinto"]["religion"!~"jewish"]["religion"!~"taoist"]["religion"!~"sikh"];
+way["abandoned:amenity"="place_of_worship"]["religion"!~"christian"]["religion"!~"muslim"]["religion"!~"hindu"]["religion"!~"buddhist"]["religion"!~"shinto"]["religion"!~"jewish"]["religion"!~"taoist"]["religion"!~"sikh"];
+relation["abandoned:amenity"="place_of_worship"]["religion"!~"christian"]["religion"!~"muslim"]["religion"!~"hindu"]["religion"!~"buddhist"]["religion"!~"shinto"]["religion"!~"jewish"]["religion"!~"taoist"]["religion"!~"sikh"];
 );

@@ -1887,7 +1887,7 @@ class GeometryRepairRecipeTest(unittest.TestCase):
         from qgis_xtopo.core.resources import read_query
 
         for name in (
-            "admin_level_2", "admin_level_4", "admin_level_6",
+            "admin_level_2", "admin_level_4",
             "admin_level_2_relation", "admin_level_4_relation",
             "place_admin_centre_2", "place_admin_centre_4",
             "place_admin_centre_6",
@@ -5284,6 +5284,212 @@ class PlacesQuerySplitTest(unittest.TestCase):
             self.assertIn(f'["place"="{place}"]', minor)
 
 
+class OsmTagAuditQueryTest(unittest.TestCase):
+    """Исправления аудита OSM-тегов 2026-12-13."""
+
+    @staticmethod
+    def _feature(**tags):
+        properties = {"@type": "way", "@id": "way/1"}
+        properties.update(tags)
+        return {"type": "Feature", "properties": properties, "geometry": None}
+
+    def test_path_and_track_do_not_duplicate_bridges(self):
+        from qgis_xtopo.core.pbf_source import filter_features
+
+        for layer, bridges in (
+            ("path", ("path_bridge",)),
+            ("track", ("track_bridge",)),
+        ):
+            highway = "path" if layer == "path" else "track"
+            feature = self._feature(highway=highway, bridge="boardwalk")
+            self.assertEqual(
+                filter_features([feature], read_query(layer)), [], layer
+            )
+            for bridge_layer in bridges:
+                self.assertEqual(
+                    len(filter_features([feature], read_query(bridge_layer))),
+                    1, bridge_layer,
+                )
+            self.assertTrue(
+                filter_features(
+                    [self._feature(highway=highway, bridge="no")],
+                    read_query(layer),
+                ), layer,
+            )
+
+    def test_seasonal_water_is_intermittent(self):
+        from qgis_xtopo.core.pbf_source import filter_features
+
+        feature = self._feature(waterway="river", seasonal="yes")
+        self.assertEqual(
+            filter_features([feature], read_query("river")), []
+        )
+        self.assertEqual(
+            len(filter_features([feature], read_query("river_intermittent"))),
+            1,
+        )
+        lake = self._feature(natural="water", seasonal="yes")
+        self.assertEqual(
+            filter_features([lake], read_query("water")), []
+        )
+        self.assertEqual(
+            len(filter_features([lake], read_query("water_intermittent"))),
+            1,
+        )
+
+    def test_crevasse_uses_natural_crevasse(self):
+        from qgis_xtopo.core.pbf_source import filter_features
+
+        feature = self._feature(natural="crevasse")
+        self.assertEqual(
+            len(filter_features([feature], read_query("crevasse"))), 1
+        )
+        # Старая схема остаётся запасным вариантом.
+        self.assertIn(
+            '["glacial"="crevasse_zone"]', read_query("crevasse_zone")
+        )
+
+    def test_protected_area_is_a_nature_reserve(self):
+        from qgis_xtopo.core.pbf_source import filter_features
+
+        feature = self._feature(boundary="protected_area")
+        self.assertEqual(
+            len(filter_features([feature], read_query("nature_reserve"))),
+            1,
+        )
+
+    def test_reservoir_nodes_use_their_point_layer(self):
+        from qgis_xtopo.core.pbf_source import filter_features
+
+        feature = self._feature(landuse="reservoir")
+        feature["properties"]["@type"] = "node"
+        feature["properties"]["@id"] = "node/1"
+        self.assertEqual(
+            len(filter_features([feature], read_query("reservoir_point"))),
+            1,
+        )
+
+    def test_lifecycle_objects_reach_their_layers(self):
+        from qgis_xtopo.core.pbf_source import filter_features
+
+        building = self._feature(**{"abandoned:building": "yes"})
+        self.assertEqual(
+            len(filter_features([building], read_query("building"))), 1
+        )
+        station = self._feature(**{"disused:railway": "station"})
+        self.assertEqual(
+            len(filter_features([station], read_query("railway_station_icons"))),
+            1,
+        )
+        mine = self._feature(**{"abandoned:man_made": "adit"})
+        self.assertEqual(
+            len(filter_features([mine], read_query("mineshaft_abandoned"))),
+            1,
+        )
+        church_ruin = self._feature(**{
+            "abandoned:amenity": "place_of_worship",
+            "religion": "christian",
+            "ruins": "yes",
+        })
+        self.assertEqual(
+            filter_features(
+                [church_ruin], read_query("place_of_worship_christian")
+            ),
+            [],
+        )
+        self.assertEqual(
+            len(filter_features(
+                [church_ruin], read_query("place_of_worship_christian_ruins")
+            )),
+            1,
+        )
+
+    def test_railway_all_keeps_only_styled_values(self):
+        from qgis_xtopo.core.pbf_source import filter_features
+
+        for value, expected in (
+            ("rail", True),
+            ("funicular", True),
+            ("narrow_gauge", True),
+            ("monorail", True),
+            ("preserved", True),
+            ("tram", False),
+            ("subway", False),
+            ("light_rail", False),
+            ("construction", False),
+            ("disused", False),
+        ):
+            feature = self._feature(railway=value)
+            matched = bool(
+                filter_features([feature], read_query("railway_all"))
+            )
+            self.assertEqual(matched, expected, value)
+
+    def test_disused_railway_is_loaded_as_disused(self):
+        from qgis_xtopo.core.pbf_source import filter_features
+
+        feature = self._feature(railway="disused")
+        self.assertEqual(
+            len(filter_features([feature], read_query("railway_disused"))),
+            1,
+        )
+
+    def test_admin_level_6_query_is_gone(self):
+        self.assertNotIn("admin_level_6", query_names())
+
+    def test_default_queries_include_audit_layers(self):
+        selected = set(default_queries())
+        for name in (
+            "crevasse", "power_substation_node", "reef_point", "beach_point",
+            "reservoir_point",
+        ):
+            self.assertIn(name, selected)
+
+
+class LifecycleNormalizeTest(unittest.TestCase):
+    """Lifecycle-префиксы попадают в поля, которые читает стиль."""
+
+    def test_abandoned_and_disused_buildings(self):
+        from qgis_xtopo.core import lifecycle
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "building.sqlite"
+            connection = sqlite3.connect(path)
+            connection.execute(
+                'CREATE TABLE building (fid INTEGER PRIMARY KEY, '
+                '"building" TEXT, "abandoned:building" TEXT, '
+                '"disused:building" TEXT)'
+            )
+            connection.executemany(
+                'INSERT INTO building (fid, "building", '
+                '"abandoned:building", "disused:building") '
+                "VALUES (?, ?, ?, ?)",
+                (
+                    (1, None, "yes", None),
+                    (2, "house", None, "yes"),
+                    (3, None, "no", None),
+                    (4, None, "", None),
+                ),
+            )
+            connection.commit()
+            connection.close()
+
+            self.assertGreater(
+                lifecycle.normalize(directory, "building", ("building",)), 0
+            )
+
+            connection = sqlite3.connect(path)
+            rows = connection.execute(
+                'SELECT "building", "abandoned", "disused" '
+                "FROM building ORDER BY fid"
+            ).fetchall()
+            connection.close()
+            self.assertEqual(rows[0], ("yes", "yes", None))
+            self.assertEqual(rows[1], ("house", None, "yes"))
+            self.assertEqual(rows[2], (None, None, None))
+            self.assertEqual(rows[3], (None, None, None))
+
+
 class RailwayQueryTest(unittest.TestCase):
     """Фуникулёр и грузовая канатная дорога попадают в запросы подготовки."""
 
@@ -5293,7 +5499,7 @@ class RailwayQueryTest(unittest.TestCase):
         for name, tag in (
             ("rail_bridge", "bridge"), ("rail_tunnel", "tunnel"),
         ):
-            selector = f'way["railway"="funicular"]["{tag}"="yes"];'
+            selector = f'way["railway"="funicular"]["{tag}"]["{tag}"!="no"];'
             self.assertIn(selector, read_query(name), name)
 
     def test_monorail_bridges_and_tunnels(self):
@@ -5302,7 +5508,7 @@ class RailwayQueryTest(unittest.TestCase):
         for name, tag in (
             ("rail_bridge", "bridge"), ("rail_tunnel", "tunnel"),
         ):
-            selector = f'way["railway"="monorail"]["{tag}"="yes"];'
+            selector = f'way["railway"="monorail"]["{tag}"]["{tag}"!="no"];'
             self.assertIn(selector, read_query(name), name)
 
     def test_stop_names_keep_monorail(self):
@@ -7306,6 +7512,10 @@ class FieldSubsetTest(unittest.TestCase):
     def test_recipes_request_subsets(self):
         steps = dict(recipe_for("building").steps)
         self.assertEqual(steps["save"]["fields"], "building")
+        self.assertIn(
+            "lifecycle",
+            [operation for operation, _params in recipe_for("building").steps],
+        )
         steps = dict(recipe_for("highway_main").steps)
         self.assertEqual(steps["split_layer"]["fields"], "highway_main")
         steps = dict(recipe_for("industrial").steps)

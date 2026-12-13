@@ -28,6 +28,7 @@ LABEL_FIELDS = frozenset({
 
 BUILDING = (
     "abandoned", "building", "disused", "historic", "ruins", "amenity",
+    "abandoned:building", "disused:building",
 )
 
 HIGHWAY = (

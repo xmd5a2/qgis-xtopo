@@ -1433,3 +1433,38 @@
   включённую раскраску — так же, как выражение шаблона. Проверки —
   `SurfaceIntegrityToggleTest` в `tests/test_terrain_and_styles.py` и
   `ProjectPanelLanguageTest` в `tests/test_ui_panels.py`.
+
+## Аудит OSM-тегов 2026-12-13
+
+- **Руины и заброшенные здания**: правило `ruins` слоя `building`
+  ловит `ruins=yes`, `historic=ruins`, `building=collapsed` и
+  `building=ruins`; правило `abandoned` — `abandoned=yes`,
+  `disused=yes`, `building=abandoned` и не перекрывает руины
+  (`AND NOT (building='collapsed' OR building='ruins' OR ruins='yes'
+  OR historic='ruins')`). Lifecycle-префиксы (`abandoned:building`,
+  `disused:building`) переносит `core/lifecycle.py`. Проверка —
+  `Audit20261213StyleTest`.
+- **Щиты дорог**: в пяти дорожных слоях правило щитов — только
+  `highway='motorway' OR highway='trunk' OR highway='primary'`;
+  особого условия по первой букве `ref` больше нет.
+- **Водопады и плотины**: неизвестная высота проверяется через
+  `height IS NULL`; `height = NULL` в QGIS всегда даёт NULL и скрывал
+  объекты без высоты.
+- **Взлётные полосы**: `abandoned IS NOT 'yes' AND disused IS NOT
+  'yes'` и у линии, и у площадного слоя; прежний `OR` не скрывал
+  заброшенные полосы.
+- **Названия воды**: мёртвый фильтр `natural IS NOT NULL OR ...` из
+  `water names continental` удалён; дубли имён речных полигонов
+  по-прежнему убирает `core/riverbank_names.py`.
+- **Железные дороги**: `railway_all` читает только rail, funicular,
+  narrow_gauge, monorail и preserved (у preserved стиль rail);
+  disused ушёл в `railway disused`, остальные значения без стиля
+  (tram, subway, light_rail, construction) не загружаются.
+- **Мосты и тоннели железных дорог**: запросы берут любой
+  `bridge`/`tunnel`, кроме `no`, как у дорог; виадук больше не
+  рисуется обычной железной дорогой.
+- **Новые слои**: `crevasse` (линии `natural=crevasse`),
+  `power substation nodes`, `reef point`, `beach point`, `reservoir point`;
+  `lighthouse`, `rock` и `stone` читают `_centroids`, поэтому площадные
+  объекты тоже видны. Подавление значков новых точечных слоёв — общее,
+  через поле `hide`.

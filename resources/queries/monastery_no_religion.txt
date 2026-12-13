@@ -1,6 +1,8 @@
 (
+node["amenity"="monastery"]["religion"!~".*"];
 way["amenity"="monastery"]["religion"!~".*"];
 relation["amenity"="monastery"]["religion"!~".*"];
+node["historic"="monastery"]["religion"!~".*"];
 way["historic"="monastery"]["religion"!~".*"];
 relation["historic"="monastery"]["religion"!~".*"];
 );

@@ -1,4 +1,0 @@
-(
-way["admin_level"="6"][!"building"];
-relation["admin_level"="6"][!"building"];
-);

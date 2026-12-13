@@ -111,6 +111,11 @@ def store_oneway():
     return step("oneway")
 
 
+def normalize_lifecycle(base_keys):
+    """Переносит ``abandoned:key``/``disused:key`` в поля стиля."""
+    return step("lifecycle", keys=tuple(base_keys))
+
+
 def pack_roads():
     """Сливает именованные дороги и пакует безымянные по тайлам."""
     return step("pack_roads")
@@ -206,7 +211,7 @@ RECIPES = {
         fix(), save("_dissolved"), store_highway_integrity(),
     ]),
     "building": Recipe([
-        save(fields="building"),
+        save(fields="building"), normalize_lifecycle(("building",)),
     ]),
     "highway_main": Recipe([
         split_layer(fields="highway_main"), store_highway_integrity(),
@@ -405,6 +410,7 @@ POINT_CENTROID = {
     "camp_site", "attraction", "ruins", "track_bridge", "aerodrome", "castle",
     "archaeological_site", "observatory", "picnic_site", "tower_cooling",
     "power_plant", "power_substation",
+    "lighthouse", "rock", "stone",
     "place_of_worship_muslim", "place_of_worship_hindu", "place_of_worship_buddhist",
     "place_of_worship_shinto", "place_of_worship_jewish", "place_of_worship_taoist",
     "place_of_worship_sikh", "place_of_worship_other", "sinkhole_polygon",
@@ -421,8 +427,8 @@ POINT_CENTROID = {
 POINT_ONLY = {
     "peak", "hill", "spring", "water_point", "cave_entrance", "places_main",
     "place_admin_centre_6", "place_admin_centre_4", "place_admin_centre_2",
-    "hunting_stand", "lighthouse", "power_pole", "power_tower", "aerialway_pylon",
-    "survey_point", "tree", "stone", "rock", "sinkhole", "bay_point",
+    "hunting_stand", "power_pole", "power_tower", "aerialway_pylon",
+    "survey_point", "tree", "sinkhole", "bay_point",
 }
 
 

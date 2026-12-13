@@ -1,3 +1,5 @@
 (
 node["man_made"="lighthouse"];
+way["man_made"="lighthouse"];
+relation["man_made"="lighthouse"];
 );

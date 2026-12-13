@@ -370,6 +370,131 @@ class TemplateFilterExpressionTest(unittest.TestCase):
         self.assertEqual(broken, [])
 
 
+class Audit20261213StyleTest(unittest.TestCase):
+    """Исправления фильтров и слоёв из аудита OSM-тегов 2026-12-13."""
+
+    @staticmethod
+    def _layer(name):
+        for layer in _template_root().iter("maplayer"):
+            if layer.findtext("layername") == name:
+                return layer
+        raise AssertionError(f"layer not found: {name}")
+
+    def test_building_ruins_and_abandoned_rules(self):
+        layer = self._layer("building")
+        filters = [
+            rule.get("filter") or ""
+            for rule in layer.iter("rule")
+            if rule.get("filter")
+        ]
+        self.assertTrue(any('"building" = \'ruins\'' in f for f in filters))
+        abandoned = [
+            f for f in filters
+            if '"abandoned" = \'yes\'' in f and '"disused" = \'yes\'' in f
+        ]
+        self.assertTrue(abandoned)
+        self.assertIn('"building" = \'abandoned\'', abandoned[0])
+        self.assertIn("AND NOT", abandoned[0])
+
+    def test_road_shields_do_not_special_case_m_numbers(self):
+        for name in (
+            "highway main overview", "highway main",
+            "highway main layer >=1", "highway main layer <=-1",
+            "highway_main",
+        ):
+            layer = self._layer(name)
+            shields = [
+                rule for rule in layer.iter("rule")
+                if rule.get("description") == "shields"
+            ]
+            self.assertTrue(shields, name)
+            for rule in shields:
+                filter_text = rule.get("filter") or ""
+                self.assertNotIn("substr", filter_text, name)
+                self.assertEqual(
+                    filter_text,
+                    "highway='motorway' OR highway='trunk' "
+                    "OR highway='primary'",
+                    name,
+                )
+
+    def test_waterfall_and_weir_accept_unknown_height(self):
+        for name in ("waterfall centroids", "weir centroids"):
+            layer = self._layer(name)
+            filters = [
+                rule.get("filter") or "" for rule in layer.iter("rule")
+            ]
+            self.assertFalse(any("height = NULL" in f for f in filters))
+            self.assertTrue(
+                any("height IS NULL" in f for f in filters), name
+            )
+
+    def test_runway_hides_abandoned_and_disused(self):
+        layer = self._layer("aeroway runway way")
+        filters = [
+            rule.get("filter") or ""
+            for rule in layer.iter("rule")
+            if "abandoned" in (rule.get("filter") or "")
+        ]
+        self.assertTrue(filters)
+        for text in filters:
+            self.assertNotIn(" OR disused", text)
+            self.assertIn("AND disused IS NOT 'yes'", text)
+        polygon = self._layer("aeroway runway polygon")
+        polygon_filters = [
+            rule.get("filter") or "" for rule in polygon.iter("rule")
+        ]
+        self.assertTrue(
+            any(
+                "abandoned IS NOT 'yes' AND disused IS NOT 'yes'" in text
+                for text in polygon_filters
+            )
+        )
+
+    def test_water_names_filter_is_not_dead(self):
+        layer = self._layer("water names continental")
+        filters = [
+            rule.get("filter") or "" for rule in layer.iter("rule")
+        ]
+        self.assertFalse(any("natural IS NOT NULL" in f for f in filters))
+
+    def test_new_geometry_layers_exist(self):
+        for name, datasource, geometry in (
+            ("crevasse", "./vector/crevasse.sqlite", "Line"),
+            ("power substation nodes", "./vector/power_substation_node.sqlite",
+             "Point"),
+            ("reef point", "./vector/reef_point.sqlite", "Point"),
+            ("beach point", "./vector/beach_point.sqlite", "Point"),
+            ("reservoir point", "./vector/reservoir_point.sqlite", "Point"),
+        ):
+            layer = self._layer(name)
+            self.assertEqual(layer.get("geometry"), geometry, name)
+            self.assertTrue(
+                (layer.findtext("datasource") or "").startswith(datasource),
+                name,
+            )
+
+    def test_centroid_datasources(self):
+        for name, stem in (
+            ("lighthouse", "lighthouse_centroids"),
+            ("rock", "rock_centroids"),
+            ("stone", "stone_centroids"),
+        ):
+            layer = self._layer(name)
+            self.assertIn(
+                f"./vector/{stem}.sqlite", layer.findtext("datasource")
+            )
+
+    def test_preserved_railway_uses_rail_style(self):
+        layer = self._layer("railway all")
+        filters = [
+            rule.get("filter") or "" for rule in layer.iter("rule")
+        ]
+        self.assertTrue(
+            any("railway='preserved'" in text for text in filters)
+        )
+
+
 class DemLayerTest(unittest.TestCase):
     """Высота перевала считается по DEM в градусах, как и координаты слоя."""
 

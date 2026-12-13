@@ -1,6 +1,7 @@
 (
-way["railway"="rail"]["tunnel"="yes"];
-way["railway"="narrow_gauge"]["tunnel"="yes"];
-way["railway"="funicular"]["tunnel"="yes"];
-way["railway"="monorail"]["tunnel"="yes"];
+way["railway"="rail"]["tunnel"]["tunnel"!="no"];
+way["railway"="narrow_gauge"]["tunnel"]["tunnel"!="no"];
+way["railway"="funicular"]["tunnel"]["tunnel"!="no"];
+way["railway"="monorail"]["tunnel"]["tunnel"!="no"];
+way["railway"="preserved"]["tunnel"]["tunnel"!="no"];
 );

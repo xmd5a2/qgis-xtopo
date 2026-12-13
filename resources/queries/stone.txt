@@ -1,3 +1,5 @@
 (
 node["natural"="stone"];
+way["natural"="stone"];
+relation["natural"="stone"];
 );

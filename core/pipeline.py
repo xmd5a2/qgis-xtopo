@@ -9,7 +9,7 @@ from pathlib import Path
 from . import (
     admin_relations, area_field, bridge_icons, cemetery_icons, coastline,
     dem_sources, disk_space, field_subset, gdal_log, highway_integrity,
-    i18n, icon_angles, label_cache, mud_volcano, oneway, osm_convert,
+    i18n, icon_angles, label_cache, lifecycle, mud_volcano, oneway, osm_convert,
     osmium_tool, peak_filter, peak_hills, poi_icons, poi_names,
     polygon_overlaps, project,
     render_fields, riverbank_names, road_packing, sources,
@@ -2575,6 +2575,14 @@ class Pipeline:
                 self.warnings.append(
                     f"{name}: oneway не нормализован в данных"
                     + (f" ({error})" if error else "")
+                )
+            return current
+        if operation == "lifecycle":
+            keys = parameters.get("keys") or ()
+            changed = lifecycle.normalize(self.config.vector_dir, name, keys)
+            if changed:
+                self.progress(
+                    f"{name}: lifecycle-теги перенесены, объектов {changed}"
                 )
             return current
         if operation == "pack_roads":

@@ -1,4 +1,7 @@
 (
-way["highway"="track"]["bridge"!="yes"];
-way["highway"="road"]["bridge"!="yes"];
+way["highway"="track"]["bridge"!~".*"];
+way["highway"="road"]["bridge"!~".*"];
+
+way["highway"="track"]["bridge"="no"];
+way["highway"="road"]["bridge"="no"];
 );

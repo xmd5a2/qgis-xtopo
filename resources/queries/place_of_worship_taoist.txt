@@ -5,4 +5,7 @@ relation["amenity"="place_of_worship"]["religion"="taoist"];
 node["disused:amenity"="place_of_worship"]["religion"="taoist"];
 way["disused:amenity"="place_of_worship"]["religion"="taoist"];
 relation["disused:amenity"="place_of_worship"]["religion"="taoist"];
+node["abandoned:amenity"="place_of_worship"]["religion"="taoist"];
+way["abandoned:amenity"="place_of_worship"]["religion"="taoist"];
+relation["abandoned:amenity"="place_of_worship"]["religion"="taoist"];
 );

@@ -1,6 +1,11 @@
 (
-way["highway"="path"]["bridge"!="yes"];
-way["highway"="footway"]["bridge"!="yes"];
-way["highway"="cycleway"]["bridge"!="yes"];
-way["highway"="bridleway"]["bridge"!="yes"];
+way["highway"="path"]["bridge"!~".*"];
+way["highway"="footway"]["bridge"!~".*"];
+way["highway"="cycleway"]["bridge"!~".*"];
+way["highway"="bridleway"]["bridge"!~".*"];
+
+way["highway"="path"]["bridge"="no"];
+way["highway"="footway"]["bridge"="no"];
+way["highway"="cycleway"]["bridge"="no"];
+way["highway"="bridleway"]["bridge"="no"];
 );
