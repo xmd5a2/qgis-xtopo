@@ -3268,11 +3268,110 @@ class AdminNameFallbackTest(unittest.TestCase):
         self.assertEqual(missing["4"], {2})
 
     def test_empty_name_layer_without_lines_skips_fallback(self):
-        """Без линий в вырезе собирать названия не из чего."""
+        """Без линий и членов отношений собирать названия не из чего."""
         pipeline = Pipeline(
             self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
         )
         self.assertEqual(pipeline._admin_missing_relations({}), {})
+
+    def test_empty_layer_with_untagged_relation_members_is_missing(self):
+        """Отношение без собственного admin_level у way не теряется.
+
+        В национальных наборах участки границы — это way-члены
+        отношения без собственных тегов.  Слой линий тогда пуст, но
+        название страны всё равно нужно собрать.
+        """
+        tags = {"admin_level": "2", "name": "Россия"}
+        names = {
+            "2": {
+                "relations": {60189: tags},
+                "ways": {100: tags},
+                "way_relations": {100: [(60189, tags)]},
+            },
+        }
+        pipeline = Pipeline(
+            self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
+        )
+        missing = pipeline._admin_missing_relations(names)
+        self.assertIsNone(missing.get("2"))
+
+    def test_empty_admin_layer_gets_names_from_untagged_members(self):
+        """Пустой слой стран собирается из way-членов отношений.
+
+        В национальном наборе way границы может не иметь собственного
+        ``admin_level``: тег есть только у отношения.  Тогда обычный
+        запрос не даёт ни одной линии, но названия стран всё равно
+        должны появиться из членов отношения.
+        """
+        from unittest import mock
+
+        russia = {"admin_level": "2", "name": "Россия"}
+        azerbaijan = {"admin_level": "2", "name": "Azərbaycan"}
+        way_tags = {
+            "admin_level": "2",
+            "boundary": "administrative",
+            "name": "Россия",
+        }
+        names = {
+            "2": {
+                "relations": {1: russia, 2: azerbaijan},
+                "ways": {100: way_tags},
+                "way_relations": {
+                    100: [(1, russia), (2, azerbaijan)],
+                },
+                "fields": {"name"},
+            },
+        }
+        pipeline = Pipeline(
+            self.config, BBox(0, 0, 2, 2), _FakeRunner(None)
+        )
+        missing = pipeline._admin_missing_relations(names)
+        self.assertIsNone(missing.get("2"))
+
+        line = ogr.Geometry(ogr.wkbLineString)
+        line.AddPoint_2D(0, 0)
+        line.AddPoint_2D(1, 0)
+        pipeline._member_way_geometries = lambda *args: {100: line}
+        pipeline._needed_relation_ids = lambda *args: set()
+        pipeline._relation_sides = lambda geometry, relations: {
+            1: 1, 2: -1,
+        }
+        source = SimpleNamespace(dataset=SimpleNamespace(
+            source_paths=["fake.pbf"]
+        ))
+        with mock.patch(
+            "qgis_xtopo.core.pipeline.osmium_tool.find_osmium",
+            return_value="osmium",
+        ):
+            pipeline._admin_border_members(source, names, missing=missing)
+            pipeline._admin_name_fallback(names=names, missing=missing)
+
+        lines = self.config.vector_dir / "admin_level_2_lines.sqlite"
+        display = self.config.vector_dir / "admin_level_2_dissolved.sqlite"
+        for path in (lines, display):
+            self.assertTrue(path.exists(), path)
+            dataset = ogr.Open(str(path))
+            layer = dataset.GetLayer(0)
+            self.assertEqual(layer.GetFeatureCount(), 1)
+            feature = next(iter(layer))
+            self.assertEqual(feature.GetField("name"), "Россия")
+            self.assertEqual(feature.GetField("@id"), "way/100")
+            self.assertEqual(
+                feature.GetGeometryRef().GetGeometryName(),
+                "MULTILINESTRING",
+            )
+            dataset = None
+
+        dataset = ogr.Open(str(self.target))
+        features = {
+            feature.GetField("name"): feature
+            for feature in dataset.GetLayer(0)
+        }
+        self.assertEqual(set(features), {"Россия", "Azərbaycan"})
+        for feature in features.values():
+            self.assertEqual(feature.GetField("open_border"), "yes")
+            self.assertIsNotNone(feature.GetField("label_line"))
+        dataset = None
 
     def _partial_region_case(self):
         """Слой названий с готовым регионом A и линией границы A/B."""
@@ -3362,6 +3461,125 @@ class AdminNameFallbackTest(unittest.TestCase):
         )
         self.assertEqual(created, 1)
         self._assert_partial_region_layer(target)
+
+    def test_way_strip_does_not_hide_shared_relation(self):
+        """Полоса вдоль way не считается готовым отношением целиком.
+
+        Один участок границы входит сразу в два отношения.  Полоса,
+        построенная для одного из них, не должна скрывать второе: иначе
+        его название остаётся только на этом участке, а остальная граница
+        без подписи.
+        """
+        region_a = {"admin_level": "4", "name": "Region A"}
+        region_b = {"admin_level": "4", "name": "Region B"}
+        existing = self.config.temp_dir / "existing_relations.geojson"
+        existing.write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {
+                            "@id": "relation/1",
+                            "name": "Region A",
+                        },
+                        "geometry": {
+                            "type": "MultiPolygon",
+                            "coordinates": [[[
+                                [0, 0], [0, 1], [1, 1], [1, 0], [0, 0],
+                            ]]],
+                        },
+                    },
+                    {
+                        "type": "Feature",
+                        "properties": {
+                            "@id": "way/100",
+                            "name": "Region B",
+                            "open_border": "yes",
+                            "label_line":
+                                "MULTILINESTRING ((0 0, 0.2 0))",
+                        },
+                        "geometry": {
+                            "type": "MultiPolygon",
+                            "coordinates": [[[
+                                [0, 0], [0.2, 0], [0.2, -0.001],
+                                [0, -0.001], [0, 0],
+                            ]]],
+                        },
+                    },
+                ],
+            }),
+            encoding="utf-8",
+        )
+        save_vector(existing, self.target, "admin_level_4_relation")
+        lines = self.config.temp_dir / "shared_border.geojson"
+        lines.write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {
+                            "@id": "way/100",
+                            "left:province": "Region A",
+                            "right:province": "Region B",
+                        },
+                        "geometry": {
+                            "type": "LineString",
+                            "coordinates": [[0, 0], [0.2, 0]],
+                        },
+                    },
+                    {
+                        "type": "Feature",
+                        "properties": {
+                            "@id": "way/101",
+                            "left:province": "Region A",
+                            "right:province": "Region B",
+                        },
+                        "geometry": {
+                            "type": "LineString",
+                            "coordinates": [[0.2, 0], [0.4, 0]],
+                        },
+                    },
+                ],
+            }),
+            encoding="utf-8",
+        )
+        source = self.config.vector_dir / "admin_level_4_lines.sqlite"
+        save_vector(lines, source, "admin_level_4_lines")
+        names = {
+            "4": {
+                "ways": {100: region_b, 101: region_b},
+                "relations": {1: region_a, 2: region_b},
+                "way_relations": {
+                    100: [(1, region_a), (2, region_b)],
+                    101: [(2, region_b)],
+                },
+                "fields": {"name"},
+            },
+        }
+        pipeline = Pipeline(
+            self.config, BBox(0, 0, 1, 1), _FakeRunner(None)
+        )
+        created = pipeline._name_polygons_from_lines(
+            source, self.target, "admin_level_4_relation",
+            names=names, level="4", existing_relations={1},
+        )
+        self.assertEqual(created, 1)
+        dataset = ogr.Open(str(self.target))
+        features = {
+            feature.GetField("name"): feature
+            for feature in dataset.GetLayer(0)
+        }
+        self.assertEqual(set(features), {"Region A", "Region B"})
+        self.assertEqual(
+            features["Region B"].GetField("open_border"), "yes"
+        )
+        label_line = ogr.CreateGeometryFromWkt(
+            features["Region B"].GetField("label_line")
+        )
+        self.assertEqual(label_line.GetGeometryCount(), 2)
+        dataset = None
 
     def test_same_name_region_gets_its_own_band(self):
         """Одинаковое название у разных отношений не скрывает второе."""

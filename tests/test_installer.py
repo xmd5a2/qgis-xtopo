@@ -126,6 +126,45 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("install-qgis.ps1", text)
         self.assertIn("check-qgis-install.py", text)
 
+    def test_version_info_is_set_for_code_signing(self):
+        text = _read(INSTALLER / "qgis-xtopo.iss")
+        for directive in (
+            "VersionInfoVersion={#MyAppVersion}",
+            "VersionInfoTextVersion={#MyAppVersion}",
+            "VersionInfoProductVersion={#MyAppVersion}",
+            "VersionInfoProductTextVersion={#MyAppVersion}",
+            "VersionInfoCompany={#MyAppPublisher}",
+            "VersionInfoDescription={#MyAppName} Setup",
+            "VersionInfoCopyright=",
+            "VersionInfoProductName={#MyAppName}",
+            "VersionInfoOriginalFileName=",
+        ):
+            self.assertIn(directive, text)
+
+    def test_signing_workflow_signs_the_installer(self):
+        workflow = ROOT / ".github" / "workflows" / "sign-installer.yml"
+        self.assertTrue(workflow.exists())
+        text = _read(workflow)
+        self.assertIn("signpath/github-action-submit-signing-request", text)
+        self.assertIn("actions/upload-artifact", text)
+        self.assertIn("SIGNPATH_ORGANIZATION_ID", text)
+        self.assertIn("Get-AuthenticodeSignature", text)
+        self.assertIn("release_tag", text)
+
+    def test_signpath_artifact_configuration_restricts_metadata(self):
+        config = ROOT / ".signpath" / "artifact-configurations" / "default.xml"
+        self.assertTrue(config.exists())
+        text = _read(config)
+        for attribute in (
+            "product-name=",
+            "product-version=",
+            "file-version=",
+            "company-name=",
+            "copyright=",
+            "original-filename=",
+        ):
+            self.assertIn(attribute, text)
+
     def test_launcher_installs_the_latest_dist_build(self):
         text = _read(INSTALLER / "install-and-run.sh")
         self.assertIn("QGIS_XTOPO_DIST", text)

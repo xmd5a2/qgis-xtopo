@@ -1,0 +1,170 @@
+name: sign-installer
+
+# Подпись Windows-инсталлятора через SignPath Foundation.
+#
+# Запуск вручную: Actions → sign-installer → Run workflow (ветка master).
+# Параметр release_tag заменяет инсталлятор в существующем релизе и
+# добавляет SHA256SUMS; без него файлы остаются в артефактах workflow.
+#
+# Настройка SignPath, секреты и переменные — docs/agents/build.md,
+# раздел «Подпись Windows-инсталлятора».
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Тег релиза для замены инсталлятора (например, v0.26.123); пусто — только артефакты"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build-and-sign:
+    name: сборка и подпись инсталлятора
+    runs-on: windows-2022
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG || 'qgis-xtopo' }}
+      SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+      SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'default' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Нужны теги: workflow сверяет release_tag с текущим master.
+          fetch-depth: 0
+
+      - name: Проверка настроек
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not '${{ vars.SIGNPATH_ORGANIZATION_ID }}') {
+            throw "SignPath не настроен: задайте переменную SIGNPATH_ORGANIZATION_ID и секрет SIGNPATH_API_TOKEN (docs/agents/build.md)."
+          }
+          if ('${{ github.ref }}' -ne 'refs/heads/master') {
+            throw "Подписывать можно только сборку из master, а запущено из ${{ github.ref }}."
+          }
+          if ($env:RELEASE_TAG) {
+            $tagCommit = git rev-parse "$env:RELEASE_TAG^{commit}"
+            if ($LASTEXITCODE -ne 0) { throw "Тег $env:RELEASE_TAG не найден" }
+            $head = git rev-parse HEAD
+            if ($tagCommit -ne $head) {
+              throw "Тег $env:RELEASE_TAG указывает на $tagCommit, а master — на $head. Сначала обновите тег/релиз."
+            }
+          }
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Установка Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Сборка инсталлятора
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Имя каталога с «(x86)» PowerShell читает только в фигурных
+          # скобках: без них `$env:ProgramFiles(x86)` — ошибка разбора.
+          $inno = "${env:ProgramFiles(x86)}\Inno Setup 6"
+          if (Test-Path $inno) { $env:Path += ";$inno" }
+          $env:PYTHONIOENCODING = "utf-8"
+          & ./installer/build-installer.ps1
+          if ($LASTEXITCODE -ne 0) { throw "build-installer.ps1: код $LASTEXITCODE" }
+          $version = ((Select-String -Path metadata.txt -Pattern '^version=').Line -replace '^version=', '').Trim()
+          $setup = "dist/qgis-xtopo-setup-$version.exe"
+          if (-not (Test-Path $setup)) { throw "Инсталлятор не собран: $setup" }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
+          Get-Item $setup | Select-Object Name, Length
+
+      - name: Загрузка неподписанного инсталлятора
+        id: upload-unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-installer-${{ github.run_id }}
+          if-no-files-found: error
+          retention-days: 7
+          path: dist/qgis-xtopo-setup-${{ env.VERSION }}.exe
+
+      - name: Подпись через SignPath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
+          organization-id: '${{ vars.SIGNPATH_ORGANIZATION_ID }}'
+          project-slug: '${{ env.SIGNPATH_PROJECT_SLUG }}'
+          signing-policy-slug: '${{ env.SIGNPATH_SIGNING_POLICY_SLUG }}'
+          artifact-configuration-slug: '${{ env.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}'
+          github-artifact-id: '${{ steps.upload-unsigned.outputs.artifact-id }}'
+          parameters: |
+            version: "${{ env.VERSION }}"
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+
+      - name: Проверка подписи
+        id: verify
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-ChildItem -Path signed -Recurse -Filter 'qgis-xtopo-setup-*.exe' |
+            Select-Object -First 1
+          if (-not $exe) { throw "SignPath не вернул подписанный инсталлятор" }
+          $sig = Get-AuthenticodeSignature -FilePath $exe.FullName
+          $sig | Format-List Status, StatusMessage, SignerCertificate
+          if ($sig.Status -ne 'Valid') {
+            throw "Подпись недействительна: $($sig.Status) — $($sig.StatusMessage)"
+          }
+          "signed_exe=$($exe.FullName)" |
+            Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
+          "signed_name=$($exe.Name)" |
+            Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
+
+      - name: Контрольные суммы
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = '${{ steps.verify.outputs.signed_exe }}'
+          $lines = @()
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLower()
+          $lines += "$hash  $('${{ steps.verify.outputs.signed_name }}')"
+          if ($env:RELEASE_TAG) {
+            New-Item -ItemType Directory -Path release-assets -Force | Out-Null
+            gh release download $env:RELEASE_TAG --pattern 'qgis_xtopo-*.zip' --dir release-assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось скачать zip из релиза $env:RELEASE_TAG" }
+            $zip = Get-ChildItem release-assets -Filter 'qgis_xtopo-*.zip' | Select-Object -First 1
+          } else {
+            $zip = Get-ChildItem dist -Filter 'qgis_xtopo-*.zip' | Select-Object -First 1
+          }
+          if ($zip) {
+            $zipHash = (Get-FileHash -Algorithm SHA256 -Path $zip.FullName).Hash.ToLower()
+            $lines += "$zipHash  $($zip.Name)"
+          }
+          $lines | Set-Content -Path (Join-Path signed 'SHA256SUMS') -Encoding ascii
+          Get-Content (Join-Path signed 'SHA256SUMS')
+
+      - name: Загрузка подписанного инсталлятора
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-installer-${{ github.run_id }}
+          if-no-files-found: error
+          path: signed
+
+      - name: Публикация в релиз
+        if: env.RELEASE_TAG != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = '${{ steps.verify.outputs.signed_exe }}'
+          gh release upload $env:RELEASE_TAG "$exe" signed/SHA256SUMS --clobber
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload: код $LASTEXITCODE" }
+          gh release view $env:RELEASE_TAG --json url,assets |
+            ConvertFrom-Json | ForEach-Object {
+              $_.url
+              $_.assets | ForEach-Object { "$($_.name) $($_.size)" }
+            }

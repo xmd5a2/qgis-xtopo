@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Артефакт workflow — ZIP с одним инсталлятором (actions/upload-artifact).
+  Метаданные версии задаются в installer/qgis-xtopo.iss. SignPath Foundation
+  требует, чтобы они были заданы и проверены здесь.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="qgis-xtopo-setup-*.exe"
+             product-name="QGIS-xtopo"
+             product-version="${version}"
+             file-version="${version}"
+             company-name="Leonid Barsukov"
+             copyright="Copyright © Leonid Barsukov"
+             original-filename="${file.name}">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
