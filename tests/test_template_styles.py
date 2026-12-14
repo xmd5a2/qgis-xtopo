@@ -8448,6 +8448,7 @@ class OverviewLanduseAreaTest(AreaVisibilityFilterTest):
     """Локальные площадные объекты редеют по площади и не лезут на обзор."""
 
     NAMES = ("quarry", "orchard", "sand", "shingle")
+    HIDDEN = ("quarry", "orchard", "shingle")
 
     @classmethod
     def setUpClass(cls):
@@ -8465,7 +8466,7 @@ class OverviewLanduseAreaTest(AreaVisibilityFilterTest):
         raise AssertionError(name)
 
     def test_layers_hide_on_overview(self):
-        for name in self.NAMES + ("military_dissolved", "farmland"):
+        for name in self.HIDDEN + ("military_dissolved", "farmland"):
             layer = self.layers[name]
             self.assertEqual(
                 layer.get("hasScaleBasedVisibilityFlag"), "1", name)
@@ -8475,6 +8476,15 @@ class OverviewLanduseAreaTest(AreaVisibilityFilterTest):
             archaeology.get("hasScaleBasedVisibilityFlag"), "1")
         self.assertEqual(archaeology.get("minScale"), "130000")
 
+    def test_sand_stays_visible_on_overview(self):
+        """Пустыни не прячутся по масштабу: слой виден как болото."""
+        layer = self.layers["sand"]
+        self.assertEqual(layer.get("hasScaleBasedVisibilityFlag"), "0")
+        self.assertEqual(layer.get("minScale"), "100000000")
+        bands = layer.find("renderer-v2/rules").findall("rule")
+        self.assertEqual(bands[-1].get("scalemindenom"), "300000")
+        self.assertIsNone(bands[-1].get("scalemaxdenom"))
+
     def test_small_polygons_disappear_by_screen_area(self):
         for name in self.NAMES:
             filter_text = self._band_filter(name)
@@ -8482,6 +8492,13 @@ class OverviewLanduseAreaTest(AreaVisibilityFilterTest):
                 self._evaluate(filter_text, 9999, 100000), name)
             self.assertTrue(
                 self._evaluate(filter_text, 10000, 100000), name)
+
+    def test_sand_area_filter_works_on_world_scale(self):
+        filter_text = self._band_filter("sand")
+        self.assertFalse(self._evaluate(
+            filter_text, 9_000_000_000, 100_000_000))
+        self.assertTrue(self._evaluate(
+            filter_text, 10_000_000_000, 100_000_000))
 
     def test_military_filter_applies_to_all_bands(self):
         filter_text = self.layers["military_dissolved"].find(

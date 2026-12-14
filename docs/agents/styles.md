@@ -1139,7 +1139,7 @@
   `FarmlandAreaFilterTest`, `test_farmland_gets_planar_area`,
   `test_farmland_splits_by_area_class`.
 - **Локальные площадные объекты редеют по площади и не рисуются на
-  обзоре.** `military_dissolved`, `quarry`, `orchard`, `sand` и `shingle`
+  обзоре.** `military_dissolved`, `quarry`, `orchard` и `shingle`
   видны до 1:1M (у слоёв включён `hasScaleBasedVisibilityFlag`) и
   пропускают только площадки не меньше 1 мм² на экране:
   `area_m2 * 1000000 >= @map_scale^2`. `farmland` виден до 1:1M и
@@ -1148,6 +1148,15 @@
   `sand`, `shingle` и `archaeological site polygon` добавлены в
   `AREA_LAYERS`; поле считается после растворения и пересечений.
   Проверки — `OverviewLanduseAreaTest`, `test_overview_landuse_gets_planar_area`.
+- **Песок виден на обзоре, как болото, и редеет только по площади.**
+  `natural=sand` не ограничен масштабом (`hasScaleBasedVisibilityFlag`
+  выключен, как у `wetland`): пустыни бывают огромными, и скрывать их
+  на 1:1M нельзя. От мелких пляжей и высыпок слой защищает то же
+  правило 1 мм² на экране, что у остальных площадных объектов. Подписи
+  `sand` уже имеют полосу 300k–0, поэтому название пустыни остаётся
+  на обзоре вместе с полигоном. Проверки —
+  `OverviewLanduseAreaTest.test_sand_stays_visible_on_overview` и
+  `test_sand_area_filter_works_on_world_scale`.
 - **Площадки подстанций видны до 1:130 000 и редеют по площади и LOD.**
   У слоя `power substation polygons` включён `hasScaleBasedVisibilityFlag`
   (`minScale=130000`), а единственное правило сравнивает площадь с порогом
