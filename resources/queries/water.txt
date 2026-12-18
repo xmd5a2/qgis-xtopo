@@ -7,4 +7,6 @@ way["landuse"="reservoir"]["intermittent"!="yes"]["seasonal"!="yes"];
 relation["landuse"="reservoir"]["intermittent"!="yes"]["seasonal"!="yes"];
 way["landuse"="basin"]["intermittent"!="yes"]["seasonal"!="yes"];
 relation["landuse"="basin"]["intermittent"!="yes"]["seasonal"!="yes"];
+way["leisure"="swimming_pool"];
+relation["leisure"="swimming_pool"];
 );

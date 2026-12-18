@@ -1,0 +1,4 @@
+(
+way["public_transport"="platform"]["disused"!="yes"]["abandoned"!="yes"];
+relation["public_transport"="platform"]["disused"!="yes"]["abandoned"!="yes"];
+);

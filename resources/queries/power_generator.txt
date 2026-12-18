@@ -1,0 +1,4 @@
+(
+way["power"="generator"];
+relation["power"="generator"];
+);

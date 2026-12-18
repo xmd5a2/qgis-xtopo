@@ -1,4 +1,6 @@
 (
 way["natural"="scree"];
 relation["natural"="scree"];
+way["geological"="moraine"];
+relation["geological"="moraine"];
 );

@@ -1,0 +1,5 @@
+(
+node["harbour"="yes"];
+way["harbour"="yes"];
+relation["harbour"="yes"];
+);

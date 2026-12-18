@@ -47,6 +47,7 @@ AREA_LAYERS = {
     "plant nursery": "plant_nursery",
     "power plant polygons": "power_plant",
     "power substation polygons": "power_substation",
+    "power generator polygons": "power_generator",
     "prison": "prison",
     "quarry": "quarry",
     "resort": "resort",

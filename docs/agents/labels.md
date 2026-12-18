@@ -722,6 +722,45 @@
   (копия `memorial`), строка в `array_queries` (`resources/config.ini`) и
   обновлённый список масок (`tools/update_icon_masks.py`).
 
+## Остановки, энергетика и геология
+
+- **Остановки — точечные слои из запросов.** `bus stop`
+  (`highway=bus_stop` и `public_transport=platform` узлами) и `tram stop`
+  (`railway=tram_stop`) входят в `POINT_CENTROID` и читают файлы
+  `bus_stop_centroids.sqlite` и `tram_stop_centroids.sqlite`; значок до
+  1:20000 и подпись до 1:15000 у обоих. Донор — `viewpoint`, поэтому
+  шрифт подписи как у смотровых площадок. Платформы-площади — отдельный
+  слой `platform` (`public_transport=platform`): копия `industrial`
+  с серой заливкой `#bababa`, стоит сразу под `building`, виден до
+  1:30000, подписей нет.
+- **`attraction=big_wheel` — отдельный слой.** Исключён из запроса
+  `attraction.txt`, чтобы значок колеса обозрения не смешивался с общим
+  «attraction»; слой `big wheel` — центроиды (в `POINT_CENTROID`),
+  1:30000/20000, донор `viewpoint`.
+- **`harbour=yes` — отдельный слой.** Центроиды (в `POINT_CENTROID`),
+  1:30000/30000, донор `power substation nodes`; слой стоит над полигоном
+  причала (`pier polygon`).
+- **Энергетика.** `power generator` (узлы) — 1:30000/20000; площади
+  `power=generator` — слой `power generator polygons` (до 1:130000)
+  с фильтром по `area_m2`, как у электростанций (имя внесено
+  в `AREA_LAYERS` в `core/area_field.py`, иначе поле площади не
+  считается). `man_made=mast` — 1:50000/30000, сразу под
+  `tower communication`. `power=portal` (1:15000) и
+  `man_made=utility_pole` (1:15000) — без подписей; столб — копия слоя
+  `power pole` с теми же кружками, но виден только на крупных масштабах.
+- **Геология.** `geological=outcrop` — точечный слой `outcrop` (в
+  `POINT_CENTROID`, 1:20000/15000, подписи от донора `bare rock`) и
+  площадной слой `outcrop polygon` (до 1:50000, коричневая заливка от
+  `ruins polygon`). `geological=palaeontological_site` — точечный слой
+  (1:30000/20000, подписи от `bare rock`). `geological=moraine` добавлен
+  в запрос `scree.txt`: у морены отдельного слоя нет, штриховка та же,
+  что у осыпей. `geological=volcanic_lava_field` — площадной слой
+  `lava field` со своей штриховкой `h_topo_volcanic_lava_field.svg` и
+  теми же четырьмя полосами, что у `scree`; слой стоит сразу под `scree`.
+- **`leisure=swimming_pool` — в слое воды.** Бассейны добавлены
+  в `water.txt` и рисуются как вода; отдельного цвета, значка и слоя
+  у них нет.
+
 ## Названия туристических объектов
 
 Имена смотровых площадок, кемпингов, пикников, информационных объектов,

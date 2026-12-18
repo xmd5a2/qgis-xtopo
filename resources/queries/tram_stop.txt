@@ -1,0 +1,3 @@
+(
+node["railway"="tram_stop"]["disused"!="yes"]["abandoned"!="yes"];
+);

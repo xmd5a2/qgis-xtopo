@@ -1,0 +1,5 @@
+(
+node["attraction"="big_wheel"];
+way["attraction"="big_wheel"];
+relation["attraction"="big_wheel"];
+);

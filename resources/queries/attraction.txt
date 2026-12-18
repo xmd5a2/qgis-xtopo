@@ -1,5 +1,5 @@
 (
-node["tourism"="attraction"]["historic"!="ruins"]["historic"!="archaeological_site"]["natural"!~".*"]["place"!="locality"]["waterway"!="waterfall"];
-way["tourism"="attraction"]["historic"!="ruins"]["historic"!="archaeological_site"]["natural"!~".*"]["place"!="locality"]["waterway"!="waterfall"];
-relation["tourism"="attraction"]["historic"!="ruins"]["historic"!="archaeological_site"]["natural"!~".*"]["place"!="locality"]["waterway"!="waterfall"];
+node["tourism"="attraction"]["historic"!="ruins"]["historic"!="archaeological_site"]["natural"!~".*"]["place"!="locality"]["waterway"!="waterfall"]["attraction"!="big_wheel"];
+way["tourism"="attraction"]["historic"!="ruins"]["historic"!="archaeological_site"]["natural"!~".*"]["place"!="locality"]["waterway"!="waterfall"]["attraction"!="big_wheel"];
+relation["tourism"="attraction"]["historic"!="ruins"]["historic"!="archaeological_site"]["natural"!~".*"]["place"!="locality"]["waterway"!="waterfall"]["attraction"!="big_wheel"];
 );

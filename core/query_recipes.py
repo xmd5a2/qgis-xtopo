@@ -418,6 +418,7 @@ POINT_CENTROID = {
     "monastery_no_religion", "barrier_border_control", "cape", "chimney",
     "water_tower", "volcano", "volcano_dirt", "mineshaft", "mineshaft_abandoned",
     "bus_station", "trailhead",
+    "big_wheel", "harbour", "outcrop", "palaeontological_site",
     "tourism_information", "tourism_guidepost", "tourism_hotel",
     "tourism_hostel", "tourism_guest_house", "tourism_motel",
     "tourism_apartment", "tourism_museum", "tourism_zoo",

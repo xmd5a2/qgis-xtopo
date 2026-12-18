@@ -1169,12 +1169,14 @@
   `area_m2`; без этого правило не работает. Проверки —
   `PowerSubstationAreaFilterTest`, `test_power_substation_gets_planar_area`.
 - **Остальные локальные объекты редеют по той же формуле, что подстанции.**
-  `power plant polygons`, `camp site polygon`, `resort`, `attraction polygon`,
+  `power plant polygons`, `power generator polygons`, `camp site polygon`,
+  `resort`, `attraction polygon`,
   `castle polygon`, `ruins polygon`, `barrier polygon`, `observatory polygon`,
   `dam polygon`, `breakwater polygon`, `greenhouse horticulture`,
   `marketplace polygon` и `pier polygon` используют тот же
   `area_m2 * 1000000 >= K(@level_of_detail) * @map_scale^2` и скрыты на
-  своих пределах: 1:130 000 у `power plant polygons`, `camp site polygon`,
+  своих пределах: 1:130 000 у `power plant polygons`,
+  `power generator polygons`, `camp site polygon`,
   `resort`, `attraction polygon`, `castle polygon` и `ruins polygon`;
   1:100 000 у `barrier polygon`, `observatory polygon`, `dam polygon`,
   `breakwater polygon`, `marketplace polygon` и `pier polygon`;

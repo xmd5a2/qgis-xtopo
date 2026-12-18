@@ -1,0 +1,5 @@
+(
+node["geological"="palaeontological_site"];
+way["geological"="palaeontological_site"];
+relation["geological"="palaeontological_site"];
+);

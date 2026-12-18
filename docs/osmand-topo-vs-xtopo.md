@@ -1,54 +1,54 @@
 # OsmAnd Topo vs qgis-xtopo: поддерживаемые объекты и их свойства
 
-Дата: 2026-11-28. OsmAnd-resources, коммит `123a2680f5` (стиль `Topo`).
+Дата: 2026-12-18. OsmAnd-resources, коммит `123a2680f5` (стиль `Topo`).
 
 - OsmAnd: `rendering_styles/topo.render.xml`, ветка `master`.
 
-- qgis-xtopo: `resources/queries/*.txt` (186 запросов) + шаблон `automap.qgz`.
+- qgis-xtopo: `resources/queries/*.txt` (203 запросов) + шаблон `automap.qgz`.
 
 - Числа объектов OSM — taginfo (глобальные данные).
 
 Повторить: `python3 tools/compare_osmand_style.py` (`--no-taginfo` — без сетевых счётчиков).
 
-Всего объектов в стиле OsmAnd Topo: **555** (служебных тегов OsmAnd: 24). Поддерживает xtopo **271**, ключ без нужного значения — **181**, ключ не используется — **103**.
+Всего объектов в стиле OsmAnd Topo: **555** (служебных тегов OsmAnd: 24). Поддерживает xtopo **294**, ключ без нужного значения — **171**, ключ не используется — **90**.
 
 ## 1. Сводка по ключам тегов
 
 | тег | в OsmAnd | поддержано | не поддержано | значения в xtopo |
 |---|---|---|---|---|
 | `abandoned:aeroway` | 3 | 0 | 3 | — |
-| `abandoned:building` | 2 | 0 | 2 | — |
+| `abandoned:building` | 2 | 2 | 0 | любые |
 | `abandoned:highway` | 13 | 0 | 13 | — |
 | `abandoned:landuse` | 6 | 0 | 6 | — |
 | `abandoned:place` | 1 | 0 | 1 | — |
-| `abandoned:railway` | 1 | 0 | 1 | — |
+| `abandoned:railway` | 1 | 1 | 0 | `station` |
 | `addr:flats` | 1 | 0 | 1 | — |
 | `addr:housenumber` | 1 | 0 | 1 | — |
-| `admin_level` | 12 | 3 | 9 | `2`, `4`, `6` |
+| `admin_level` | 12 | 2 | 10 | `2`, `4` |
 | `aerialway` | 15 | 9 | 6 | `cable_car`, `chair_lift`, `gondola`, `goods`, `j-bar`, `platter`, `pylon`, `station`, `t-bar` |
 | `aeroway` | 7 | 4 | 3 | `aerodrome`, `apron`, `runway`, `taxiway` |
 | `amenity` | 24 | 6 | 18 | `bus_station`, `drinking_water`, `hunting_stand`, `monastery`, `place_of_worship`, `prison` |
 | `area:highway` | 13 | 9 | 4 | `motorway`, `pedestrian`, `primary`, `residential`, `secondary`, `service`, `tertiary`, `trunk`, `unclassified` |
-| `attraction` | 1 | 0 | 1 | — |
+| `attraction` | 1 | 1 | 0 | `big_wheel` |
 | `barrier` | 46 | 46 | 0 | любые |
 | `bicycle_road` | 1 | 0 | 1 | — |
-| `boundary` | 6 | 2 | 4 | `forestry_compartment`, `national_park` |
+| `boundary` | 6 | 3 | 3 | `forestry_compartment`, `national_park`, `protected_area` |
 | `building` | 19 | 19 | 0 | любые |
 | `club` | 1 | 0 | 1 | — |
 | `craft` | 1 | 0 | 1 | — |
 | `cycleway` | 8 | 0 | 8 | — |
 | `cycleway:both` | 5 | 0 | 5 | — |
-| `disused:building` | 2 | 0 | 2 | — |
+| `disused:building` | 2 | 2 | 0 | любые |
 | `embankment` | 1 | 1 | 0 | `yes` |
 | `emergency` | 2 | 0 | 2 | — |
 | `entrance` | 1 | 0 | 1 | — |
 | `fixme_tag` | 1 | 0 | 1 | — |
 | `ford` | 2 | 2 | 0 | `stepping_stones`, `yes` |
-| `geological` | 4 | 0 | 4 | — |
+| `geological` | 4 | 4 | 0 | `moraine`, `outcrop`, `palaeontological_site`, `volcanic_lava_field` |
 | `glacial` | 1 | 1 | 0 | `crevasse_zone` |
-| `harbour` | 1 | 0 | 1 | — |
+| `harbour` | 1 | 1 | 0 | `yes` |
 | `healthcare` | 1 | 0 | 1 | — |
-| `highway` | 35 | 25 | 10 | `bridleway`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
+| `highway` | 35 | 26 | 9 | `bridleway`, `bus_stop`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
 | `historic` | 23 | 6 | 17 | `archaeological_site`, `castle`, `memorial`, `mine`, `monument`, `ruins` |
 | `horse_scale` | 1 | 0 | 1 | — |
 | `icn_ref` | 1 | 0 | 1 | — |
@@ -57,15 +57,15 @@
 | `ladder` | 1 | 1 | 0 | `yes` |
 | `landuse` | 34 | 19 | 15 | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
 | `lcn_ref` | 1 | 0 | 1 | — |
-| `leisure` | 13 | 2 | 11 | `nature_reserve`, `resort` |
+| `leisure` | 13 | 3 | 10 | `nature_reserve`, `resort`, `swimming_pool` |
 | `lit` | 4 | 0 | 4 | — |
 | `lit_pedestrian_layer-1` | 3 | 0 | 3 | — |
 | `lock` | 1 | 0 | 1 | — |
 | `lwn_ref` | 1 | 0 | 1 | — |
-| `man_made` | 48 | 21 | 27 | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | 48 | 23 | 25 | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
 | `military` | 4 | 3 | 1 | `barracks`, `bunker`, `checkpoint` |
 | `mountain_pass` | 1 | 1 | 0 | `yes` |
-| `natural` | 55 | 35 | 20 | `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `heath`, `hill`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | 55 | 36 | 19 | `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `heath`, `hill`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `valley`, `volcano`, `water`, `wetland`, `wood` |
 | `ncn_ref` | 1 | 0 | 1 | — |
 | `note_tag` | 1 | 0 | 1 | — |
 | `nwn_ref` | 1 | 0 | 1 | — |
@@ -84,9 +84,9 @@
 | `osmand_rungs_node` | 1 | 0 | 1 | — |
 | `osmand_waterway` | 1 | 0 | 1 | — |
 | `place` | 24 | 12 | 12 | `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
-| `power` | 9 | 6 | 3 | `line`, `minor_line`, `plant`, `pole`, `substation`, `tower` |
-| `public_transport` | 2 | 0 | 2 | — |
-| `railway` | 20 | 6 | 14 | `abandoned`, `funicular`, `halt`, `narrow_gauge`, `rail`, `station` |
+| `power` | 9 | 8 | 1 | `generator`, `line`, `minor_line`, `plant`, `pole`, `portal`, `substation`, `tower` |
+| `public_transport` | 2 | 1 | 1 | `platform` |
+| `railway` | 20 | 10 | 10 | `abandoned`, `disused`, `funicular`, `halt`, `monorail`, `narrow_gauge`, `preserved`, `rail`, `station`, `tram_stop` |
 | `rcn_ref` | 1 | 0 | 1 | — |
 | `region:type` | 1 | 1 | 0 | `mountain_area` |
 | `rwn_ref` | 1 | 0 | 1 | — |
@@ -100,73 +100,71 @@
 
 | объект | объектов в OSM | где рисует OsmAnd | значок |
 |---|---|---|---|
-| `highway`=`crossing` | 13.8 млн | точка | crossing_traffic_signals_map, crossing_uncontrolled_map |
-| `lit`=`yes` | 12 млн | линия, полигон | — |
-| `power`=`generator` | 6.9 млн | точка, полигон, подпись | generator_source_solar |
-| `public_transport`=`platform` | 4.2 млн | линия, точка, полигон, подпись | — |
-| `highway`=`bus_stop` | 4.2 млн | точка, подпись | — |
+| `highway`=`crossing` | 13.9 млн | точка | crossing_traffic_signals_map, crossing_uncontrolled_map |
+| `lit`=`yes` | 12.1 млн | линия, полигон | — |
 | `lit`=`no` | 3.7 млн | линия, полигон | — |
 | `amenity`=`bench` | 3.5 млн | точка, подпись | — |
-| `leisure`=`swimming_pool` | 3.1 млн | полигон | — |
 | `leisure`=`pitch` | 2.9 млн | полигон, подпись | — |
 | `highway`=`turning_circle` | 2.6 млн | точка | — |
 | `highway`=`traffic_signals` | 2 млн | точка, подпись | — |
 | `leisure`=`garden` | 1.6 млн | точка, полигон, подпись | — |
 | `amenity`=`school` | 1.5 млн | подпись | — |
 | `leisure`=`park` | 1.3 млн | точка, полигон, подпись | — |
-| `admin_level`=`8` | 755 тыс. | линия | — |
-| `amenity`=`shelter` | 702 тыс. | точка, подпись | topo_lean_to |
-| `landuse`=`commercial` | 609 тыс. | подпись | — |
-| `man_made`=`mast` | 535 тыс. | точка, подпись | — |
-| `leisure`=`picnic_table` | 511 тыс. | точка, подпись | — |
-| `admin_level`=`10` | 472 тыс. | линия | — |
-| `man_made`=`utility_pole` | 457 тыс. | точка | — |
-| `landuse`=`retail` | 427 тыс. | подпись | — |
-| `man_made`=`pipeline` | 387 тыс. | линия, подпись | — |
-| `man_made`=`silo` | 374 тыс. | полигон, подпись | — |
-| `man_made`=`petroleum_well` | 343 тыс. | точка, подпись | — |
-| `amenity`=`kindergarten` | 341 тыс. | подпись | — |
-| `cycleway`=`lane` | 340 тыс. | линия, подпись | — |
-| `man_made`=`street_cabinet` | 337 тыс. | точка, подпись | — |
-| `admin_level`=`9` | 335 тыс. | линия | — |
-| `power`=`portal` | 325 тыс. | линия, точка | — |
-| `place`=`plot` | 324 тыс. | подпись | — |
-| `natural`=`shrub` | 318 тыс. | точка, подпись | — |
+| `admin_level`=`8` | 757 тыс. | линия | — |
+| `amenity`=`shelter` | 705 тыс. | точка, подпись | topo_lean_to |
+| `landuse`=`commercial` | 612 тыс. | подпись | — |
+| `leisure`=`picnic_table` | 514 тыс. | точка, подпись | — |
+| `admin_level`=`10` | 473 тыс. | линия | — |
+| `landuse`=`retail` | 429 тыс. | подпись | — |
+| `man_made`=`pipeline` | 388 тыс. | линия, подпись | — |
+| `man_made`=`silo` | 377 тыс. | полигон, подпись | — |
+| `man_made`=`petroleum_well` | 346 тыс. | точка, подпись | — |
+| `amenity`=`kindergarten` | 342 тыс. | подпись | — |
+| `cycleway`=`lane` | 341 тыс. | линия, подпись | — |
+| `man_made`=`street_cabinet` | 339 тыс. | точка, подпись | — |
+| `admin_level`=`9` | 338 тыс. | линия | — |
+| `place`=`plot` | 325 тыс. | подпись | — |
+| `natural`=`shrub` | 320 тыс. | точка, подпись | — |
 | `place`=`farm` | 290 тыс. | точка, подпись | — |
 | `railway`=`buffer_stop` | 283 тыс. | точка | — |
 | `landuse`=`construction` | 278 тыс. | полигон, подпись | — |
-| `power`=`transformer` | 265 тыс. | точка, подпись | — |
+| `admin_level`=`6` | 268 тыс. | линия | — |
+| `power`=`transformer` | 266 тыс. | точка, подпись | — |
 | `man_made`=`works` | 244 тыс. | подпись | — |
-| `historic`=`wayside_cross` | 242 тыс. | точка, подпись | — |
-| `amenity`=`clinic` | 223 тыс. | подпись | — |
+| `historic`=`wayside_cross` | 243 тыс. | точка, подпись | — |
+| `amenity`=`clinic` | 224 тыс. | подпись | — |
 | `amenity`=`hospital` | 218 тыс. | подпись | — |
-| `public_transport`=`station` | 204 тыс. | точка, полигон, подпись | — |
-| `amenity`=`fountain` | 204 тыс. | полигон | — |
-| `railway`=`disused` | 196 тыс. | линия, подпись | — |
+| `public_transport`=`station` | 205 тыс. | точка, полигон, подпись | — |
+| `amenity`=`fountain` | 205 тыс. | полигон | — |
 | `landuse`=`recreation_ground` | 195 тыс. | полигон, подпись | — |
 | `admin_level`=`7` | 186 тыс. | линия | — |
+| `amenity`=`social_facility` | 183 тыс. | подпись | — |
+| `historic`=`wayside_shrine` | 176 тыс. | точка, подпись | — |
+| `landuse`=`religious` | 166 тыс. | полигон, подпись | — |
+| `amenity`=`police` | 164 тыс. | подпись | — |
+| `landuse`=`brownfield` | 163 тыс. | полигон, подпись | — |
+| `amenity`=`fire_station` | 149 тыс. | подпись | — |
+| `junction`=`yes` | 135 тыс. | точка, подпись | — |
 
 ## 3. Полный список неподдерживаемых объектов
 
 ### 3.1. Ключ не используется xtopo вовсе
 
-Всего: 79.
+Всего: 66.
 
 | тег | значение | объектов в OSM | где рисует OsmAnd | значок |
 |---|---|---|---|---|
 | `abandoned:aeroway` | `*` | — | порядок | — |
-| `abandoned:aeroway` | `aerodrome` | 693 | точка, полигон, подпись | topo_aerodrome_abandoned |
+| `abandoned:aeroway` | `aerodrome` | 697 | точка, полигон, подпись | topo_aerodrome_abandoned |
 | `abandoned:aeroway` | `runway` | 1 тыс. | линия, полигон, подпись | — |
-| `abandoned:building` | `*` | — | полигон, подпись | — |
-| `abandoned:building` | `no` | 242 | порядок | — |
 | `abandoned:highway` | `*` | — | подпись | — |
 | `abandoned:highway` | `footway` | 1 тыс. | линия | — |
-| `abandoned:highway` | `motorway` | 953 | линия | — |
-| `abandoned:highway` | `motorway_link` | 835 | линия | — |
+| `abandoned:highway` | `motorway` | 988 | линия | — |
+| `abandoned:highway` | `motorway_link` | 851 | линия | — |
 | `abandoned:highway` | `path` | 19 тыс. | линия | — |
 | `abandoned:highway` | `primary` | 3 тыс. | линия | — |
 | `abandoned:highway` | `residential` | 4 тыс. | линия | — |
-| `abandoned:highway` | `secondary` | 1 тыс. | линия | — |
+| `abandoned:highway` | `secondary` | 2 тыс. | линия | — |
 | `abandoned:highway` | `service` | 4 тыс. | линия | — |
 | `abandoned:highway` | `tertiary` | 1 тыс. | линия | — |
 | `abandoned:highway` | `track` | 55 тыс. | линия | — |
@@ -174,87 +172,77 @@
 | `abandoned:highway` | `unclassified` | 5 тыс. | линия | — |
 | `abandoned:landuse` | `*` | — | полигон, подпись | — |
 | `abandoned:landuse` | `garages` | 4 | полигон | — |
-| `abandoned:landuse` | `industrial` | 549 | полигон | — |
-| `abandoned:landuse` | `military` | 489 | полигон | — |
+| `abandoned:landuse` | `industrial` | 551 | полигон | — |
+| `abandoned:landuse` | `military` | 496 | полигон | — |
 | `abandoned:landuse` | `railway` | 41 | полигон | — |
 | `abandoned:landuse` | `residential` | 1 тыс. | полигон | — |
 | `abandoned:place` | `*` | — | полигон, подпись | — |
-| `abandoned:railway` | `station` | 9 тыс. | подпись | — |
-| `addr:flats` | `*` | — | подпись | — |
-| `addr:housenumber` | `*` | — | подпись | — |
-| `attraction` | `big_wheel` | 1 тыс. | точка, подпись | — |
+| `addr:flats` | `*` | 115 | подпись | — |
+| `addr:housenumber` | `*` | 281 | подпись | — |
 | `bicycle_road` | `yes` | 23 тыс. | линия | — |
 | `club` | `*` | — | точка, подпись | — |
 | `craft` | `*` | — | точка, подпись | — |
 | `cycleway` | `*` | — | порядок | — |
-| `cycleway` | `both` | 696 | линия | — |
-| `cycleway` | `lane` | 340 тыс. | линия, подпись | — |
+| `cycleway` | `both` | 680 | линия | — |
+| `cycleway` | `lane` | 341 тыс. | линия, подпись | — |
 | `cycleway` | `opposite` | 8 тыс. | линия, подпись | — |
 | `cycleway` | `opposite_lane` | 2 тыс. | линия, подпись | — |
 | `cycleway` | `share_busway` | 4 тыс. | линия, подпись | — |
-| `cycleway` | `shared_lane` | 96 тыс. | линия | — |
+| `cycleway` | `shared_lane` | 97 тыс. | линия | — |
 | `cycleway` | `track` | 67 тыс. | линия, подпись | — |
 | `cycleway:both` | `*` | — | порядок | — |
 | `cycleway:both` | `lane` | 99 тыс. | линия | — |
 | `cycleway:both` | `share_busway` | 1 тыс. | линия | — |
 | `cycleway:both` | `shared_lane` | 40 тыс. | линия | — |
 | `cycleway:both` | `track` | 17 тыс. | линия | — |
-| `disused:building` | `*` | — | полигон, подпись | — |
-| `disused:building` | `no` | — | порядок | — |
 | `emergency` | `*` | — | точка, подпись | — |
 | `emergency` | `rescue_box` | 80 | точка, подпись | — |
 | `entrance` | `*` | — | подпись | — |
-| `geological` | `moraine` | 3 тыс. | полигон, подпись | — |
-| `geological` | `outcrop` | 2 тыс. | линия, точка, полигон, подпись | — |
-| `geological` | `palaeontological_site` | 857 | точка, полигон, подпись | — |
-| `geological` | `volcanic_lava_field` | 997 | полигон, подпись | — |
-| `harbour` | `yes` | 5 тыс. | подпись | — |
 | `healthcare` | `*` | — | точка, подпись | — |
 | `horse_scale` | `*` | — | порядок | — |
 | `icn_ref` | `*` | — | порядок | — |
 | `iwn_ref` | `*` | — | порядок | — |
-| `junction` | `yes` | 134 тыс. | точка, подпись | — |
+| `junction` | `yes` | 135 тыс. | точка, подпись | — |
 | `lcn_ref` | `*` | — | порядок | — |
 | `lit` | `*` | — | порядок | — |
 | `lit` | `interval` | 640 | линия | — |
 | `lit` | `no` | 3.7 млн | линия, полигон | — |
-| `lit` | `yes` | 12 млн | линия, полигон | — |
+| `lit` | `yes` | 12.1 млн | линия, полигон | — |
 | `lock` | `yes` | 11 тыс. | линия, подпись | — |
 | `lwn_ref` | `*` | — | порядок | — |
 | `ncn_ref` | `*` | — | порядок | — |
 | `nwn_ref` | `*` | — | порядок | — |
 | `office` | `*` | — | точка, подпись | — |
-| `public_transport` | `platform` | 4.2 млн | линия, точка, полигон, подпись | — |
-| `public_transport` | `station` | 204 тыс. | точка, полигон, подпись | — |
 | `rcn_ref` | `*` | — | порядок | — |
 | `rwn_ref` | `*` | — | порядок | — |
 | `shop` | `*` | — | точка | — |
-| `sport` | `climbing` | 91 тыс. | точка, полигон, подпись | — |
+| `sport` | `climbing` | 94 тыс. | точка, полигон, подпись | — |
 | `wood:lost` | `*` | — | порядок | — |
 | `wood:lost` | `dead_wood` | 84 | полигон, подпись | — |
-| `wood:lost` | `windfall` | 884 | полигон, подпись | — |
+| `wood:lost` | `windfall` | 883 | полигон, подпись | — |
 
 Служебные теги OsmAnd (в OSM их нет): `fixme_tag`, `lit_pedestrian_layer-1`, `lit_pedestrian_layer-1`, `lit_pedestrian_layer-1`, `note_tag`, `osm_note`, `osmand`, `osmand`, `osmand`, `osmand`, `osmand_aboriginal_lands`, `osmand_barrier`, `osmand_barrier`, `osmand_barrier`, `osmand_border_zone`, `osmand_change`, `osmand_legend`, `osmand_legend`, `osmand_national_park`, `osmand_nature_reserve`, `osmand_protected_area`, `osmand_rungs`, `osmand_rungs_node`, `osmand_waterway`.
 
 ### 3.2. Ключ поддержан, но конкретного значения нет
 
-Всего: 181.
+Всего: 171.
 
 | тег | значение | объектов в OSM | где рисует OsmAnd | значок | значения в xtopo |
 |---|---|---|---|---|---|
-| `admin_level` | `*` | — | порядок | — | `2`, `4`, `6` |
-| `admin_level` | `0` | — | линия | — | `2`, `4`, `6` |
-| `admin_level` | `1` | 87 | линия | — | `2`, `4`, `6` |
-| `admin_level` | `10` | 472 тыс. | линия | — | `2`, `4`, `6` |
-| `admin_level` | `3` | 4 тыс. | линия, подпись | — | `2`, `4`, `6` |
-| `admin_level` | `5` | 50 тыс. | линия | — | `2`, `4`, `6` |
-| `admin_level` | `7` | 186 тыс. | линия | — | `2`, `4`, `6` |
-| `admin_level` | `8` | 755 тыс. | линия | — | `2`, `4`, `6` |
-| `admin_level` | `9` | 335 тыс. | линия | — | `2`, `4`, `6` |
+| `admin_level` | `*` | — | порядок | — | `2`, `4` |
+| `admin_level` | `0` | — | линия | — | `2`, `4` |
+| `admin_level` | `1` | 86 | линия | — | `2`, `4` |
+| `admin_level` | `10` | 473 тыс. | линия | — | `2`, `4` |
+| `admin_level` | `3` | 4 тыс. | линия, подпись | — | `2`, `4` |
+| `admin_level` | `5` | 51 тыс. | линия | — | `2`, `4` |
+| `admin_level` | `6` | 268 тыс. | линия | — | `2`, `4` |
+| `admin_level` | `7` | 186 тыс. | линия | — | `2`, `4` |
+| `admin_level` | `8` | 757 тыс. | линия | — | `2`, `4` |
+| `admin_level` | `9` | 338 тыс. | линия | — | `2`, `4` |
 | `aerialway` | `*` | — | порядок | — | `cable_car`, `chair_lift`, `gondola`, `goods`, `j-bar`, `platter`, `pylon`, `station`, `t-bar` |
 | `aerialway` | `drag_lift` | 4 тыс. | линия, подпись | — | `cable_car`, `chair_lift`, `gondola`, `goods`, `j-bar`, `platter`, `pylon`, `station`, `t-bar` |
 | `aerialway` | `magic_carpet` | 3 тыс. | линия, подпись | — | `cable_car`, `chair_lift`, `gondola`, `goods`, `j-bar`, `platter`, `pylon`, `station`, `t-bar` |
-| `aerialway` | `mixed_lift` | 108 | линия, подпись | — | `cable_car`, `chair_lift`, `gondola`, `goods`, `j-bar`, `platter`, `pylon`, `station`, `t-bar` |
+| `aerialway` | `mixed_lift` | 110 | линия, подпись | — | `cable_car`, `chair_lift`, `gondola`, `goods`, `j-bar`, `platter`, `pylon`, `station`, `t-bar` |
 | `aerialway` | `rope_tow` | 1 тыс. | линия, подпись | — | `cable_car`, `chair_lift`, `gondola`, `goods`, `j-bar`, `platter`, `pylon`, `station`, `t-bar` |
 | `aerialway` | `zip_line` | 2 тыс. | линия, подпись | — | `cable_car`, `chair_lift`, `gondola`, `goods`, `j-bar`, `platter`, `pylon`, `station`, `t-bar` |
 | `aeroway` | `*` | — | порядок | — | `aerodrome`, `apron`, `runway`, `taxiway` |
@@ -263,18 +251,18 @@
 | `amenity` | `*` | — | точка, подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
 | `amenity` | `bench` | 3.5 млн | точка, подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
 | `amenity` | `cinema` | 31 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
-| `amenity` | `clinic` | 223 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
+| `amenity` | `clinic` | 224 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
 | `amenity` | `college` | 72 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
 | `amenity` | `ferry_terminal` | 37 тыс. | полигон | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
 | `amenity` | `fire_station` | 149 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
-| `amenity` | `fountain` | 204 тыс. | полигон | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
+| `amenity` | `fountain` | 205 тыс. | полигон | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
 | `amenity` | `hospital` | 218 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
-| `amenity` | `kindergarten` | 341 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
-| `amenity` | `library` | 113 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
+| `amenity` | `kindergarten` | 342 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
+| `amenity` | `library` | 114 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
 | `amenity` | `lounger` | 19 тыс. | точка, подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
-| `amenity` | `police` | 163 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
+| `amenity` | `police` | 164 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
 | `amenity` | `school` | 1.5 млн | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
-| `amenity` | `shelter` | 702 тыс. | точка, подпись | topo_lean_to | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
+| `amenity` | `shelter` | 705 тыс. | точка, подпись | topo_lean_to | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
 | `amenity` | `social_facility` | 183 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
 | `amenity` | `theatre` | 53 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
 | `amenity` | `university` | 58 тыс. | подпись | — | `bus_station`, `drinking_water`, `grave_yard`, `hunting_stand`, `marketplace`, `monastery`, `place_of_worship`, `prison`, `water_point` |
@@ -282,20 +270,18 @@
 | `area:highway` | `footway` | 100 тыс. | полигон, подпись | — | `living_street`, `motorway`, `motorway_link`, `pedestrian`, `primary`, `primary_link`, `residential`, `secondary`, `secondary_link`, `service`, `tertiary`, `tertiary_link`, `trunk`, `trunk_link`, `unclassified` |
 | `area:highway` | `steps` | 8 тыс. | полигон, подпись | — | `living_street`, `motorway`, `motorway_link`, `pedestrian`, `primary`, `primary_link`, `residential`, `secondary`, `secondary_link`, `service`, `tertiary`, `tertiary_link`, `trunk`, `trunk_link`, `unclassified` |
 | `area:highway` | `track` | 5 тыс. | полигон, подпись | — | `living_street`, `motorway`, `motorway_link`, `pedestrian`, `primary`, `primary_link`, `residential`, `secondary`, `secondary_link`, `service`, `tertiary`, `tertiary_link`, `trunk`, `trunk_link`, `unclassified` |
-| `boundary` | `*` | — | порядок | — | `forest_compartment`, `forestry_compartment`, `land_area`, `national_park` |
-| `boundary` | `aboriginal_lands` | 6 тыс. | подпись | — | `forest_compartment`, `forestry_compartment`, `land_area`, `national_park` |
-| `boundary` | `border_zone` | 61 | подпись | — | `forest_compartment`, `forestry_compartment`, `land_area`, `national_park` |
-| `boundary` | `protected_area` | 137 тыс. | полигон, подпись | — | `forest_compartment`, `forestry_compartment`, `land_area`, `national_park` |
-| `highway` | `bus_guideway` | 574 | подпись | — | `bridleway`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
-| `highway` | `bus_stop` | 4.2 млн | точка, подпись | — | `bridleway`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
-| `highway` | `busway` | 40 тыс. | линия, подпись | — | `bridleway`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
-| `highway` | `crossing` | 13.8 млн | точка | crossing_traffic_signals_map, crossing_uncontrolled_map | `bridleway`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
-| `highway` | `elevator` | 59 тыс. | линия, подпись | — | `bridleway`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
-| `highway` | `passing_place` | 70 тыс. | точка | — | `bridleway`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
-| `highway` | `services` | 33 тыс. | линия, подпись | — | `bridleway`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
-| `highway` | `traffic_signals` | 2 млн | точка, подпись | — | `bridleway`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
-| `highway` | `turning_circle` | 2.6 млн | точка | — | `bridleway`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
-| `highway` | `via_ferrata` | 5 тыс. | линия, точка, подпись | — | `bridleway`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
+| `boundary` | `*` | — | порядок | — | `forest_compartment`, `forestry_compartment`, `land_area`, `national_park`, `protected_area` |
+| `boundary` | `aboriginal_lands` | 6 тыс. | подпись | — | `forest_compartment`, `forestry_compartment`, `land_area`, `national_park`, `protected_area` |
+| `boundary` | `border_zone` | 61 | подпись | — | `forest_compartment`, `forestry_compartment`, `land_area`, `national_park`, `protected_area` |
+| `highway` | `bus_guideway` | 574 | подпись | — | `bridleway`, `bus_stop`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
+| `highway` | `busway` | 40 тыс. | линия, подпись | — | `bridleway`, `bus_stop`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
+| `highway` | `crossing` | 13.9 млн | точка | crossing_traffic_signals_map, crossing_uncontrolled_map | `bridleway`, `bus_stop`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
+| `highway` | `elevator` | 59 тыс. | линия, подпись | — | `bridleway`, `bus_stop`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
+| `highway` | `passing_place` | 71 тыс. | точка | — | `bridleway`, `bus_stop`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
+| `highway` | `services` | 32 тыс. | линия, подпись | — | `bridleway`, `bus_stop`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
+| `highway` | `traffic_signals` | 2 млн | точка, подпись | — | `bridleway`, `bus_stop`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
+| `highway` | `turning_circle` | 2.6 млн | точка | — | `bridleway`, `bus_stop`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
+| `highway` | `via_ferrata` | 5 тыс. | линия, точка, подпись | — | `bridleway`, `bus_stop`, `cycleway`, `escape`, `footway`, `living_street`, `motorway`, `motorway_link`, `path`, `pedestrian`, `primary`, `primary_link`, `raceway`, `residential`, `road`, `secondary`, `secondary_link`, `service`, `steps`, `tertiary`, `tertiary_link`, `track`, `trailhead`, `trunk`, `trunk_link`, `unclassified` |
 | `historic` | `*` | — | точка, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
 | `historic` | `aircraft` | 8 тыс. | точка, полигон, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
 | `historic` | `battlefield` | 1 тыс. | подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
@@ -305,117 +291,108 @@
 | `historic` | `city_gate` | 9 тыс. | полигон, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
 | `historic` | `milestone` | 10 тыс. | точка, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
 | `historic` | `quarry` | 1 тыс. | подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
-| `historic` | `rune_stone` | 504 | точка, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
+| `historic` | `rune_stone` | 507 | точка, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
 | `historic` | `ship` | 1 тыс. | точка, полигон, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
 | `historic` | `tank` | 1 тыс. | точка, полигон, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
 | `historic` | `technical_monument` | 1 тыс. | точка, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
 | `historic` | `tomb` | 75 тыс. | точка, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
-| `historic` | `wayside_cross` | 242 тыс. | точка, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
-| `historic` | `wayside_shrine` | 175 тыс. | точка, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
+| `historic` | `wayside_cross` | 243 тыс. | точка, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
+| `historic` | `wayside_shrine` | 176 тыс. | точка, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
 | `historic` | `wreck` | 5 тыс. | точка, подпись | — | `archaeological_site`, `castle`, `memorial`, `mine`, `monastery`, `monument`, `ruins` |
 | `landuse` | `brownfield` | 163 тыс. | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
-| `landuse` | `commercial` | 609 тыс. | подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
+| `landuse` | `commercial` | 612 тыс. | подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
 | `landuse` | `construction` | 278 тыс. | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
-| `landuse` | `education` | 45 тыс. | подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
-| `landuse` | `garages` | 98 тыс. | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
-| `landuse` | `grassland` | 147 | полигон | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
+| `landuse` | `education` | 46 тыс. | подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
+| `landuse` | `garages` | 99 тыс. | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
+| `landuse` | `grassland` | 153 | полигон | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
 | `landuse` | `greenery` | 14 тыс. | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
-| `landuse` | `greenfield` | 94 тыс. | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
-| `landuse` | `railway` | 101 тыс. | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
+| `landuse` | `greenfield` | 96 тыс. | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
+| `landuse` | `railway` | 102 тыс. | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
 | `landuse` | `recreation_ground` | 195 тыс. | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
-| `landuse` | `religious` | 165 тыс. | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
-| `landuse` | `retail` | 427 тыс. | подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
+| `landuse` | `religious` | 166 тыс. | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
+| `landuse` | `retail` | 429 тыс. | подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
 | `landuse` | `salt_pond` | 21 тыс. | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
 | `landuse` | `village_green` | 91 тыс. | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
-| `landuse` | `water` | 30 | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
-| `leisure` | `beach_resort` | 15 тыс. | полигон, подпись | — | `nature_reserve`, `resort` |
-| `leisure` | `bleachers` | 62 тыс. | полигон, подпись | — | `nature_reserve`, `resort` |
-| `leisure` | `common` | 30 тыс. | подпись | — | `nature_reserve`, `resort` |
-| `leisure` | `firepit` | 51 тыс. | точка, подпись | — | `nature_reserve`, `resort` |
-| `leisure` | `garden` | 1.6 млн | точка, полигон, подпись | — | `nature_reserve`, `resort` |
-| `leisure` | `park` | 1.3 млн | точка, полигон, подпись | — | `nature_reserve`, `resort` |
-| `leisure` | `picnic_table` | 511 тыс. | точка, подпись | — | `nature_reserve`, `resort` |
-| `leisure` | `pitch` | 2.9 млн | полигон, подпись | — | `nature_reserve`, `resort` |
-| `leisure` | `stadium` | 52 тыс. | полигон, подпись | — | `nature_reserve`, `resort` |
-| `leisure` | `swimming_pool` | 3.1 млн | полигон | — | `nature_reserve`, `resort` |
-| `leisure` | `water_park` | 13 тыс. | подпись | — | `nature_reserve`, `resort` |
-| `man_made` | `*` | — | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `cairn` | 64 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `cellar_entrance` | 3 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `crane` | 23 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `cross` | 39 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `dyke` | 38 тыс. | линия | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `flare` | 11 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `geoglyph` | 7 тыс. | точка, полигон, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `goods_conveyor` | 24 тыс. | линия, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `groyne` | 52 тыс. | линия, полигон | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `kiln` | 32 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `mast` | 535 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `petroleum_well` | 343 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `pipeline` | 387 тыс. | линия, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `pumping_station` | 39 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `reinforced_slope` | 3 тыс. | линия, полигон, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `satellite_dish` | 10 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `silo` | 374 тыс. | полигон, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `snow_fence` | 7 тыс. | линия | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `street_cabinet` | 337 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `telescope` | 5 тыс. | точка, подпись | telescope_type_optical | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `utility_pole` | 457 тыс. | точка | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `ventilation_shaft` | 4 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `wastewater_plant` | 93 тыс. | подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `watermill` | 14 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `windmill` | 12 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
-| `man_made` | `works` | 244 тыс. | подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `water_tap`, `water_tower`, `water_well` |
+| `landuse` | `water` | 34 | полигон, подпись | — | `allotments`, `basin`, `cemetery`, `farmland`, `farmyard`, `forest`, `grass`, `greenhouse_horticulture`, `industrial`, `landfill`, `logging`, `meadow`, `military`, `orchard`, `plant_nursery`, `quarry`, `reservoir`, `residential`, `vineyard` |
+| `leisure` | `beach_resort` | 15 тыс. | полигон, подпись | — | `nature_reserve`, `resort`, `swimming_pool` |
+| `leisure` | `bleachers` | 62 тыс. | полигон, подпись | — | `nature_reserve`, `resort`, `swimming_pool` |
+| `leisure` | `common` | 30 тыс. | подпись | — | `nature_reserve`, `resort`, `swimming_pool` |
+| `leisure` | `firepit` | 52 тыс. | точка, подпись | — | `nature_reserve`, `resort`, `swimming_pool` |
+| `leisure` | `garden` | 1.6 млн | точка, полигон, подпись | — | `nature_reserve`, `resort`, `swimming_pool` |
+| `leisure` | `park` | 1.3 млн | точка, полигон, подпись | — | `nature_reserve`, `resort`, `swimming_pool` |
+| `leisure` | `picnic_table` | 514 тыс. | точка, подпись | — | `nature_reserve`, `resort`, `swimming_pool` |
+| `leisure` | `pitch` | 2.9 млн | полигон, подпись | — | `nature_reserve`, `resort`, `swimming_pool` |
+| `leisure` | `stadium` | 52 тыс. | полигон, подпись | — | `nature_reserve`, `resort`, `swimming_pool` |
+| `leisure` | `water_park` | 13 тыс. | подпись | — | `nature_reserve`, `resort`, `swimming_pool` |
+| `man_made` | `*` | — | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `cairn` | 64 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `cellar_entrance` | 3 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `crane` | 23 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `cross` | 39 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `dyke` | 39 тыс. | линия | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `flare` | 12 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `geoglyph` | 7 тыс. | точка, полигон, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `goods_conveyor` | 24 тыс. | линия, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `groyne` | 52 тыс. | линия, полигон | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `kiln` | 32 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `petroleum_well` | 346 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `pipeline` | 388 тыс. | линия, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `pumping_station` | 39 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `reinforced_slope` | 3 тыс. | линия, полигон, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `satellite_dish` | 10 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `silo` | 377 тыс. | полигон, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `snow_fence` | 7 тыс. | линия | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `street_cabinet` | 339 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `telescope` | 5 тыс. | точка, подпись | telescope_type_optical | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `ventilation_shaft` | 4 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `wastewater_plant` | 93 тыс. | подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `watermill` | 14 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `windmill` | 12 тыс. | точка, подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
+| `man_made` | `works` | 244 тыс. | подпись | — | `adit`, `antenna`, `breakwater`, `bridge`, `bunker_silo`, `chimney`, `cutline`, `embankment`, `lighthouse`, `mast`, `mineshaft`, `monitoring_station`, `observatory`, `pier`, `reservoir_covered`, `spoil_heap`, `storage_tank`, `survey_point`, `tower`, `utility_pole`, `water_tap`, `water_tower`, `water_well` |
 | `military` | `danger_area` | 2 тыс. | полигон, подпись | — | `barracks`, `bunker`, `checkpoint` |
-| `natural` | `*` | — | порядок | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `anthill` | 553 | точка, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `arch` | 1 тыс. | линия, точка, полигон, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `birds_nest` | 8 тыс. | точка, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `coastline_broken` | — | линия | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `coastline_line` | — | линия | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `couloir` | 144 | линия, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `crater` | 306 | линия, полигон, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `crevasse` | 36 тыс. | линия, полигон, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `dune` | 3 тыс. | полигон, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `fumarole` | 375 | точка, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `geyser` | 1 тыс. | полигон | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `gorge` | 1 тыс. | линия, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `hot_spring` | 7 тыс. | полигон | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `land` | 56 тыс. | полигон, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `landslide` | 8 тыс. | полигон, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `saddle` | 81 тыс. | точка, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `shrub` | 318 тыс. | точка, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `slope` | 2 тыс. | линия | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
-| `natural` | `termite_mound` | 3 тыс. | точка, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `meadow`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `*` | — | порядок | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `anthill` | 553 | точка, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `arch` | 1 тыс. | линия, точка, полигон, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `birds_nest` | 8 тыс. | точка, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `coastline_broken` | — | линия | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `coastline_line` | — | линия | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `couloir` | 154 | линия, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `crater` | 305 | линия, полигон, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `dune` | 3 тыс. | полигон, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `fumarole` | 376 | точка, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `geyser` | 1 тыс. | полигон | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `gorge` | 1 тыс. | линия, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `hot_spring` | 7 тыс. | полигон | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `land` | 55 тыс. | полигон, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `landslide` | 7 тыс. | полигон, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `saddle` | 81 тыс. | точка, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `shrub` | 320 тыс. | точка, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `slope` | 2 тыс. | линия | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
+| `natural` | `termite_mound` | 3 тыс. | точка, подпись | — | `arete`, `bare_rock`, `bay`, `beach`, `cape`, `cave_entrance`, `cliff`, `coastline`, `crevasse`, `desert`, `earth_bank`, `fell`, `glacier`, `grassland`, `gully`, `heath`, `hill`, `massif`, `mesa`, `mountain_range`, `mud`, `peak`, `plateau`, `reef`, `ridge`, `rock`, `sand`, `scree`, `scrub`, `shingle`, `shoal`, `sinkhole`, `spring`, `stone`, `strait`, `tree`, `tree_row`, `tundra`, `valley`, `volcano`, `water`, `wetland`, `wood` |
 | `place` | `allotments` | 22 тыс. | подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
 | `place` | `atoll` | 76 | подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
-| `place` | `borough` | 797 | подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
-| `place` | `city_block` | 106 тыс. | подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
+| `place` | `borough` | 798 | подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
+| `place` | `city_block` | 107 тыс. | подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
 | `place` | `continent` | 11 | подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
 | `place` | `country` | 228 | подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
 | `place` | `county` | 8 тыс. | подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
 | `place` | `farm` | 290 тыс. | точка, подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
 | `place` | `municipality` | 25 тыс. | подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
 | `place` | `ocean` | 5 | подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
-| `place` | `plot` | 324 тыс. | подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
+| `place` | `plot` | 325 тыс. | подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
 | `place` | `sea` | 153 | подпись | — | `archipelago`, `city`, `hamlet`, `island`, `islet`, `isolated_dwelling`, `locality`, `neighbourhood`, `quarter`, `square`, `suburb`, `town`, `village` |
-| `power` | `generator` | 6.9 млн | точка, полигон, подпись | generator_source_solar | `line`, `minor_line`, `plant`, `pole`, `substation`, `tower` |
-| `power` | `portal` | 325 тыс. | линия, точка | — | `line`, `minor_line`, `plant`, `pole`, `substation`, `tower` |
-| `power` | `transformer` | 265 тыс. | точка, подпись | — | `line`, `minor_line`, `plant`, `pole`, `substation`, `tower` |
-| `railway` | `*` | — | порядок | — | `abandoned`, `dismantled`, `funicular`, `halt`, `narrow_gauge`, `rail`, `razed`, `station` |
-| `railway` | `buffer_stop` | 283 тыс. | точка | — | `abandoned`, `dismantled`, `funicular`, `halt`, `narrow_gauge`, `rail`, `razed`, `station` |
-| `railway` | `construction` | 44 тыс. | линия, подпись | — | `abandoned`, `dismantled`, `funicular`, `halt`, `narrow_gauge`, `rail`, `razed`, `station` |
-| `railway` | `disused` | 196 тыс. | линия, подпись | — | `abandoned`, `dismantled`, `funicular`, `halt`, `narrow_gauge`, `rail`, `razed`, `station` |
-| `railway` | `light_rail` | 45 тыс. | линия, подпись | — | `abandoned`, `dismantled`, `funicular`, `halt`, `narrow_gauge`, `rail`, `razed`, `station` |
-| `railway` | `miniature` | 15 тыс. | подпись | — | `abandoned`, `dismantled`, `funicular`, `halt`, `narrow_gauge`, `rail`, `razed`, `station` |
-| `railway` | `monorail` | 5 тыс. | линия, подпись | — | `abandoned`, `dismantled`, `funicular`, `halt`, `narrow_gauge`, `rail`, `razed`, `station` |
-| `railway` | `preserved` | 1 тыс. | линия, подпись | — | `abandoned`, `dismantled`, `funicular`, `halt`, `narrow_gauge`, `rail`, `razed`, `station` |
-| `railway` | `subway` | 101 тыс. | линия, подпись | — | `abandoned`, `dismantled`, `funicular`, `halt`, `narrow_gauge`, `rail`, `razed`, `station` |
-| `railway` | `tram` | 119 тыс. | линия, подпись | — | `abandoned`, `dismantled`, `funicular`, `halt`, `narrow_gauge`, `rail`, `razed`, `station` |
-| `railway` | `tram_stop` | 55 тыс. | линия, точка, подпись | — | `abandoned`, `dismantled`, `funicular`, `halt`, `narrow_gauge`, `rail`, `razed`, `station` |
-| `railway` | `traverser` | 852 | полигон | — | `abandoned`, `dismantled`, `funicular`, `halt`, `narrow_gauge`, `rail`, `razed`, `station` |
-| `railway` | `turntable` | 4 тыс. | полигон | — | `abandoned`, `dismantled`, `funicular`, `halt`, `narrow_gauge`, `rail`, `razed`, `station` |
-| `railway` | `yard` | 6 тыс. | точка, подпись | — | `abandoned`, `dismantled`, `funicular`, `halt`, `narrow_gauge`, `rail`, `razed`, `station` |
+| `power` | `transformer` | 266 тыс. | точка, подпись | — | `generator`, `line`, `minor_line`, `plant`, `pole`, `portal`, `substation`, `tower` |
+| `public_transport` | `station` | 205 тыс. | точка, полигон, подпись | — | `platform` |
+| `railway` | `*` | — | порядок | — | `abandoned`, `dismantled`, `disused`, `funicular`, `halt`, `monorail`, `narrow_gauge`, `preserved`, `rail`, `razed`, `station`, `tram_stop` |
+| `railway` | `buffer_stop` | 283 тыс. | точка | — | `abandoned`, `dismantled`, `disused`, `funicular`, `halt`, `monorail`, `narrow_gauge`, `preserved`, `rail`, `razed`, `station`, `tram_stop` |
+| `railway` | `construction` | 43 тыс. | линия, подпись | — | `abandoned`, `dismantled`, `disused`, `funicular`, `halt`, `monorail`, `narrow_gauge`, `preserved`, `rail`, `razed`, `station`, `tram_stop` |
+| `railway` | `light_rail` | 45 тыс. | линия, подпись | — | `abandoned`, `dismantled`, `disused`, `funicular`, `halt`, `monorail`, `narrow_gauge`, `preserved`, `rail`, `razed`, `station`, `tram_stop` |
+| `railway` | `miniature` | 15 тыс. | подпись | — | `abandoned`, `dismantled`, `disused`, `funicular`, `halt`, `monorail`, `narrow_gauge`, `preserved`, `rail`, `razed`, `station`, `tram_stop` |
+| `railway` | `subway` | 101 тыс. | линия, подпись | — | `abandoned`, `dismantled`, `disused`, `funicular`, `halt`, `monorail`, `narrow_gauge`, `preserved`, `rail`, `razed`, `station`, `tram_stop` |
+| `railway` | `tram` | 119 тыс. | линия, подпись | — | `abandoned`, `dismantled`, `disused`, `funicular`, `halt`, `monorail`, `narrow_gauge`, `preserved`, `rail`, `razed`, `station`, `tram_stop` |
+| `railway` | `traverser` | 857 | полигон | — | `abandoned`, `dismantled`, `disused`, `funicular`, `halt`, `monorail`, `narrow_gauge`, `preserved`, `rail`, `razed`, `station`, `tram_stop` |
+| `railway` | `turntable` | 4 тыс. | полигон | — | `abandoned`, `dismantled`, `disused`, `funicular`, `halt`, `monorail`, `narrow_gauge`, `preserved`, `rail`, `razed`, `station`, `tram_stop` |
+| `railway` | `yard` | 6 тыс. | точка, подпись | — | `abandoned`, `dismantled`, `disused`, `funicular`, `halt`, `monorail`, `narrow_gauge`, `preserved`, `rail`, `razed`, `station`, `tram_stop` |
 | `tourism` | `*` | — | точка, подпись | — | `alpine_hut`, `apartment`, `aquarium`, `artwork`, `attraction`, `cabin`, `camp_pitch`, `camp_site`, `caravan_site`, `chalet`, `guest_house`, `hostel`, `hotel`, `information`, `motel`, `museum`, `picnic_site`, `theme_park`, `viewpoint`, `wilderness_hut`, `zoo` |
 | `waterway` | `*` | — | порядок | — | `canal`, `dam`, `ditch`, `drain`, `drystream`, `river`, `riverbank`, `stream`, `waterfall`, `weir` |
 | `waterway` | `dock` | 7 тыс. | полигон | — | `canal`, `dam`, `ditch`, `drain`, `drystream`, `river`, `riverbank`, `stream`, `waterfall`, `weir` |
@@ -432,6 +409,7 @@ OsmAnd различает объекты дополнительными тега
 |---|---|---|
 | `aeroway` | `aerodrome` | `aerodrome:type=military` |
 | `amenity` | `place_of_worship` | `abandoned=yes`, `religion=buddhist`, `religion=christian`, `religion=hindu`, `religion=jewish`, `religion=muslim`, `religion=shinto`, `religion=sikh`, `religion=taoist`, `ruins=yes` |
+| `boundary` | `protected_area` | `nr_high_density=yes` |
 | `building` | `*` | `object_type=node` |
 | `highway` | `cycleway` | `layer=-2`, `layer=2`, `layer=3` |
 | `highway` | `footway` | `layer=-2`, `layer=2`, `layer=3`, `trail_visibility=bad`, `trail_visibility=horrible`, `trail_visibility=no` |
@@ -452,17 +430,17 @@ OsmAnd различает объекты дополнительными тега
 | `man_made` | `tower` | `tower:type=bell_tower`, `tower:type=communication`, `tower:type=cooling`, `tower:type=lighting`, `tower:type=observation` |
 | `natural` | `peak` | `summit:cross=yes` |
 | `natural` | `volcano` | `status=active`, `volcano:type=mud` |
-| `natural` | `wetland` | `intermittent=yes`, `wetland=bog`, `wetland=fen`, `wetland=mangrove`, `wetland=marsh`, `wetland=mud`, `wetland=palsa_bog`, `wetland=reedbed`, `wetland=saltmarsh`, `wetland=string_bog`, `wetland=swamp`, `wetland=tidalflat`, `wetland=wet_meadow` |
+| `natural` | `wetland` | `intermittent=yes` |
 | `place` | `city` | `capital=yes` |
+| `power` | `generator` | `generator:source=wind`, `plant:source=solar` |
+| `public_transport` | `platform` | `disused=yes` |
 | `tourism` | `artwork` | `artwork_type=statue` |
 | `tourism` | `information` | `board_type=nature`, `board_type=plants`, `board_type=wildlife`, `information=audioguide`, `information=board`, `information=guidepost`, `information=map`, `information=office`, `information=route_marker`, `information=terminal` |
-| `waterway` | `stream` | `intermittent=yes` |
 
 ### 4.1. Свойства, которых нет ни в одном слое xtopo
 
 | свойство | значения в OsmAnd Topo | как учтено в xtopo |
 |---|---|---|
-| `access` | `access=no`, `access=permit`, `access=private` | **не хранится** |
 | `aerodrome:type` | `aerodrome:type=military` | **не хранится** |
 | `artwork_type` | `artwork_type=statue` | **не хранится** |
 | `assisted_trail` | `assisted_trail=yes` | **не хранится** |
@@ -492,14 +470,17 @@ OsmAnd различает объекты дополнительными тега
 | `trail_visibility` | `trail_visibility=bad`, `trail_visibility=horrible`, `trail_visibility=no` | **не хранится** |
 | `via_ferrata_scale` | `via_ferrata_scale=0`, `via_ferrata_scale=1`, `via_ferrata_scale=2`, `via_ferrata_scale=3`, `via_ferrata_scale=4`, `via_ferrata_scale=5`, `via_ferrata_scale=6` | **не хранится** |
 | `volcano:type` | `volcano:type=mud` | зашито в запрос (значение отбирается при выгрузке) |
-| `wetland` | `wetland=bog`, `wetland=fen`, `wetland=mangrove`, `wetland=marsh`, `wetland=mud`, `wetland=palsa_bog`, `wetland=reedbed`, `wetland=saltmarsh`, `wetland=string_bog`, `wetland=swamp`, `wetland=tidalflat`, `wetland=wet_meadow` | **не хранится** |
 
 ## 5. Обратная разница: объекты xtopo, которых нет в OsmAnd Topo
 
-Всего: 34 — данные готовим, но этот стиль их не рисует.
+Всего: 44 — данные готовим, но этот стиль их не рисует.
 
 | тег | значение | слои xtopo |
 |---|---|---|
+| `abandoned:amenity` | `place_of_worship` | `place_of_worship_buddhist`, `place_of_worship_christian`, `place_of_worship_christian_ruins`, `place_of_worship_hindu`, `place_of_worship_jewish`, `place_of_worship_muslim`, `place_of_worship_other`, `place_of_worship_shinto`, `place_of_worship_sikh`, `place_of_worship_taoist` |
+| `abandoned:historic` | `mine` | `mineshaft_abandoned` |
+| `abandoned:man_made` | `adit` | `mineshaft_abandoned` |
+| `abandoned:man_made` | `mineshaft` | `mineshaft_abandoned` |
 | `amenity` | `grave_yard` | `cemetery` |
 | `amenity` | `marketplace` | `marketplace` |
 | `amenity` | `water_point` | `water_point` |
@@ -512,10 +493,15 @@ OsmAnd различает объекты дополнительными тега
 | `area:highway` | `trunk_link` | `highway_main_area` |
 | `boundary` | `forest_compartment` | `forest_compartment` |
 | `boundary` | `land_area` | `island` |
-| `bridge` | `no` | `highway_main` |
+| `bridge` | `no` | `highway_main`, `path`, `railway_all`, `track` |
 | `building` | `church` | `place_of_worship_christian_ruins` |
 | `building` | `train_station` | `building_train_station` |
+| `building` | `yes` | `building_train_station` |
 | `disused:amenity` | `place_of_worship` | `place_of_worship_buddhist`, `place_of_worship_christian`, `place_of_worship_christian_ruins`, `place_of_worship_hindu`, `place_of_worship_jewish`, `place_of_worship_muslim`, `place_of_worship_other`, `place_of_worship_shinto`, `place_of_worship_sikh`, `place_of_worship_taoist` |
+| `disused:historic` | `mine` | `mineshaft_abandoned` |
+| `disused:man_made` | `adit` | `mineshaft_abandoned` |
+| `disused:man_made` | `mineshaft` | `mineshaft_abandoned` |
+| `disused:railway` | `station` | `railway_station_icons` |
 | `historic` | `monastery` | `monastery_christian`, `monastery_no_religion` |
 | `name` | `*` | `ridge_names` |
 | `name:en` | `*` | `ridge_names` |
@@ -523,7 +509,6 @@ OsmAnd различает объекты дополнительными тега
 | `natural` | `arete` | `ridge` |
 | `natural` | `gully` | `earth_bank_gully` |
 | `natural` | `massif` | `mountain_area` |
-| `natural` | `meadow` | `grass` |
 | `natural` | `mesa` | `plateau` |
 | `natural` | `mountain_range` | `mountain_area` |
 | `natural` | `mud` | `mud` |
@@ -532,6 +517,8 @@ OsmAnd различает объекты дополнительными тега
 | `railway` | `dismantled` | `railway_disused` |
 | `railway` | `razed` | `railway_disused` |
 | `ridge` | `yes` | `ridge` |
-| `tunnel` | `no` | `canal`, `highway_main`, `river`, `stream` |
+| `seasonal` | `yes` | `canal_intermittent`, `river_intermittent`, `stream_intermittent`, `water_intermittent` |
+| `tunnel` | `no` | `canal`, `highway_main`, `railway_all`, `river`, `stream` |
 | `volcano:type` | `dirt` | `volcano_dirt` |
+| `volcano:type` | `mud_volcano` | `volcano_dirt` |
 

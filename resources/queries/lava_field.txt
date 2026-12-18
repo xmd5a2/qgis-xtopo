@@ -1,0 +1,4 @@
+(
+way["geological"="volcanic_lava_field"];
+relation["geological"="volcanic_lava_field"];
+);

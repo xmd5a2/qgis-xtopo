@@ -1,0 +1,4 @@
+(
+node["highway"="bus_stop"]["disused"!="yes"]["abandoned"!="yes"];
+node["public_transport"="platform"]["disused"!="yes"]["abandoned"!="yes"];
+);
